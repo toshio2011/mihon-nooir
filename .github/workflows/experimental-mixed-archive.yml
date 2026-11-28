@@ -28,6 +28,12 @@ jobs:
           java -Djava.awt.headless=true -jar "$RUNNER_TEMP/mixed.jar"
           kotlinc "$core"/{XtcCodec.kt,ExportFormats.kt,NooirDeviceProfiles.kt,BookArchiveWriter.kt,Epub2Writer.kt} tests/Epub2Test.kt -include-runtime -d "$RUNNER_TEMP/epub2.jar"
           java -Djava.awt.headless=true -jar "$RUNNER_TEMP/epub2.jar"
+      - name: Full-resolution compression selector regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          kotlinc overlay/app/src/main/java/dev/nooir/bridge/SmartArchiveCompression.kt tests/experiments/SmartArchiveCompressionTest.kt -include-runtime -d "$RUNNER_TEMP/selector.jar"
+          java -Xmx512m -Djava.awt.headless=true -jar "$RUNNER_TEMP/selector.jar"
       - name: EPUBCheck mixed image books
         shell: bash
         run: |
