@@ -740,10 +740,10 @@ fun main() = application {
                                     trailingContent = { TextButton(onClick = { backupOpen = true }) { Text("Open") } })
                                 if (backupOpen) ComposeBackup { backupOpen = false }
                                 var transferOpen by remember { mutableStateOf(false) }
-                                ListItem(headlineContent = { Text("Send to XTEink") },
-                                    supportingContent = { Text("Transfer a local book to a compatible Folio Nooir reader") },
+                                ListItem(headlineContent = { Text("Send to eReader") },
+                                    supportingContent = { Text("XTEink Wi-Fi, BOOX, Kindle and other reader transfer methods") },
                                     trailingContent = { TextButton(onClick = { transferOpen = true }) { Text("Open") } })
-                                if (transferOpen) ComposeTransfer { transferOpen = false }
+                                if (transferOpen) ComposeReaderTransferHub { transferOpen = false }
                                 var downloadsOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent={Text("Download queue")},
                                     supportingContent={Text("Actual chapter downloads from the reading service")},

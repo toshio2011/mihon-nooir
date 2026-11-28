@@ -162,3 +162,58 @@ internal fun ComposeConvertSendApproval(target:File,close:()->Unit,approve:(Queu
         }){Text("Confirm & queue")}},
         dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
+
+
+internal enum class ReaderHandoff(val label:String,val instructions:String,val website:String?=null) {
+    XTEINK("XTEink · Folio Nooir Wi-Fi","Direct transfer to compatible Folio Nooir firmware."),
+    BOOX("BOOX · BOOXDrop","Open BOOXDrop on your reader, connect both devices to the same Wi-Fi and enter the displayed URL in your browser. Select the book there, or use USB.","https://help.boox.com/653d4/f9a30/7ee72"),
+    PICCO("BOOX Picco · BOOX Tiles","Use BOOX Tiles or USB-C for a compatible EPUB. XTC, XTCH and CBZ are not offered for Picco.","https://booxtiles.com/"),
+    KINDLE("Kindle · Send to Kindle","Upload a compatible EPUB or PDF using Send to Kindle; EPUB is not copied directly to Kindle over USB.","https://www.amazon.com/sendtokindle"),
+    OTHER("Other eReaders · file copy","Use your reader's supported USB, SD card or wireless transfer method.");
+    fun accepts(file:File):Boolean=when(this){
+        BOOX->file.extension.lowercase() in setOf("epub","cbz","pdf","txt")
+        PICCO->file.extension.equals("epub",true)
+        KINDLE->file.extension.lowercase() in setOf("epub","pdf","txt")
+        else->file.extension.lowercase() in setOf("epub","cbz","xtc","xtch","pdf","txt")
+    }
+}
+@Composable
+internal fun ComposeReaderTransferHub(initialFile:File?=null,close:()->Unit){
+    var chosen by remember(initialFile){mutableStateOf(initialFile)}
+    var method by remember{mutableStateOf(ReaderHandoff.XTEINK)}
+    var direct by remember{mutableStateOf(false)}
+    var status by remember{mutableStateOf("")}
+    if(direct){ComposeTransfer(initialFile=chosen){direct=false};return}
+    val file=chosen
+    val compatible=file!=null && method.accepts(file)
+    fun launch(action:()->Unit){
+        try{action();status="Opened external application. Finish transfer there; upload is not verified by MihonNooir."}
+        catch(e:Exception){status="Unable to open external application: "+(e.message?:"Unknown error").take(150)}
+    }
+    AlertDialog(onDismissRequest=close,title={Text("Send to eReader")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            ExportChoice(method.label,ReaderHandoff.entries.map{it.label},true){label->
+                method=ReaderHandoff.entries.first{it.label==label};status=""
+            }
+            Text(method.instructions,style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick={
+                val picker=JFileChooser().apply{
+                    fileFilter=FileNameExtensionFilter("Books","epub","cbz","xtc","xtch","pdf","txt")
+                    isAcceptAllFileFilterUsed=false
+                }
+                if(picker.showOpenDialog(null)==JFileChooser.APPROVE_OPTION){chosen=picker.selectedFile.absoluteFile;status=""}
+            }){Text(file?.name ?: "Choose saved book")}
+            if(file!=null && !compatible)Text("Choose a compatible book format first.",color=MaterialTheme.colorScheme.error)
+            if(method!=ReaderHandoff.XTEINK){
+                Text("External transfer is manual. MihonNooir does not upload your file to the vendor automatically.",style=MaterialTheme.typography.bodySmall)
+                method.website?.let{url->OutlinedButton(onClick={launch{java.awt.Desktop.getDesktop().browse(java.net.URI(url))}}){Text(if(method==ReaderHandoff.BOOX)"Open BOOXDrop instructions" else "Open transfer website")}}
+                OutlinedButton(enabled=compatible && file?.isFile==true,onClick={launch{
+                    val book=checkNotNull(file);require(book.isFile)
+                    java.awt.Desktop.getDesktop().open(book.canonicalFile.parentFile)
+                }}){Text("Open book folder")}
+            }
+            if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={if(method==ReaderHandoff.XTEINK)Button(enabled=file==null || compatible,onClick={direct=true}){Text("Open Wi-Fi transfer")} else TextButton(onClick=close){Text("Done")}},
+        dismissButton={TextButton(onClick=close){Text("Close")}})
+}

@@ -120,7 +120,7 @@ internal fun SessionActivity(close:()->Unit,openBatch:()->Unit){
     var preview by remember{mutableStateOf<File?>(null)}
     var sendBook by remember{mutableStateOf<File?>(null)}
     val jobs=controller.jobs
-    if(sendBook!=null)ComposeTransfer(initialFile=sendBook){sendBook=null}
+    if(sendBook!=null)ComposeReaderTransferHub(initialFile=sendBook){sendBook=null}
     BasicAlertDialog(onDismissRequest={if(sendBook==null)close()},properties=DialogProperties(usePlatformDefaultWidth=false),
         modifier=Modifier.widthIn(max=840.dp).fillMaxWidth(.9f)){
         Surface(shape=MaterialTheme.shapes.extraLarge,tonalElevation=6.dp){

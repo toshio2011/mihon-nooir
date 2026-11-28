@@ -235,9 +235,9 @@ internal fun ConvertedBookPreview(file: File, back: () -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = back) { Text("Back to export") }
-            TextButton(onClick = { sendOpen = true }) { Text("Send to XTEink") }
+            TextButton(onClick = { sendOpen = true }) { Text("Send to eReader") }
         }
-        if (sendOpen) ComposeTransfer(initialFile = file) { sendOpen = false }
+        if (sendOpen) ComposeReaderTransferHub(initialFile = file) { sendOpen = false }
     }
 }
 

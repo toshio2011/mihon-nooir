@@ -295,7 +295,7 @@ fun AnyFileTransferDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Send & Convert files") },
+        title = { Text("Send to eReader · Convert files") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
@@ -514,7 +514,7 @@ fun AnyFileTransferDialog(
                         }
                         context.startActivity(Intent.createChooser(intent, "Share selected files"))
                     },
-                ) { Text("Share selected with another app or device") }
+                ) { Text("Share selected to another eReader app") }
                 // Queue details belong after the conversion steps, so a long
                 // previous job history never hides input/output controls.
                 if (workInfo != null) {
