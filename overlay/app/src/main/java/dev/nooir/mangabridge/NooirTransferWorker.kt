@@ -13,6 +13,7 @@ import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 import dev.nooir.bridge.NooirUpload
 import dev.nooir.bridge.XtcFormat
@@ -38,6 +39,7 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_DEVICE = "device"
         const val KEY_TREE_URI = "save_tree_uri"
         const val KEY_OPTIONS = "options"
+        const val KEY_ARCHIVE_COMPRESSION = "archive_compression"
         const val KEY_EPUB_FONT = "epub_font_px"
         const val KEY_EPUB_MARGIN = "epub_margin_px"
         const val KEY_EPUB_RTL = "epub_right_to_left"
@@ -113,6 +115,9 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
         val device = inputData.getString(KEY_DEVICE) ?: "X4"
         val treeUri = inputData.getString(KEY_TREE_URI)?.let(Uri::parse)
         val options = MangaConversionOptions.fromToken(inputData.getString(KEY_OPTIONS))
+        val compressionMode = SmartArchiveCompression.Mode.values().firstOrNull {
+            it.name == inputData.getString(KEY_ARCHIVE_COMPRESSION)
+        } ?: SmartArchiveCompression.Mode.ORIGINAL
         val epubFont = inputData.getInt(KEY_EPUB_FONT, 24).coerceIn(14, 46)
         val epubMargin = inputData.getInt(KEY_EPUB_MARGIN, 26).coerceIn(8, 80)
         val epubRtl = inputData.getBoolean(KEY_EPUB_RTL, false)
@@ -203,6 +208,7 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
                                 ImportedMangaConverter.convert(
                                     applicationContext, uri, selected, format, device,
                                     saveDestination = target, options = options,
+                                    compressionMode = compressionMode,
                                     outputBaseOverride = requestedName.substringBeforeLast('.', requestedName),
                                     onStage = { step -> emit(step, index, files.size, title) },
                                 )
@@ -266,6 +272,7 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
                             sendHost = host, sendFolder = folder,
                             onStage = { step -> emit(step, index, files.size, title) },
                             options = options,
+                            compressionMode = compressionMode,
                             outputBaseOverride = requestedName.substringBeforeLast('.', requestedName),
                             onUploadProgress = { sent, total ->
                                 if (isStopped) throw CancellationException("Transfer cancelled")
