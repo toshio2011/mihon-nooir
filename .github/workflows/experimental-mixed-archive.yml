@@ -36,6 +36,13 @@ jobs:
           set -euo pipefail
           kotlinc overlay/app/src/main/java/dev/nooir/bridge/SmartArchiveCompression.kt tests/experiments/SmartArchiveCompressionTest.kt -include-runtime -d "$RUNNER_TEMP/selector.jar"
           java -Xmx512m -Djava.awt.headless=true -jar "$RUNNER_TEMP/selector.jar"
+      - name: End-to-end archive encoder regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          core=overlay/app/src/main/java/dev/nooir/bridge
+          kotlinc "$core"/{XtcCodec.kt,ExportFormats.kt,NooirDeviceProfiles.kt,BookArchiveWriter.kt,Epub2Writer.kt,SmartArchiveCompression.kt,SmartArchiveEncoder.kt,PngLosslessRepack.kt} tests/experiments/SmartArchiveEncoderTest.kt -include-runtime -d "$RUNNER_TEMP/encoder.jar"
+          java -Xmx768m -Djava.awt.headless=true -jar "$RUNNER_TEMP/encoder.jar"
       - name: EPUBCheck mixed image books
         shell: bash
         run: |
