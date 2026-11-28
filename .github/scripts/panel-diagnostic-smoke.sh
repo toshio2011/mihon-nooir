@@ -47,7 +47,7 @@ do
   grep -Fq "INSTRUMENTATION_STATUS: test=${required}" diagnostic-instrumentation.txt
 done
 test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.txt)" -eq 5
-grep -Fxq 'OK (5 tests)' diagnostic-instrumentation.txt
+grep -Fxq 'OK (6 tests)' diagnostic-instrumentation.txt
 grep -Fxq 'INSTRUMENTATION_CODE: -1' diagnostic-instrumentation.txt
 
 echo "Rendering public synthetic EPUB novels and images into XTC/XTCH on Android"

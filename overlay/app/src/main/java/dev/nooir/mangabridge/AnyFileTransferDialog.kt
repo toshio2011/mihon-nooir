@@ -514,7 +514,7 @@ fun AnyFileTransferDialog(
                         }
                         context.startActivity(Intent.createChooser(intent, "Share selected files"))
                     },
-                ) { Text("Share selected to another eReader app") }
+                ) { Text("Share selected with another app or device") }
                 // Queue details belong after the conversion steps, so a long
                 // previous job history never hides input/output controls.
                 if (workInfo != null) {
