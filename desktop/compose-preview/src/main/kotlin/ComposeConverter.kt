@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 import dev.nooir.desktop.NooirDesktopCli
 import dev.nooir.desktop.ui.DesktopPdfImport
@@ -38,7 +39,8 @@ internal enum class LocalConversionMode(val label: String) {
 
 internal fun convertLocalFile(input: File, target: File, mode: LocalConversionMode,
                               format: ExportFormat, device: String, options: MangaConversionOptions,
-                              typography: DesktopTextEpubImport.Settings, pdfDetails:PdfBookDetails=PdfBookDetails()) {
+                              typography: DesktopTextEpubImport.Settings, pdfDetails:PdfBookDetails=PdfBookDetails(),
+                              compression: SmartArchiveCompression.Mode = SmartArchiveCompression.Mode.ORIGINAL) {
     val source = input.canonicalFile
     val out = target.canonicalFile
     require(input.isAbsolute && target.isAbsolute && source != out &&
@@ -47,7 +49,7 @@ internal fun convertLocalFile(input: File, target: File, mode: LocalConversionMo
     require(!source.isDirectory || !out.toPath().startsWith(source.toPath())) { "Choose output outside the source folder" }
     when (mode) {
         LocalConversionMode.MANGA -> NooirDesktopCli.main(arrayOf("--input", source.path, "--output", out.path,
-            "--format", format.name, "--device", device, "--options-token", options.token()))
+            "--format", format.name, "--device", device, "--options-token", options.token(), "--compression", compression.name))
         LocalConversionMode.PDF -> DesktopPdfImport.exportWithDetails(source, out, format, device, options,pdfDetails)
         LocalConversionMode.PDF_REFLOW -> DesktopPdfImport.exportReflowWithDetails(source, out, format, device, options,pdfDetails)
         LocalConversionMode.PDF_COMPANION -> DesktopPdfImport.exportWithDetails(source, out, format, device, options,pdfDetails,textCompanion=true)
@@ -82,6 +84,16 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
     var mangaDefaults by remember { mutableStateOf(defaults.options) }
     var options by remember { mutableStateOf(if(initialInput.mode()==LocalConversionMode.MANGA) mangaDefaults else androidMangaDefaults().copy(rightToLeft=false)) }
     var typography by remember { mutableStateOf(androidTypographyDefaults()) }
+    var compression by remember { mutableStateOf(SmartArchiveCompression.Mode.ORIGINAL) }
+    val compressionLabels = linkedMapOf(
+        SmartArchiveCompression.Mode.ORIGINAL to "Original",
+        SmartArchiveCompression.Mode.HIGH to "High Quality",
+        SmartArchiveCompression.Mode.BALANCED to "Balanced",
+        SmartArchiveCompression.Mode.SMALL to "Small File",
+    )
+    fun effectiveCompression() = if (mode == LocalConversionMode.MANGA && !options.epubColor &&
+        format in setOf(ExportFormat.CBZ, ExportFormat.EPUB, ExportFormat.EPUB2)) compression
+        else SmartArchiveCompression.Mode.ORIGINAL
     var pdfTitle by remember(source){mutableStateOf("")}
     var pdfAuthor by remember(source){mutableStateOf("")}
     var outputText by remember { mutableStateOf("") }
@@ -101,8 +113,9 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
         val input=checkNotNull(source);val target=File(outputText);val selectedMode=mode
         val selectedFormat=format;val selectedDevice=device.id;val selectedOptions=options;val selectedTypography=typography
         val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
+        val selectedCompression=effectiveCompression()
         sessionConversions.submitWithTransfer(target,input.name,dest::send){
-            convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails)
+            convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails,selectedCompression)
         }
         sendApproval=false;close()
     }
@@ -189,6 +202,17 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             LocalConversionMode.PDF_COMPANION -> Text("Original page images plus selectable text. Rendering uses the source colors and device dimensions.",style=MaterialTheme.typography.bodySmall)
                             LocalConversionMode.PDF_REFLOW -> Text("Reflow text when safe; preserve complex pages as images with extracted text.",style=MaterialTheme.typography.bodySmall)
                         }
+                        if (mode == LocalConversionMode.MANGA && format in setOf(ExportFormat.CBZ, ExportFormat.EPUB, ExportFormat.EPUB2)) {
+                            Text("Compression (experimental)", style=MaterialTheme.typography.titleMedium)
+                            if (options.epubColor) {
+                                Text("Color compression is not yet qualified; Original output is retained.",style=MaterialTheme.typography.bodySmall)
+                            } else {
+                                ExportChoice(compressionLabels.getValue(compression),compressionLabels.values.toList(),!busy) { label ->
+                                    compression=compressionLabels.entries.first { it.value==label }.key
+                                }
+                                Text("Keeps resolution and layout. Selects smaller images only when quality checks pass.",style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         Text("Protected documents are not supported. Text reflow is not a full CSS layout reproduction.", style = MaterialTheme.typography.bodySmall)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,9 +237,10 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             val target=File(outputText)
                             val selectedMode=mode;val selectedFormat=format;val selectedDevice=device.id
                             val selectedOptions=options;val selectedTypography=typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
+                            val selectedCompression=effectiveCompression()
                             try{
                                 sessionConversions.submit(target,input.name){
-                                    convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails)
+                                    convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails,selectedCompression)
                                 }
                                 close()
                             }catch(e:Exception){result=e.message ?: "Unable to queue conversion"}
@@ -227,11 +252,12 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             val target = File(outputText)
                             val selectedMode = mode; val selectedFormat = format; val selectedDevice = device.id
                             val selectedOptions = options; val selectedTypography = typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
+                            val selectedCompression=effectiveCompression()
                             busy = true; finished = null; result = "Converting…"
                             scope.launchProtected(operations) {
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails)
+                                        convertLocalFile(input,target,selectedMode,selectedFormat,selectedDevice,selectedOptions,selectedTypography,selectedDetails,selectedCompression)
                                     }
                                     finished = target.takeIf { selectedFormat in setOf(ExportFormat.XTC,ExportFormat.XTCH) }
                                     result = "Converted: ${target.name}"; outputText = ""
