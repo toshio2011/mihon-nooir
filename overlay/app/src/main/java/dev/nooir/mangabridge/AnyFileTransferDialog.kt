@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +39,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,6 +84,12 @@ fun AnyFileTransferDialog(
     var destination by remember { mutableStateOf(prefs.getString("destination", "/Books") ?: "/Books") }
     var sendSettings by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(MangaConversionOptions.load(prefs)) }
+    var compressionMode by remember {
+        mutableStateOf(SmartArchiveCompression.Mode.values().firstOrNull {
+            it.name == prefs.getString("local_archive_compression", null)
+        } ?: SmartArchiveCompression.Mode.ORIGINAL)
+    }
+    var compressionExpanded by remember { mutableStateOf(false) }
     var epubFont by remember { mutableStateOf(prefs.getInt("epub_font_px", 24)) }
     var epubMargin by remember { mutableStateOf(prefs.getInt("epub_margin_px", 26)) }
     var epubDirection by remember {
@@ -114,6 +123,7 @@ fun AnyFileTransferDialog(
             .putString("device", device).putString("host", host.trim())
             .putString("destination", destination.trim()).apply()
         options.save(prefs)
+        prefs.edit().putString("local_archive_compression", compressionMode.name).apply()
         prefs.edit().putInt("epub_font_px", epubFont)
             .putInt("epub_margin_px", epubMargin)
             .putBoolean("epub_right_to_left", epubDirection == "rtl")
@@ -159,6 +169,10 @@ fun AnyFileTransferDialog(
                 NooirTransferWorker.KEY_CONVERT to convert,
                 NooirTransferWorker.KEY_TREE_URI to saveTree?.toString(),
                 NooirTransferWorker.KEY_OPTIONS to options.token(),
+                NooirTransferWorker.KEY_ARCHIVE_COMPRESSION to (
+                    if ((convert || saveTree != null) && !options.epubColor)
+                        compressionMode.name else SmartArchiveCompression.Mode.ORIGINAL.name
+                    ),
                 NooirTransferWorker.KEY_EPUB_FONT to epubFont,
                 NooirTransferWorker.KEY_EPUB_MARGIN to epubMargin,
                 NooirTransferWorker.KEY_EPUB_RTL to (epubDirection == "rtl"),
@@ -451,8 +465,35 @@ fun AnyFileTransferDialog(
                             "Advanced CSS, complex tables, SVG and embedded fonts are not fully preserved.")
                     }
                     if (hasMangaInput) {
-                        MangaConversionSettings(options, format.resolved(device),
+                        val resolvedFormat = format.resolved(device)
+                        MangaConversionSettings(options, resolvedFormat,
                             onChange = { options = it })
+                        if (resolvedFormat in setOf(ExportFormat.CBZ, ExportFormat.EPUB, ExportFormat.EPUB2)) {
+                            Text("Compression (experimental)")
+                            if (options.epubColor) {
+                                Text("Original output retained for color until color compression is verified.")
+                            } else {
+                                val labels = listOf(
+                                    SmartArchiveCompression.Mode.ORIGINAL to "Original",
+                                    SmartArchiveCompression.Mode.HIGH to "High Quality",
+                                    SmartArchiveCompression.Mode.BALANCED to "Balanced",
+                                    SmartArchiveCompression.Mode.SMALL to "Small File",
+                                )
+                                TextButton(onClick = { compressionExpanded = true }) {
+                                    Text(labels.first { it.first == compressionMode }.second + " ▾")
+                                }
+                                DropdownMenu(expanded = compressionExpanded,
+                                    onDismissRequest = { compressionExpanded = false }) {
+                                    labels.forEach { (mode, label) ->
+                                        DropdownMenuItem(text = { Text(label) }, onClick = {
+                                            compressionMode = mode
+                                            compressionExpanded = false
+                                        })
+                                    }
+                                }
+                                Text("Keeps page resolution and layout. Smaller images are chosen only when quality checks pass; Original preserves existing output.")
+                            }
+                        }
                     }
                 }
                 Text("5 · Destination")
