@@ -2,12 +2,14 @@ name: Experimental mixed comic archive QA
 on:
   push:
     branches: [experiment/smart-manga-compression-20261129]
+  pull_request:
+    branches: [desktop/android-inspired-compose-20261126]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   archive:
-    if: github.ref == 'refs/heads/experiment/smart-manga-compression-20261129'
+    if: github.ref == 'refs/heads/experiment/smart-manga-compression-20261129' || github.head_ref == 'experiment/smart-manga-compression-20261129'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
