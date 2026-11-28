@@ -148,7 +148,10 @@ object ImportedMangaConverter {
                     val frameHeight = if (options.orientation == "LANDSCAPE") width else height
                     val archivePages = source.pages(listOf(input), frameWidth, frameHeight, 2, options, fixedFramebuffer = false).map { page ->
                         val original = ArchivePage(baseTitle, png(page), page.width, page.height)
-                        AndroidArchiveCompression.encode(original, compressionMode)
+                        // Color output remains on its existing path until local color export
+                        // and compression are independently qualified on Android.
+                        if (options.epubColor) original
+                        else AndroidArchiveCompression.encode(original, compressionMode)
                     }
                     count = BookArchiveWriter.write(actual, archivePages, target, metadata)
                 }
