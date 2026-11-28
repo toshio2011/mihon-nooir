@@ -51,6 +51,39 @@ class PanelDiagnosticArchiveInstrumentedTest {
         File(context.cacheDir, "nooir-panel-instrumented-$key-${System.nanoTime()}")
             .apply { check(mkdirs()) }
 
+    // Exercise the actual Android bitmap renderer before enabling >3 MP
+    // built-in profiles. Stream consecutive frames without accumulating them.
+    @Test fun largeReaderRasterMemoryAndColor() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val temp=scratch(context,"large-reader")
+        try{
+            val input=File(temp,"synthetic.png").apply{writeBytes(image(true))}
+            val uris=listOf(Uri.fromFile(input),Uri.fromFile(input))
+            val source=AndroidPageSource(context)
+            for((width,height) in listOf(1860 to 2480,2400 to 3200)){
+                for(color in listOf(false,true)){
+                    val options=MangaConversionOptions(layout="PAGED",panelMode="OFF",
+                        orientation="PORTRAIT",cropWhiteMargins=false,splitSpreads=false,
+                        epubColor=color,renderAlgorithm="FLOYD_STEINBERG")
+                    var count=0
+                    source.pages(uris,width,height,2,options,fixedFramebuffer=false).forEach{frame->
+                        assertEquals(width,frame.width);assertEquals(height,frame.height)
+                        assertEquals(width*height,frame.levels.size)
+                        assertTrue(frame.levels.any{it.toInt()!=0})
+                        if(color){
+                            val png=requireNotNull(frame.colorPng)
+                            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                            BitmapFactory.decodeByteArray(png,0,png.size,bounds)
+                            assertEquals(width,bounds.outWidth);assertEquals(height,bounds.outHeight)
+                        }else assertNull(frame.colorPng)
+                        count++
+                    }
+                    assertEquals(2,count)
+                }
+            }
+        }finally{temp.deleteRecursively()}
+    }
+
     private fun makeCbz(folder: File): File {
         val cbz = File(folder, "synthetic-sources.cbz")
         ZipOutputStream(cbz.outputStream()).use { zip ->

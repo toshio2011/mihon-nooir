@@ -34,20 +34,20 @@ adb shell am instrument -w -r \
   dev.nooir.mihontrial.foss.test/androidx.test.runner.AndroidJUnitRunner \
   | tee diagnostic-instrumentation.txt
 
-# All five tests MUST have run and passed, and the runner must have finished
-# successfully. The old hardcoded "OK (1 test)" check was incorrect after
-# introducing the second instrumentation test.
+# All six tests MUST have run and passed, including the large-reader raster
+# test. Keep the named list, successful status count and runner summary aligned.
 for required in \
   realAndroidCbzZipAndRenderParity \
   shortRuledFooterStaysOneFrameThroughAndroidRender \
   savedBinaryPreviewReadsActualSafBytes \
   oversizedRowZoomRespectsToggleAndAutoFit \
-  mixedSlantedRowsAndPanelsThroughAndroidExport
+  mixedSlantedRowsAndPanelsThroughAndroidExport \
+  largeReaderRasterMemoryAndColor
 do
   grep -Fq "INSTRUMENTATION_STATUS: test=${required}" diagnostic-instrumentation.txt
 done
-test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.txt)" -eq 5
-grep -Fxq 'OK (5 tests)' diagnostic-instrumentation.txt
+test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.txt)" -eq 6
+grep -Fxq 'OK (6 tests)' diagnostic-instrumentation.txt
 grep -Fxq 'INSTRUMENTATION_CODE: -1' diagnostic-instrumentation.txt
 
 echo "Rendering public synthetic EPUB novels and images into XTC/XTCH on Android"

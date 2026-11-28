@@ -39,6 +39,7 @@ fun NooirToolsHubDialog(onDismiss: () -> Unit) {
                 tool = "preview"
             },
         )
+        "send" -> AnyFileTransferDialog(onDismiss = { tool = "" }, onOpenPdfConverter = { tool = "pdf" })
         "preview" -> NooirFinishedBookPreviewDialog(
             initialUri = previewUri,
             onDismiss = {
@@ -114,6 +115,10 @@ fun NooirToolsHubDialog(onDismiss: () -> Unit) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { tool = "queue" }) {
                         Text("Activity Queue · All current jobs")
                     }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { tool = "send" }) {
+                        Text("Send to eReader")
+                    }
+                    Text("Direct XTEink Wi-Fi or share selected files to a compatible reader app. BOOXDrop, BOOX Tiles and Kindle use their own transfer tools.")
                     Text("XTEink device management")
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { tool = "device" }) {
                         Text("Browse XTEink files")

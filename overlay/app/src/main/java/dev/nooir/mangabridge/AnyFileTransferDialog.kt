@@ -295,7 +295,7 @@ fun AnyFileTransferDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Send & Convert files") },
+        title = { Text("Send to eReader · Convert files") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
