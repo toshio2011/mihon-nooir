@@ -60,6 +60,12 @@ Open **More → Universal Converter**. Choose the local input and compatible con
 
 Evidence: **compose-more.png**, **compose-universal-converter.png** and local conversion output files in the ZIP. Synthetic local manga, PDF, image EPUB and prose EPUB conversion/decoding passed the headless smoke test.
 
+### Experimental compression (development branch only)
+
+The [successful Compose build from 28 November](https://github.com/toshio2011/mihon-nooir/actions/runs/46191116388) includes local manga compression. Its [unsigned Windows portable ZIP](https://github.com/toshio2011/mihon-nooir/actions/runs/46191116388/artifacts/15281668079) and [actual UI QA archive](https://github.com/toshio2011/mihon-nooir/actions/runs/46191116388/artifacts/15281314743) correspond to head [3bc6751](https://github.com/toshio2011/mihon-nooir/commit/3bc6751ad8b1e2b25337c24d874aa65ae9c46f4a), not the subsequent direct chapter export changes. The dedicated [CLI regression and EPUBCheck run](https://github.com/toshio2011/mihon-nooir/actions/runs/46191116358) passed. A synthetic four-page CBZ was 44,124 bytes in Original and 38,632 bytes in Balanced; savings vary with artwork. Physical-reader and real manga readability testing remain outstanding.
+
+For local manga archives, choose CBZ, EPUB 2 or EPUB 3, grayscale and the experimental Compression option. Original retains existing output; High Quality, Balanced and Small File select from qualifying lossless PNG and JPEG alternatives. Dimensions and the chosen page layout remain unchanged. XTC/XTCH and color compression are excluded. The next candidate also wires the same choice into direct chapter export, but that integration is not yet verified by the above build. The screenshot archive has not been individually inspected for the compression control; do not represent it as a captured compression walkthrough. Capture the actual dropdown, completed export and size/quality comparison before release.
+
 ## 6. Web to EPUB
 
 Open **More → Web to EPUB**. Paste one public story overview URL and Analyze story, or paste individual chapter links and choose Use pasted links. Review selected chapters, edit titles/order and preview content. In Book details, check title, author, synopsis, language and cover. Choose a detected/custom cover URL, local JPEG/PNG, or combined covers. In Settings, review EPUB2/3, reading style, illustration quality and optional extraction/CSS rules. Choose a new .epub file and Export EPUB. If canceling, wait for the active bounded operation to finish.
