@@ -17,6 +17,8 @@ internal fun ComposeDeviceChoice(device:NooirDeviceProfile,enabled:Boolean,chang
     ExportChoice(device.name,NooirDeviceProfiles.builtins.map{it.name}+"Custom resolution…",enabled){name->
         if(name=="Custom resolution…")open=true else change(NooirDeviceProfiles.builtins.first{it.name==name})
     }
+    Text(device.width.toString()+" × "+device.height+" px · Auto: "+device.autoFormat.name,style=MaterialTheme.typography.bodySmall)
+    if(device.note.isNotBlank())Text(device.note,style=MaterialTheme.typography.bodySmall)
     if(NooirDeviceProfiles.isCustom(device.id))Text("Custom output; verify format compatibility on your reader.",style=MaterialTheme.typography.bodySmall)
     if(open){
         var width by remember{mutableStateOf(device.width.toString())}

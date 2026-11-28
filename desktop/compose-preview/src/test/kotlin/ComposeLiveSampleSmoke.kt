@@ -39,6 +39,19 @@ fun main() {
     check(typographyPreset(typography,"Compact").let{Triple(it.fontPx,it.marginPx,it.lineHeight)}==Triple(20,14,110))
     check(typographyPreset(typography,"Balanced")==typography)
     check(typographyPreset(typography,"Large").let{Triple(it.fontPx,it.marginPx,it.lineHeight)}==Triple(32,20,135))
+    val booxSizes=mapOf("BOOX_GO6" to (1072 to 1448),"BOOX_PALMA" to (824 to 1648),
+        "BOOX_PALMA2" to (824 to 1648),"BOOX_PALMA2_PRO" to (824 to 1648),
+        "BOOX_PAGE" to (1264 to 1680),"BOOX_LEAF" to (1264 to 1680),
+        "BOOX_GO_COLOR7" to (1264 to 1680),"BOOX_GO_COLOR7_GEN2" to (1264 to 1680),
+        "BOOX_PICCO" to (480 to 800))
+    for((id,size) in booxSizes){
+        val p=NooirDeviceProfiles.forId(id)
+        check(p.width==size.first && p.height==size.second && !p.xteinkWifi)
+        check(p.accepts(ExportFormat.EPUB) && p.accepts(ExportFormat.EPUB2) && !p.accepts(ExportFormat.XTC) && !p.accepts(ExportFormat.XTCH))
+        check(p.accepts(ExportFormat.CBZ)==(id!="BOOX_PICCO"))
+        check(ExportFormat.AUTO.resolved(id)==if(id=="BOOX_PICCO")ExportFormat.EPUB else ExportFormat.CBZ)
+    }
+    check(NooirDeviceProfiles.builtins.map{it.id}.distinct().size==NooirDeviceProfiles.builtins.size)
     val customReader=checkNotNull(validatedCustomReader("600","1000"))
     check(customReader.width==600 && customReader.height==1000 && !customReader.xteinkWifi)
     check(validatedCustomReader("4096","4096")==null && validatedCustomReader("63","800")==null)
