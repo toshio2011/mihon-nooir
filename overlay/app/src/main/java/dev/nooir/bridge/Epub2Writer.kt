@@ -49,6 +49,7 @@ object Epub2Writer {
         var previousChapter: String? = null
         var hasRealCover = false
         val groups = mutableListOf<Int>()
+        val imageTypes = mutableListOf<ArchiveImageType>()
         var grouped = mutableListOf<Int>()
         var groupChapter = ""
         ZipOutputStream(output).use { zip ->
@@ -70,7 +71,7 @@ object Epub2Writer {
             fun flush() {
                 if (grouped.isEmpty()) return
                 val start = grouped.first()
-                val imgs = grouped.joinToString("") { n -> "<div class=\"page\"><img src=\"../images/p%05d.png\" alt=\"Page $n\"/></div>".format(n) }
+                val imgs = grouped.joinToString("") { n -> "<div class=\"page\"><img src=\"../images/p%05d.%s\" alt=\"Page $n\"/></div>".format(n, imageTypes[n - 1].extension) }
                 xmlEntry(zip, "OEBPS/text/p%05d.xhtml".format(start), """<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escape(lang)}"><head><title>${escape(groupChapter)}</title><style type="text/css">html,body{margin:0;padding:0;background:#fff;text-align:center}.page{page-break-after:always}.page:last-child{page-break-after:auto}.page img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;margin:auto}</style></head><body>$imgs</body></html>""")
                 groups += start
@@ -79,7 +80,9 @@ object Epub2Writer {
             for (page in pages) {
                 require(page.width > 0 && page.height > 0 && page.imagePng.isNotEmpty()) { "Invalid image page" }
                 require(count < 65535) { "EPUB page count exceeds 65535; export smaller volumes" }
+                page.validateImageType()
                 count++
+                imageTypes += page.imageType
                 if (page.isCover && count == 1) hasRealCover = true
                 if (pagesPerXhtml != 1 && grouped.isNotEmpty() && (groupChapter != page.chapter || (pagesPerXhtml != 0 && grouped.size >= pagesPerXhtml))) flush()
                 if (page.chapter != previousChapter) {
@@ -88,7 +91,7 @@ object Epub2Writer {
                 }
                 if (pagesPerXhtml != 1) { if (grouped.isEmpty()) groupChapter = page.chapter; grouped.add(count) }
                 val idx = "%05d".format(count)
-                writeEntry(zip, "OEBPS/images/p$idx.png", page.imagePng)
+                writeEntry(zip, "OEBPS/images/p$idx.${page.imageType.extension}", page.imagePng)
                 if (pagesPerXhtml == 1) {
                     groups += count
                     xmlEntry(zip, "OEBPS/text/p$idx.xhtml", """<?xml version="1.0" encoding="UTF-8"?>
@@ -96,7 +99,7 @@ object Epub2Writer {
 <title>${escape(page.chapter)} — $count</title>
 <style type="text/css">html,body{margin:0;padding:0;background:#fff;text-align:center}
 img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;margin:auto}</style>
-</head><body><div><img src="../images/p$idx.png" alt="Page $count"/></div></body></html>""")
+</head><body><div><img src="../images/p$idx.${page.imageType.extension}" alt="Page $count"/></div></body></html>""")
                 }
             }
             if (pagesPerXhtml != 1) flush()
@@ -116,7 +119,7 @@ img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;margin:a
                 append("<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>")
                 for (i in 1..count) {
                     val idx = "%05d".format(i)
-                    append("<item id=\"${if (i == 1) "cover-image" else "i$i"}\" href=\"images/p$idx.png\" media-type=\"image/png\"/>")
+                    append("<item id=\"${if (i == 1) "cover-image" else "i$i"}\" href=\"images/p$idx.${imageTypes[i - 1].extension}\" media-type=\"${imageTypes[i - 1].mime}\"/>")
 
                 }
                 for (start in groups) append("<item id=\"p$start\" href=\"text/p%05d.xhtml\" media-type=\"application/xhtml+xml\"/>".format(start))
