@@ -18,6 +18,18 @@
 
 **Library, extensions, backup and transfer:** [Visual migration and library guide](LIBRARY_MIGRATION_VISUAL_GUIDE.md) — real desktop captures, Android instructions and explicit verification limits.
 
+## Current development-preview visual evidence (28 November 2026)
+
+These builds passed their respective CI workflows. They are development candidates, not a new signed Android release or a public Windows release. The older embedded Android v1.0.20 screenshots remain the stable walkthrough; the Compose captures were made on a virtual desktop, not a physical Windows device. Artifact contents still need individual review before embedding.
+
+| Preview | Guide | Actual QA evidence |
+|---|---|---|
+| Android | [Visual user guide](ANDROID_VISUAL_GUIDE.md) | [Latest emulator captures](https://github.com/toshio2011/mihon-nooir/actions/runs/46176706003/artifacts/15276876512) · [Panel/device smoke](https://github.com/toshio2011/mihon-nooir/actions/runs/46176706003/artifacts/15276762527) |
+| Windows Android-inspired Compose | [Compose preview guide](https://github.com/toshio2011/mihon-nooir/blob/desktop/android-inspired-compose-20261126/docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) | [Latest visual captures](https://github.com/toshio2011/mihon-nooir/actions/runs/46176706057/artifacts/15275607641) · [Unsigned portable preview](https://github.com/toshio2011/mihon-nooir/actions/runs/46176706057/artifacts/15275654375) |
+| Existing Windows preview | [Desktop guide](https://github.com/toshio2011/mihon-nooir/blob/desktop/final-acceptance-20261126/desktop/DESKTOP_GUIDE.md) | [Windows GUI QA captures](https://github.com/toshio2011/mihon-nooir/actions/runs/46176705969/artifacts/15275743504) · [Four-mode comparison](https://github.com/toshio2011/mihon-nooir/actions/runs/46176705969/artifacts/15276691429) |
+
+All three runs used candidate head [e2dadf7](https://github.com/toshio2011/mihon-nooir/commit/e2dadf7c0c71816514a4a8b10ffef977b6e13476). Actions archives require sign-in and expire. Before release, publish privacy-safe original captures with durable paths and update the walkthroughs to match the final build. Remaining priority screenshots: manga selection and export settings, actual converted output, queue progress, Send to eReader/device choice, extension recovery and backup/restore, web chapter analysis and completed book. The experimental compression feature is not in these builds; add its guide and capture only after a verified UI implementation.
+
 ## Visual walkthroughs by task
 
 Choose your platform and task. **Captured** means relevant real screens exist; **partial** means the complete journey or output is not pictured. Desktop remains a development preview, and its images are from Windows QA rather than every supported operating system.
