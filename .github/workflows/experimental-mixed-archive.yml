@@ -1,0 +1,47 @@
+name: Experimental mixed comic archive QA
+on:
+  push:
+    branches: [experiment/smart-manga-compression-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/experiment/smart-manga-compression-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile and test shared archive writers
+        shell: bash
+        env:
+          NOOIR_OUTPUT_DIR: tests/generated
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          core=overlay/app/src/main/java/dev/nooir/bridge
+          kotlinc "$core"/{XtcCodec.kt,ExportFormats.kt,NooirDeviceProfiles.kt,BookArchiveWriter.kt,Epub2Writer.kt} tests/FormatsTest.kt -include-runtime -d "$RUNNER_TEMP/mixed.jar"
+          java -Djava.awt.headless=true -jar "$RUNNER_TEMP/mixed.jar"
+          kotlinc "$core"/{XtcCodec.kt,ExportFormats.kt,NooirDeviceProfiles.kt,BookArchiveWriter.kt,Epub2Writer.kt} tests/Epub2Test.kt -include-runtime -d "$RUNNER_TEMP/epub2.jar"
+          java -Djava.awt.headless=true -jar "$RUNNER_TEMP/epub2.jar"
+      - name: EPUBCheck mixed image books
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL -o "$RUNNER_TEMP/epubcheck.zip" https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
+          echo "33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c  $RUNNER_TEMP/epubcheck.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/epubcheck.zip" -d "$RUNNER_TEMP/epubcheck"
+          jar=$(find "$RUNNER_TEMP/epubcheck" -name epubcheck.jar -print -quit)
+          test -n "$jar"
+          java -jar "$jar" tests/generated/MihonNooir_Mixed_EPUB.epub
+          java -jar "$jar" tests/generated/MihonNooir_Mixed_EPUB2.epub
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experimental-mixed-epubs
+          path: tests/generated/MihonNooir_Mixed_*.epub
+          if-no-files-found: warn
