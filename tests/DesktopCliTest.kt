@@ -61,6 +61,29 @@ fun main() {
             }
             check(runCatching { NooirDesktopCli.main(args) }.isFailure) { "Existing export must not be overwritten" }
         }
+        // Exercise the actual public CLI, not only the standalone selector.
+        for (format in listOf(ExportFormat.CBZ, ExportFormat.EPUB2, ExportFormat.EPUB)) {
+            val original = File(root, "sample-"+format.name+"."+format.extension)
+            val compressed = File(root, "compressed-"+format.name+"."+format.extension)
+            NooirDesktopCli.main(arrayOf("--input",input.absolutePath,"--output",compressed.absolutePath,
+                "--format",format.name,"--device","X4","--options-token",options.token(),
+                "--title","MangaNooir Test","--compression","BALANCED"))
+            ZipFile(original).use { a -> ZipFile(compressed).use { b ->
+                val prefix = if (format == ExportFormat.CBZ) "pages/" else "OEBPS/images/"
+                val before = a.entries().asSequence().filter { it.name.startsWith(prefix) }.toList()
+                val after = b.entries().asSequence().filter { it.name.startsWith(prefix) }.toList()
+                check(before.size == 4 && after.size == before.size)
+                for ((old,new) in before.zip(after)) {
+                    check(old.name.substringBeforeLast('.') == new.name.substringBeforeLast('.'))
+                    check(new.compressedSize <= old.compressedSize)
+                    val x = a.getInputStream(old).use { ImageIO.read(it) }
+                    val y = b.getInputStream(new).use { ImageIO.read(it) }
+                    try { check(x.width == y.width && x.height == y.height) }
+                    finally { x.flush(); y.flush() }
+                }
+            }}
+            println("PASS actual desktop compression CLI "+format.name+" original="+original.length()+" compressed="+compressed.length())
+        }
         val cbz = File(root, "archive.cbz")
         ZipOutputStream(cbz.outputStream()).use { zip ->
             for (page in listOf("10.png" to image(10), "2.png" to image(2))) {
