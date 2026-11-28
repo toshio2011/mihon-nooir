@@ -8,7 +8,22 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Already processed page image, not a manga-source URL. No server required. */
-data class ArchivePage(val chapter: String, val imagePng: ByteArray, val width: Int, val height: Int, val isCover: Boolean = false)
+enum class ArchiveImageType(val extension: String, val mime: String) {
+    PNG("png", "image/png"), JPEG("jpg", "image/jpeg")
+}
+
+// Retain the existing payload parameter name and default for source compatibility.
+data class ArchivePage(val chapter: String, val imagePng: ByteArray, val width: Int, val height: Int, val isCover: Boolean = false,
+    val imageType: ArchiveImageType = ArchiveImageType.PNG) {
+    fun validateImageType() {
+        if (imageType == ArchiveImageType.JPEG) {
+            require(imagePng.size >= 4 && imagePng[0].toInt() and 255 == 255 &&
+                imagePng[1].toInt() and 255 == 216 && imagePng[2].toInt() and 255 == 255) {
+                "Invalid JPEG page signature"
+            }
+        }
+    }
+}
 
 /** EPUB 3 fixed-layout / CBZ writing with metadata embedded in the formats readers recognize.
  * Page arrays are processed one at a time so a long comic does not live in RAM.
@@ -30,6 +45,7 @@ object BookArchiveWriter {
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
             }
             val sections = linkedMapOf<String, MutableList<Int>>()
+            val imageTypes = mutableListOf<ArchiveImageType>()
             var count = 0
             var dedicatedCover = false
             val groups = mutableListOf<Pair<Int, List<Int>>>()
@@ -40,7 +56,7 @@ object BookArchiveWriter {
                 if (groupPages.isEmpty() || format != ExportFormat.EPUB) return
                 val start = groupStart
                 val content = groupPages.joinToString("") { n ->
-                    "<div class=\"page\"><img alt=\"Page $n\" src=\"../images/p%05d.png\"/></div>".format(n)
+                    "<div class=\"page\"><img alt=\"Page $n\" src=\"../images/p%05d.%s\"/></div>".format(n, imageTypes[n - 1].extension)
                 }
                 entry(zip, "OEBPS/text/p%05d.xhtml".format(start), """<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" lang="${xml(meta.language)}"><head><title>${xml(meta.title)}</title><style>html,body{margin:0;padding:0;background:white}.page{page-break-after:always;break-after:page;text-align:center}.page:last-child{page-break-after:auto;break-after:auto}.page img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;margin:auto}</style></head><body>$content</body></html>""")
@@ -50,7 +66,9 @@ object BookArchiveWriter {
             for (page in pages) {
                 require(page.width > 0 && page.height > 0 && page.imagePng.isNotEmpty()) { "Invalid image page" }
                 require(count < 65535) { "Too many pages" }
+                page.validateImageType()
                 count++
+                imageTypes += page.imageType
                 if (count == 1 && page.isCover) dedicatedCover = true
                 sections.getOrPut(page.chapter) { mutableListOf() }.add(count)
                 if (format == ExportFormat.EPUB && pagesPerXhtml != 1) {
@@ -59,19 +77,19 @@ object BookArchiveWriter {
                     groupChapter = page.chapter
                     groupPages.add(count)
                 }
-                val imagePath = if (format == ExportFormat.EPUB) "OEBPS/images/p%05d.png".format(count)
-                                else "pages/p%05d.png".format(count)
+                val imagePath = if (format == ExportFormat.EPUB) "OEBPS/images/p%05d.%s".format(count, page.imageType.extension)
+                                else "pages/p%05d.%s".format(count, page.imageType.extension)
                 entry(zip, imagePath, page.imagePng)
                 if (format == ExportFormat.EPUB && pagesPerXhtml == 1) {
                     groups += count to listOf(count)
                     entry(zip, "OEBPS/text/p%05d.xhtml".format(count), """<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" lang="${xml(meta.language)}"><head><title>${xml(meta.title)}</title><meta name="viewport" content="width=${page.width},height=${page.height}"/><style>html,body{margin:0;padding:0;width:100%%;height:100%%;background:white}img{display:block;width:100%%;height:100%%;object-fit:contain}</style></head><body><img alt="Page $count" src="../images/p%05d.png"/></body></html>""".format(count))
+<html xmlns="http://www.w3.org/1999/xhtml" lang="${xml(meta.language)}"><head><title>${xml(meta.title)}</title><meta name="viewport" content="width=${page.width},height=${page.height}"/><style>html,body{margin:0;padding:0;width:100%%;height:100%%;background:white}img{display:block;width:100%%;height:100%%;object-fit:contain}</style></head><body><img alt="Page $count" src="../images/p%05d.%s"/></body></html>""".format(count, page.imageType.extension))
                 }
             }
             flushGroup()
             require(count > 0) { "At least one manga page is required" }
             if (format == ExportFormat.EPUB) {
-                writeEpubIndex(zip, sections, count, meta, dedicatedCover, groups)
+                writeEpubIndex(zip, sections, count, meta, dedicatedCover, groups, imageTypes)
             } else {
                 writeComicInfo(zip, sections, count, meta, dedicatedCover)
             }
@@ -90,12 +108,12 @@ object BookArchiveWriter {
         entry(zip, "nooir-metadata.json", jsonMetadata(m)) // richer metadata for later round-trip; readers may ignore it
     }
 
-    private fun writeEpubIndex(zip: ZipOutputStream, sections: Map<String, List<Int>>, count: Int, m: ExtendedMetadata, dedicatedCover: Boolean, groups: List<Pair<Int, List<Int>>>) {
+    private fun writeEpubIndex(zip: ZipOutputStream, sections: Map<String, List<Int>>, count: Int, m: ExtendedMetadata, dedicatedCover: Boolean, groups: List<Pair<Int, List<Int>>>, imageTypes: List<ArchiveImageType>) {
         val uuid = m.identifier.ifBlank { "urn:uuid:${UUID.randomUUID()}" }
         val manifest = buildString {
             append("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>")
             for (i in 1..count) {
-                append("<item id=\"i$i\" href=\"images/p%05d.png\" media-type=\"image/png\"".format(i))
+                append("<item id=\"i$i\" href=\"images/p%05d.%s\" media-type=\"%s\"".format(i, imageTypes[i - 1].extension, imageTypes[i - 1].mime))
                 if (i == 1) append(" properties=\"cover-image\"")
                 append("/>")
 
