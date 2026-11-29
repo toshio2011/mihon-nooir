@@ -108,7 +108,7 @@ object NooirUpload {
         val uri = URI("http://" + deviceHost.trim())
         require(uri.scheme == "http" && uri.host != null && uri.port == -1 &&
             uri.rawUserInfo == null && uri.path.isNullOrEmpty() && uri.rawQuery == null) {
-            "Enter XTEink IP or hostname only"
+            "Enter reader IP or hostname only"
         }
         val folder = URLEncoder.encode(destination, StandardCharsets.UTF_8.name())
         val boundary = "MangaNooir-" + UUID.randomUUID()
@@ -197,7 +197,7 @@ object NooirUpload {
         val uri = URI("http://" + deviceHost.trim())
         require(uri.scheme == "http" && uri.host != null && uri.rawUserInfo == null &&
             uri.port == -1 && uri.path.isNullOrEmpty() && uri.rawQuery == null) {
-            "Use only your XTEink IP address or local hostname (e.g. crosspoint.local)"
+            "Use only your reader IP address or local hostname (e.g. crosspoint.local)"
         }
         val conn = (URI("http://" + uri.host + "/api/status").toURL().openConnection() as HttpURLConnection)
         try {
@@ -205,7 +205,7 @@ object NooirUpload {
             conn.connectTimeout = 5000
             conn.readTimeout = 8000
             check(conn.responseCode == 200) {
-                "Cannot reach Nooir File Transfer (HTTP " + conn.responseCode + "). Enable File Transfer on XTEink."
+                "Cannot reach Nooir File Transfer (HTTP " + conn.responseCode + "). Enable File Transfer on your compatible reader."
             }
             val status = conn.inputStream.bufferedReader().use { it.readText() }
             check(status.contains("\"device\"") && status.contains("\"version\"")) {
