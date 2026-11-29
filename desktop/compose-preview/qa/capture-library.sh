@@ -199,6 +199,18 @@ import -window "$window" "$out/compose-history.png"
 xdotool mousemove --window "$window" 40 341 click 1
 sleep 2
 import -window "$window" "$out/compose-more.png"
+# Actual firmware-aware transfer chooser, no real reader or upload involved.
+xdotool mousemove --window "$window" 970 432 click 1
+for i in {1..20}; do
+  if grep -Fxq 'QA_DEVICE_TRANSFER_HUB_OPEN' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_DEVICE_TRANSFER_HUB_OPEN' "$out/application.log"
+sleep 2
+import -window root "$out/compose-send-to-device.png"
+test -s "$out/compose-send-to-device.png"
+xdotool key Escape
+sleep 2
 # Open the source hub and capture its actual window, then click Local files.
 xdotool mousemove --window "$window" 970 148 click 1
 for i in {1..20}; do
@@ -241,6 +253,7 @@ grep -Fxq 'PASS: local manga, PDF, EPUB conversion and decoded output' "$out/loc
 
 gradle -p desktop/compose-preview qaReaderTransfer --no-daemon --stacktrace > "$out/reader-transfer-test.log" 2>&1
 grep -Fxq 'PASS: private reader address validation, multipart, duplicate refusal, exact ACK, size verification and source immutability' "$out/reader-transfer-test.log"
+grep -Fxq 'PASS: compatible status preflight rejects unrelated servers before POST and preserves legacy firmware' "$out/reader-transfer-test.log"
 
 gradle -p desktop/compose-preview qaPosition --no-daemon --stacktrace > "$out/position-test.log" 2>&1
 grep -Fxq 'PASS: explicit position save, reopen, conflict and rewind refusal' "$out/position-test.log"
