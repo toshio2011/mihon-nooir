@@ -34,7 +34,7 @@ adb shell am instrument -w -r \
   dev.nooir.mihontrial.foss.test/androidx.test.runner.AndroidJUnitRunner \
   | tee diagnostic-instrumentation.txt
 
-# All six tests MUST have run and passed, including the large-reader raster
+# All seven tests MUST have run and passed, including large-reader raster and compression
 # test. Keep the named list, successful status count and runner summary aligned.
 for required in \
   realAndroidCbzZipAndRenderParity \
@@ -42,12 +42,13 @@ for required in \
   savedBinaryPreviewReadsActualSafBytes \
   oversizedRowZoomRespectsToggleAndAutoFit \
   mixedSlantedRowsAndPanelsThroughAndroidExport \
-  largeReaderRasterMemoryAndColor
+  largeReaderRasterMemoryAndColor \
+  largeReaderArchiveCompression
 do
   grep -Fq "INSTRUMENTATION_STATUS: test=${required}" diagnostic-instrumentation.txt
 done
-test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.txt)" -eq 6
-grep -Fxq 'OK (6 tests)' diagnostic-instrumentation.txt
+test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.txt)" -eq 7
+grep -Fxq 'OK (7 tests)' diagnostic-instrumentation.txt
 grep -Fxq 'INSTRUMENTATION_CODE: -1' diagnostic-instrumentation.txt
 
 echo "Rendering public synthetic EPUB novels and images into XTC/XTCH on Android"
