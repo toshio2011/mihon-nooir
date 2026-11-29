@@ -295,14 +295,13 @@ fun NooirExportDialog(
                 } else {
                     Text("Choose a page image or CBZ above to test the conversion preview.")
                 }
-                Text(if (profile.xteinkWifi) "XTEink Wi-Fi transfer (compatible firmware only)"
-                    else "Direct XTEink Wi-Fi sending is unavailable for this reader. Save the file and transfer it with the reader’s supported method.")
+                Text(NooirDeviceProfiles.transferHint(device))
                 if (profile.xteinkWifi) OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
                     label = { Text("Device hostname or IP") },
                     singleLine = true,
-                    supportingText = { Text("Use crosspoint.local or the IP shown on your XTEink") },
+                    supportingText = { Text("Use crosspoint.local or the IP shown on your reader") },
                 )
                 if (profile.xteinkWifi) OutlinedTextField(
                     value = destination,
@@ -331,7 +330,7 @@ fun NooirExportDialog(
                     saveSettings()
                     onDismiss()
                     onSend(selectedFormat, device, host.trim(), destination.trim(), quickExport, options, outputName.trim(), effectiveCompression())
-                }) { Text("Send to XTEink") }
+                }) { Text("Send to Device") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
