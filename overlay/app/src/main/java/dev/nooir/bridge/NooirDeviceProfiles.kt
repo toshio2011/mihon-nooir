@@ -62,6 +62,31 @@ object NooirDeviceProfiles {
         NooirDeviceProfile("POCKETBOOK_VERSE_PRO", "PocketBook Verse Pro", 1072, 1448, ExportFormat.CBZ, archive, false),
     )
 
+    // Keep stock and existing IDs unchanged. Only explicitly supported models
+    // may opt in to a different firmware profile; queued jobs retain that ID.
+    private const val CROSSPOINT_SUFFIX = ":CROSSPOINT"
+    private val crosspointOptional = setOf("BOOX_PICCO")
+
+    fun supportsFirmwareChoice(id: String): Boolean = stockId(id) in crosspointOptional
+    fun stockId(id: String): String = id.removeSuffix(CROSSPOINT_SUFFIX)
+    fun isCrossPoint(id: String): Boolean = id.endsWith(CROSSPOINT_SUFFIX) && supportsFirmwareChoice(id)
+    fun crossPointId(id: String): String {
+        require(supportsFirmwareChoice(id)) { "CrossPoint profile is not qualified for this model" }
+        return stockId(id) + CROSSPOINT_SUFFIX
+    }
+
+    fun transferHint(id: String): String {
+        val profile = forId(id)
+        return when {
+            profile.xteinkWifi -> "Direct Wi-Fi: compatible CrossPoint / Folio Nooir file transfer server required. Open File Transfer on the reader and connect to the same trusted network."
+            id == "BOOX_PICCO" -> "Stock Picco: save EPUB, then import with BOOX Tiles (booxtiles.com) or copy using a supported USB/SD card method."
+            id.startsWith("BOOX_") -> "Save the book, then use BOOXDrop on the reader where supported, or copy via USB."
+            id.startsWith("KINDLE_") -> "Save EPUB, then use Send to Kindle (amazon.com/sendtokindle). EPUB is not copied directly over USB."
+            id.startsWith("KOBO_") || id.startsWith("POCKETBOOK_") -> "Save the book, then copy via USB or use your reader's supported file-transfer method."
+            else -> "Save the book and transfer using your reader's supported USB, SD card or wireless method."
+        }
+    }
+
     private const val CUSTOM_PREFIX = "CUSTOM:"
     private val customPattern = Regex("^CUSTOM:([0-9]{2,4})x([0-9]{2,4})$")
 
@@ -78,6 +103,12 @@ object NooirDeviceProfiles {
 
     fun forId(id: String): NooirDeviceProfile {
         builtins.firstOrNull { it.id == id }?.let { return it }
+        if (isCrossPoint(id)) {
+            val base = forId(stockId(id))
+            return base.copy(id=id, name=base.name+" (CrossPoint)", autoFormat=ExportFormat.XTCH,
+                formats=setOf(ExportFormat.XTC,ExportFormat.XTCH,ExportFormat.EPUB,ExportFormat.EPUB2),
+                xteinkWifi=true, note="Experimental CrossPoint firmware profile. XTC/XTCH and direct Wi-Fi require compatible installed firmware; physical-reader validation pending.")
+        }
         val match = customPattern.matchEntire(id)
             ?: throw IllegalArgumentException("Unknown reader preset: $id")
         val width = match.groupValues[1].toInt()
