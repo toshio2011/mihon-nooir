@@ -3,9 +3,9 @@
 # This script NEVER runs on the user's phone or uninstalls either application.
 set -euo pipefail
 official="dev.nooir.mihontrial.foss"
-qa="dev.nooir.mihontrial.foss.qa"
+qa="dev.nooir.mihontrial.foss.test"
 official_apk="official/app-universal-foss.apk"
-qa_apk="qa-artifact/MihonNooir-QA-universal.apk"
+qa_apk="qa-artifact/MihonNooirTest-universal.apk"
 test -s "$official_apk"
 test -s "$qa_apk"
 
@@ -56,4 +56,4 @@ if adb logcat -d -v brief -t 500 | grep -F "FATAL EXCEPTION" | grep -F "$qa"; th
   echo "QA app crashed after launch" >&2
   exit 1
 fi
-echo "PASS: published v1.0.17 and isolated QA coexist with different UIDs; official app remains installed"
+echo "PASS: published v1.0.20 and isolated QA coexist with different UIDs; official app remains installed"

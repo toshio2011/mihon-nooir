@@ -8,9 +8,9 @@ from pathlib import Path
 import argparse
 
 PUBLIC_ID = "dev.nooir.mihontrial.foss"
-QA_ID = "dev.nooir.mihontrial.foss.qa"
+QA_ID = "dev.nooir.mihontrial.foss.test"
 PUBLIC_LABEL = '<string name="app_name" translatable="false">MihonNooir</string>'
-QA_LABEL = '<string name="app_name" translatable="false">MihonNooir QA</string>'
+QA_LABEL = '<string name="app_name" translatable="false">MihonNooirTest</string>'
 
 def replace_exactly_once(path: Path, old: str, new: str) -> None:
     content = path.read_text(encoding="utf-8")
@@ -37,8 +37,8 @@ def prepare(upstream: Path) -> None:
             initWith(release)
 
             // Disposable, debug-signed tester; NEVER an official in-place update.
-            applicationIdSuffix = ".foss.qa"
-            versionNameSuffix = "-qa"
+            applicationIdSuffix = ".foss.test"
+            versionNameSuffix = "-test"
 '''
     # Verify all expected properties BEFORE any write to avoid half-patching.
     gradle_text = gradle.read_text(encoding="utf-8")
@@ -51,9 +51,20 @@ def prepare(upstream: Path) -> None:
     if 'android:label="@string/app_name"' not in xml:
         raise ValueError("Application label is not the localized app_name resource")
 
+    # This tester must never offer the stable APK as an in-place update.
+    updater = root / "app/src/main/java/eu/kanade/tachiyomi/data/updater/AppUpdateChecker.kt"
+    updater_text = updater.read_text(encoding="utf-8")
+    start = "    suspend fun checkForUpdate(forceCheck: Boolean = false): GetApplicationRelease.Result {"
+    end = "\n}\n\nval GITHUB_REPO"
+    if updater_text.count(start) != 1 or updater_text.count(end) != 1:
+        raise ValueError("Unexpected updater source; refusing QA patch")
+    before, body = updater_text.split(start, 1)
+    _, after = body.split(end, 1)
+    updater.write_text(before + start + "\n        return GetApplicationRelease.Result.NoNewUpdate\n    }" + end + after, encoding="utf-8")
+
     replace_exactly_once(gradle, original, replacement)
     replace_exactly_once(translations, PUBLIC_LABEL, QA_LABEL)
-    if 'applicationIdSuffix = ".foss.qa"' not in gradle.read_text(encoding="utf-8"):
+    if 'applicationIdSuffix = ".foss.test"' not in gradle.read_text(encoding="utf-8"):
         raise ValueError("QA application suffix missing after substitution")
     print(f"Prepared isolated debug tester {QA_ID} (official stays {PUBLIC_ID})")
 

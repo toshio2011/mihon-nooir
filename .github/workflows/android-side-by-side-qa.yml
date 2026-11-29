@@ -17,7 +17,7 @@ concurrency:
 jobs:
   qa-apk:
     # No release key/secrets; never alter the public Android application ID.
-    if: ${{ github.repository == 'toshio2011/mihon-nooir' && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'integration/visual-preview-android-windows-20261113' }}
+    if: ${{ github.repository == 'toshio2011/mihon-nooir' && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'qa/mihonnooir-test-compression-20261129' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile .github/scripts/prepare-side-by-side-qa.py
-          test "$(tr -d '\r\n' < config/version.txt)" = "1.0.17"
+          test "$(tr -d '\r\n' < config/version.txt)" = "1.0.20"
       - name: Install Java 21
         uses: actions/setup-java@v4
         with:
@@ -67,9 +67,9 @@ jobs:
           for apk in "$path"/*-foss.apk; do
             unzip -tq "$apk" >/dev/null
             badging=$("$aapt" dump badging "$apk")
-            grep -Fq "name='dev.nooir.mihontrial.foss.qa'" <<< "$badging"
-            grep -Fq "versionName='1.0.17-qa'" <<< "$badging"
-            grep -Fq "application-label:'MihonNooir QA'" <<< "$badging"
+            grep -Fq "name='dev.nooir.mihontrial.foss.test'" <<< "$badging"
+            grep -Fq "versionName='1.0.20-test'" <<< "$badging"
+            grep -Fq "application-label:'MihonNooirTest'" <<< "$badging"
             signature=$("$apksigner" verify --verbose --print-certs "$apk")
             grep -Fq 'CN=Android Debug' <<< "$signature"
             permissions=$("$aapt" dump permissions "$apk")
@@ -80,7 +80,7 @@ jobs:
               fi
             done
             manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
-            grep -Fq 'dev.nooir.mihontrial.foss.qa.provider' <<< "$manifest"
+            grep -Fq 'dev.nooir.mihontrial.foss.test.provider' <<< "$manifest"
             if grep -Fq '"dev.nooir.mihontrial.foss.provider"' <<< "$manifest"; then
               echo 'QA manifest still contains the official app provider authority' >&2
               exit 1
@@ -92,26 +92,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p qa-artifact
-          cp upstream/app/build/outputs/apk/foss/app-arm64-v8a-foss.apk qa-artifact/MihonNooir-QA-arm64-v8a.apk
-          cp upstream/app/build/outputs/apk/foss/app-universal-foss.apk qa-artifact/MihonNooir-QA-universal.apk
+          cp upstream/app/build/outputs/apk/foss/app-arm64-v8a-foss.apk qa-artifact/MihonNooirTest-arm64-v8a.apk
+          cp upstream/app/build/outputs/apk/foss/app-universal-foss.apk qa-artifact/MihonNooirTest-universal.apk
           (
             cd qa-artifact
-            sha256sum MihonNooir-QA-*.apk > SHA256SUMS.txt
+            sha256sum MihonNooirTest-*.apk > SHA256SUMS.txt
           )
           {
-            echo "Experimental side-by-side MihonNooir QA"
+            echo "Experimental side-by-side MihonNooirTest compression candidate"
             echo "Source commit: $GITHUB_SHA"
-            echo "Package: dev.nooir.mihontrial.foss.qa"
-            echo "Version: 1.0.17-qa"
+            echo "Package: dev.nooir.mihontrial.foss.test"
+            echo "Version: 1.0.20-test"
             echo "Signer: Android Debug (not compatible with official app updates)"
-            echo "Official v1.0.17: dev.nooir.mihontrial.foss (MUST stay installed)"
+            echo "Official v1.0.20: dev.nooir.mihontrial.foss (MUST stay installed)"
             echo "No migration or shared application data. Test copies of books only."
-            echo "No automatic update or release; DO NOT uninstall public MihonNooir."
+            echo "Stable update checks disabled in tester. No automatic update or release; DO NOT uninstall public MihonNooir."
           } > qa-artifact/READ_ME_FIRST.txt
       - name: Upload only the verified side-by-side QA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mihonnooir-android-qa-side-by-side-debug
+          name: mihonnooir-test-compression-side-by-side
           path: qa-artifact/*
           if-no-files-found: error
           retention-days: 14
@@ -124,9 +124,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: mihonnooir-android-qa-side-by-side-debug
+          name: mihonnooir-test-compression-side-by-side
           path: qa-artifact
-      - name: Verify QA package bytes and download published official v1.0.17
+      - name: Verify QA package bytes and download published official v1.0.20
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,7 +135,7 @@ jobs:
           set -euo pipefail
           (cd qa-artifact && sha256sum -c SHA256SUMS.txt)
           mkdir -p official
-          gh release download v1.0.17 --repo "$GH_REPO" \
+          gh release download v1.0.20 --repo "$GH_REPO" \
             --pattern 'app-universal-foss.apk' --pattern 'SHA256SUMS.txt' --dir official
           test -s official/app-universal-foss.apk
           (
@@ -165,7 +165,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mihonnooir-qa-dual-install-emulator-evidence
+          name: mihonnooir-test-dual-install-evidence
           path: |
             qa-emulator-install.txt
             qa-emulator-launch.txt
