@@ -183,6 +183,9 @@ internal fun ComposeReaderTransferHub(initialFile:File?=null,close:()->Unit){
     var method by remember{mutableStateOf(ReaderHandoff.XTEINK)}
     var direct by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
+    LaunchedEffect(Unit) {
+        if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_DEVICE_TRANSFER_HUB_OPEN")
+    }
     if(direct){ComposeTransfer(initialFile=chosen){direct=false};return}
     val file=chosen
     val compatible=file!=null && method.accepts(file)
