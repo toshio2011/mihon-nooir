@@ -309,7 +309,7 @@ fun AnyFileTransferDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Send to eReader · Convert files") },
+        title = { Text("Send to Device · Convert files") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
@@ -500,18 +500,18 @@ fun AnyFileTransferDialog(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text("XTEink hostname or IP") },
+                    label = { Text("Reader hostname or IP") },
                     singleLine = true,
                     supportingText = { Text("Same trusted Wi-Fi. Example: 192.168.1.102 (without http://)") },
                 )
                 OutlinedTextField(
                     value = destination,
                     onValueChange = { destination = it },
-                    label = { Text("Destination folder on XTEink") },
+                    label = { Text("Destination folder on reader") },
                     singleLine = true,
                     supportingText = { Text("Use / if no Books folder exists.") },
                 )
-                if (!profile.xteinkWifi) Text("Direct Wi-Fi upload is only offered for compatible XTEink firmware. Save/export to the phone, then use the reader’s supported transfer method.")
+                if (!profile.xteinkWifi) Text(NooirDeviceProfiles.transferHint(device))
                 Button(enabled = canQueue, onClick = { enqueue(false) }) {
                     Text("Send " + chosen.size + " original file(s)")
                 }
@@ -643,7 +643,7 @@ fun AnyFileTransferDialog(
                                     progress = { pct.coerceIn(0, 100) / 100f },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Text("  " + pct + "% sent · wait for XTEink confirmation at 100%")
+                                Text("  " + pct + "% sent · wait for reader confirmation at 100%")
                             } else {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 Text("  Processing; total page count may not yet be known")
