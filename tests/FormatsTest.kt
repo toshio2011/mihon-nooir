@@ -59,6 +59,28 @@ fun main() {
   it.width==480 && it.height==800 && it.autoFormat==ExportFormat.EPUB &&
    it.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2) && !it.xteinkWifi
  }) { "Picco compatibility must not change when reordering" }
+ // Firmware choice is model-specific, never inferred from BOOX branding.
+ val piccoCrossPoint=NooirDeviceProfiles.crossPointId("BOOX_PICCO")
+ check(NooirDeviceProfiles.isCrossPoint(piccoCrossPoint))
+ check(NooirDeviceProfiles.stockId(piccoCrossPoint)=="BOOX_PICCO")
+ check(NooirDeviceProfiles.forId(piccoCrossPoint).let {
+  it.width==480 && it.height==800 && it.xteinkWifi &&
+   it.autoFormat==ExportFormat.XTCH &&
+   it.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2,ExportFormat.XTC,ExportFormat.XTCH)
+ })
+ check(ExportFormat.XTC.resolved(piccoCrossPoint)==ExportFormat.XTC)
+ check(ExportFormat.XTCH.resolved(piccoCrossPoint)==ExportFormat.XTCH)
+ check(runCatching { ExportFormat.XTC.resolved("BOOX_PICCO") }.isFailure)
+ for(id in booxIds.filter { it!="BOOX_PICCO" }) {
+  check(!NooirDeviceProfiles.supportsFirmwareChoice(id))
+  check(!NooirDeviceProfiles.forId(id).xteinkWifi)
+  check(runCatching { NooirDeviceProfiles.forId(id+":CROSSPOINT") }.isFailure)
+  check(NooirDeviceProfiles.transferHint(id).contains("BOOXDrop"))
+ }
+ check(NooirDeviceProfiles.transferHint("BOOX_PICCO").contains("Tiles"))
+ check(NooirDeviceProfiles.transferHint("KINDLE_PW12").contains("Send to Kindle"))
+ check(NooirDeviceProfiles.transferHint("KOBO_CLARA_BW").contains("USB"))
+ println("PASS: model-specific firmware profile and external transfer guidance")
  println("PASS: shared device ordering and Picco compatibility")
  check(ExportFormat.AUTO.resolved("X4")==ExportFormat.XTCH)
  check(ExportFormat.AUTO.resolved("X3")==ExportFormat.XTCH)
