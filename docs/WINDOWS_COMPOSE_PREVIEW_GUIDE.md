@@ -2,6 +2,8 @@
 
 > **Experimental, not an official release.** Android v1.0.20 is unchanged. Keep the existing Swing preview and your original backup. The native Compose preview passed its CI regression and packaging gates, but physical Windows and XTEink acceptance remain open.
 
+**Current visual walkthrough:** [Windows visual quick start](WINDOWS_VISUAL_QUICK_START.md) links the latest reviewed real capture archive and distinguishes the remaining release gates. [Send to Device guide](SEND_TO_DEVICE.md) covers the firmware-aware transfer workflow. Historical checkpoints below remain dated evidence, not the current feature matrix.
+
 ## 1. Download and launch
 
 - [Windows portable ZIP (~305 MB)](https://github.com/toshio2011/mihon-nooir/actions/runs/45952282235/artifacts/15177533204) (GitHub sign-in required; CI artifacts expire).
