@@ -104,7 +104,7 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
                 ExportChoice(format.name, ExportFormat.entries.filter { it != ExportFormat.AUTO && device.accepts(it) }.map { it.name }, !busy) {
                     format = ExportFormat.valueOf(it); outputText = ""
                 }
-                if(device.xteinkWifi && valid && output!=null)OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to XTEink")}
+                if(device.xteinkWifi && valid && output!=null)OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                 MangaPreferenceActions(options,!busy,defaults.warning) { options = it }
                 ComposeMangaSettings(options,format,!busy) { options = it }
                 if (format in setOf(ExportFormat.CBZ,ExportFormat.EPUB,ExportFormat.EPUB2)) {
@@ -256,7 +256,7 @@ internal fun ConvertedBookPreview(file: File, back: () -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = back) { Text("Back to export") }
-            TextButton(onClick = { sendOpen = true }) { Text("Send to eReader") }
+            TextButton(onClick = { sendOpen = true }) { Text("Send to Device") }
         }
         if (sendOpen) ComposeReaderTransferHub(initialFile = file) { sendOpen = false }
     }
