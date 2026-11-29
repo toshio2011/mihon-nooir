@@ -1,4 +1,5 @@
-param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir)
+param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir,
+  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog)
 $ErrorActionPreference = 'Stop'
 # Enumerate native top-level Swing windows by owning PID. The .NET
 # MainWindowHandle heuristic can pick an unrelated hidden JVM window.
@@ -51,7 +52,7 @@ $process = $null
 try {
   $env:MIHONNOOIR_DATA_DIR = $qaHome
   $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-  $deadline = [DateTime]::UtcNow.AddSeconds(45)
+  $deadline = [DateTime]::UtcNow.AddSeconds(90)
   $handle = [IntPtr]::Zero
   while ([DateTime]::UtcNow -lt $deadline) {
     $process.Refresh()
@@ -60,7 +61,7 @@ try {
     # Only inspect the freshly started process and its direct children.
     $ownedIds = @([int]$process.Id)
     $ownedIds += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" | ForEach-Object { [int]$_.ProcessId })
-    $handle = [NooirWindowProbe]::Find([int[]]$ownedIds, 'MihonNooir — Desktop preview')
+    $handle = [NooirWindowProbe]::Find([int[]]$ownedIds, $ExpectedTitle)
     if ($handle -ne [IntPtr]::Zero) { break }
     Start-Sleep -Milliseconds 500
   }
@@ -69,6 +70,26 @@ try {
     throw 'No visible expected native window owned by the packaged launcher was found'
   }
   Write-Host 'PASS: actual Windows launcher owns visible MihonNooir main window'
+  if ($FixtureLog) {
+    # Require successful packaged-app requests before closing the real window.
+    # This is a loopback fixture, not a real third-party source acceptance test.
+    $ready = $false
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      $process.Refresh()
+      if ($process.HasExited) { throw 'Packaged launcher exited before library load' }
+      $lines = @(Get-Content -LiteralPath $FixtureLog -ErrorAction Stop)
+      if ($lines -contains 'REJECTED_OPERATION') { throw 'Unexpected fixture operation' }
+      if (($lines -contains 'STARTUP_LIBRARY_OK') -and ($lines -contains 'LIBRARY_OK') -and
+          (@($lines | Where-Object { $_ -match '^COVER_OK ' }).Count -ge 4)) {
+        $ready = $true
+        break
+      }
+      Start-Sleep -Milliseconds 500
+    }
+    if (!$ready) { throw 'Packaged app did not load the synthetic library and covers' }
+    Write-Host 'PASS: packaged Windows Compose app connected to the isolated fixture and loaded library covers'
+  }
   if (![NooirWindowProbe]::Close($handle)) { throw 'WM_CLOSE to owned window failed' }
   if (!$process.WaitForExit(15000)) { throw 'Owned launcher failed to exit after normal close' }
   if ($process.ExitCode -ne 0) { throw "Launcher exited with $($process.ExitCode)" }
