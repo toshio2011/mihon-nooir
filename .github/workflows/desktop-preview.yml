@@ -60,19 +60,38 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Strict frozen public Android baseline; only Windows-owned files and reviewed test adapters may differ.
-          # Main advanced only by reviewed Android documentation, including PR #140.
-          # Keep the original released-source guard independently of the integration base.
-          released=72baf818aa4d26b5d33cffae8259200913a3a781
-          base=9b0be79fb715798fdbb07be64b363750cea2a120
-          git diff --exit-code "$released" "$base" -- overlay/ config/ tools/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
-          git merge-base --is-ancestor "$base" HEAD
-          changed=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(README\.md$|docs/README\.md$|desktop/|docs/WINDOWS[^/]*\.md$|tests/(Desktop[^/]*\.kt|Windows[^/]*\.kt|SuwayomiBrowseTest\.kt|run_windows_full\.sh|run\.sh|test_overlay\.py)$|overlay/app/src/androidTest/java/dev/nooir/mangabridge/PanelDiagnosticArchiveInstrumentedTest\.kt$|\.github/scripts/panel-diagnostic-smoke\.sh$|overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles\.kt$|overlay/app/src/main/java/dev/nooir/mangabridge/(NooirToolsHubDialog|AnyFileTransferDialog)\.kt$|\.github/workflows/desktop-preview\.yml$|\.github/workflows/desktop-compose-experiment\.yml$|$)' || true)
-          test -z "$unexpected" || { printf 'STOP: unexpected changes:\n%s\n' "$unexpected" >&2; exit 1; }
-          # Only the explicitly approved shared profile and transfer menu files may differ.
-          git diff --exit-code "$base" HEAD -- overlay/ config/ tools/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml ':(exclude)overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles.kt' ':(exclude)overlay/app/src/main/java/dev/nooir/mangabridge/NooirToolsHubDialog.kt' ':(exclude)overlay/app/src/main/java/dev/nooir/mangabridge/AnyFileTransferDialog.kt' ':(exclude)overlay/app/src/androidTest/java/dev/nooir/mangabridge/PanelDiagnosticArchiveInstrumentedTest.kt'
-          echo 'PASS: released Android baseline preserved except approved profiles and transfer menus; signing/release unchanged'
+          # Combined QA is intentionally based on the reviewed Android+Windows candidate.
+          # Retain the independent historical public-release source check.
+          if [[ "${GITHUB_HEAD_REF:-}" == "qa/combined-release-acceptance-20261130" ]]; then
+            released=72baf818aa4d26b5d33cffae8259200913a3a781
+            historical=9b0be79fb715798fdbb07be64b363750cea2a120
+            candidate=0c04f1e5a83b705735742a4f235ed216d4e4f59e
+            git diff --exit-code "$released" "$historical" -- overlay/ config/ tools/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
+            git merge-base --is-ancestor "$historical" "$candidate"
+            git merge-base --is-ancestor "$candidate" HEAD
+            # No version, signing or release workflow edits in this combined QA.
+            git diff --exit-code "$released" "$candidate" -- config/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
+            # Freeze the exact previously tested integrated Android tree, without exceptions.
+            git diff --exit-code "$candidate" HEAD -- overlay/ config/ tools/ .github/scripts/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/|docs/|tests/Desktop[^/]*\.kt$|tests/run_windows_full\.sh$|\.github/workflows/desktop-preview\.yml$|\.github/workflows/desktop-compose-experiment\.yml$|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected combined QA changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: exact integrated Android candidate frozen; original released baseline and release configuration preserved'
+          else
+            # Strict frozen public Android baseline; only Windows-owned files and reviewed test adapters may differ.
+            # Main advanced only by reviewed Android documentation, including PR #140.
+            # Keep the original released-source guard independently of the integration base.
+            released=72baf818aa4d26b5d33cffae8259200913a3a781
+            base=9b0be79fb715798fdbb07be64b363750cea2a120
+            git diff --exit-code "$released" "$base" -- overlay/ config/ tools/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
+            git merge-base --is-ancestor "$base" HEAD
+            changed=$(git diff --name-only "$base" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(README\.md$|docs/README\.md$|desktop/|docs/WINDOWS[^/]*\.md$|tests/(Desktop[^/]*\.kt|Windows[^/]*\.kt|SuwayomiBrowseTest\.kt|run_windows_full\.sh|run\.sh|test_overlay\.py)$|overlay/app/src/androidTest/java/dev/nooir/mangabridge/PanelDiagnosticArchiveInstrumentedTest\.kt$|\.github/scripts/panel-diagnostic-smoke\.sh$|overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles\.kt$|overlay/app/src/main/java/dev/nooir/mangabridge/(NooirToolsHubDialog|AnyFileTransferDialog)\.kt$|\.github/workflows/desktop-preview\.yml$|\.github/workflows/desktop-compose-experiment\.yml$|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            # Only the explicitly approved shared profile and transfer menu files may differ.
+            git diff --exit-code "$base" HEAD -- overlay/ config/ tools/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml ':(exclude)overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles.kt' ':(exclude)overlay/app/src/main/java/dev/nooir/mangabridge/NooirToolsHubDialog.kt' ':(exclude)overlay/app/src/main/java/dev/nooir/mangabridge/AnyFileTransferDialog.kt' ':(exclude)overlay/app/src/androidTest/java/dev/nooir/mangabridge/PanelDiagnosticArchiveInstrumentedTest.kt'
+            echo 'PASS: released Android baseline preserved except approved profiles and transfer menus; signing/release unchanged'
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -583,7 +602,7 @@ jobs:
   live-web-acceptance:
     # Explicit, same-repository development test only. Never run on forks,
     # arbitrary input URLs, routine PRs or the public release workflow.
-    if: github.event_name == 'pull_request' && (github.head_ref == 'desktop/live-web-acceptance-20261125' || github.head_ref == 'desktop/final-acceptance-20261126') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && (github.head_ref == 'desktop/live-web-acceptance-20261125' || github.head_ref == 'desktop/final-acceptance-20261126' || github.head_ref == 'qa/combined-release-acceptance-20261130') && github.event.pull_request.head.repo.full_name == github.repository
     needs: build-jvm
     runs-on: ubuntu-latest
     timeout-minutes: 10
