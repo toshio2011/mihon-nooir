@@ -81,7 +81,7 @@ object MihonNooirExporter {
         compressionMode: SmartArchiveCompression.Mode = SmartArchiveCompression.Mode.ORIGINAL,
     ): ExportResult {
         require(NooirDeviceProfiles.forId(device).xteinkWifi) {
-            "This preset does not support the XTEink Wi-Fi transfer API. Save the export to your phone."
+            "This profile does not support direct Wi-Fi transfer. Save the export and use the reader's supported transfer method."
         }
         // Check the Nooir transfer server before spending time processing images.
         withContext(Dispatchers.IO) { NooirUpload.checkConnected(deviceHost) }
@@ -393,7 +393,7 @@ object MihonNooirExporter {
                 require(tmp.length() <= XteinkTransferPolicy.MAX_UPLOAD_BYTES) {
                     XteinkTransferPolicy.adviseIfTooLarge(tmp.length()) ?: "Unexpected transfer-size error"
                 }
-                onStage("Uploading to XTEink", locations.size, locations.size)
+                onStage("Uploading to reader", locations.size, locations.size)
                 NooirUpload.upload(tmp, requireNotNull(deviceHost),
                     requireNotNull(destinationFolder), onUploadProgress, filenameOverride = renamed)
                 if (actual == ExportFormat.XTC || actual == ExportFormat.XTCH) {
