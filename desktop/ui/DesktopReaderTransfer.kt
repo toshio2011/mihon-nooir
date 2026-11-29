@@ -75,6 +75,26 @@ internal class DesktopReaderTransfer private constructor(private val base: URI) 
         }
     }
 
+    /** Require the documented compatible reader status before sending any book.
+     * Legacy Folio Nooir servers need not provide newer firmwareFamily fields.
+     * This is a protocol preflight, not proof of hardware identity. */
+    private fun checkConnected() {
+        val c = (URI(base.toString() + "/api/status").toURL().openConnection(Proxy.NO_PROXY)
+            as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 8_000
+            readTimeout = 8_000
+            useCaches = false
+        }
+        try {
+            val status = MiniJson.parse(response(c, 16_384)).asObject()
+            require((status["device"] as? String)?.isNotBlank() == true &&
+                (status["version"] as? String)?.isNotBlank() == true) {
+                "Compatible reader status not found. Enable File Transfer on your reader, or save the book and use its supported transfer method."
+            }
+        } finally { c.disconnect() }
+    }
+
     private fun list(path: String): List<Entry> {
         val c = connection("/api/files", path)
         try {
@@ -101,6 +121,7 @@ internal class DesktopReaderTransfer private constructor(private val base: URI) 
         require(file.extension.equals(name.substringAfterLast('.'), true)) { "Keep the original file extension" }
         val length = file.length()
         XteinkTransferPolicy.adviseIfTooLarge(length)?.let { error(it) }
+        checkConnected()
         require(list(path).none { it.name.equals(name, true) }) {
             "Destination name already exists; nothing was uploaded"
         }

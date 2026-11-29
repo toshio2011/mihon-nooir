@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'desktop/compose-preview/**'
+      - 'desktop/ui/DesktopReaderTransfer.kt'
+      - 'tests/DesktopReaderTransferTest.kt'
       - '.github/workflows/desktop-compose-experiment.yml'
 permissions:
   contents: read
