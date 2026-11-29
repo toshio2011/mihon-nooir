@@ -27,6 +27,13 @@ data class NooirDeviceProfile(
 
 object NooirDeviceProfiles {
     private val xteink = setOf(ExportFormat.XTC, ExportFormat.XTCH, ExportFormat.EPUB, ExportFormat.EPUB2, ExportFormat.CBZ)
+    private val crosspointFormats = setOf(ExportFormat.XTC, ExportFormat.XTCH, ExportFormat.EPUB, ExportFormat.EPUB2)
+    // Explicit firmware-only presets: no stock firmware compatibility is implied.
+    private fun crosspointReader(id: String, name: String, width: Int, height: Int) =
+        NooirDeviceProfile(id, "$name (CrossPoint)", width, height, ExportFormat.XTCH,
+            crosspointFormats, true,
+            "Experimental preset. Requires compatible installed CrossPoint firmware; stock firmware is not supported by this preset. Physical playback and upload testing pending.")
+
     private val archive = setOf(ExportFormat.EPUB, ExportFormat.EPUB2, ExportFormat.CBZ)
     private val kindle = setOf(ExportFormat.EPUB, ExportFormat.EPUB2)
 
@@ -36,6 +43,7 @@ object NooirDeviceProfiles {
         NooirDeviceProfile("X3", "XTEink X3", 528, 792, ExportFormat.XTCH, xteink, true),
         NooirDeviceProfile("X4_PRO", "XTEink X4 Pro", 480, 800, ExportFormat.XTCH, xteink, true,
             "Local Wi-Fi transfer requires compatible custom firmware; stock support varies."),
+        crosspointReader("X4_CLASSIC_CP", "XTEink X4 Classic", 480, 800),
         NooirDeviceProfile("BOOX_GO6", "BOOX Go 6", 1072, 1448, ExportFormat.CBZ, archive, false,
             "Use BOOXDrop or USB; direct XTEink Wi-Fi upload is not supported."),
         NooirDeviceProfile("BOOX_PALMA", "BOOX Palma", 824, 1648, ExportFormat.CBZ, archive, false),
@@ -50,6 +58,11 @@ object NooirDeviceProfiles {
             "Native monochrome grid; color display resolution 632 × 840."),
         NooirDeviceProfile("BOOX_PICCO", "BOOX Picco", 480, 800, ExportFormat.EPUB, setOf(ExportFormat.EPUB, ExportFormat.EPUB2), false,
             "235 PPI. EPUB export only; fixed-layout/image-heavy EPUB needs hardware verification. Transfer using BOOX Tiles or USB."),
+        crosspointReader("SEEED_STICKY_CP", "Seeed reTerminal Sticky", 480, 800),
+        crosspointReader("M5_PAPERMONO_CP", "M5Stack PaperMono", 480, 800),
+        crosspointReader("METALIO_EINK4_CP", "Metalio E-Ink 4", 480, 800),
+        crosspointReader("EEGO_A4_CP", "EEGOREAD A4", 552, 768),
+        crosspointReader("ONEPAGE_CP", "OnePage Reader (ESP32-C61)", 480, 800),
         NooirDeviceProfile("KINDLE_PW12", "Kindle Paperwhite (12th gen)", 1264, 1680, ExportFormat.EPUB, kindle, false,
             "Send EPUB using Send to Kindle; not by copying EPUB over USB."),
         NooirDeviceProfile("KINDLE_PW11", "Kindle Paperwhite (11th gen)", 1236, 1648, ExportFormat.EPUB, kindle, false,

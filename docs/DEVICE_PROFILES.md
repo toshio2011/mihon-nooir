@@ -62,6 +62,23 @@ Select the hardware first. For BOOX Picco only, the preview offers Stock or Cros
 
 CrossPoint's [supported hardware list](https://github.com/crosspoint-reader/crosspoint-reader) and [file-transfer API](https://github.com/crosspoint-reader/crosspoint-reader/blob/develop/docs/webserver-endpoints.md) describe the firmware capabilities. The Picco CrossPoint variant is experimental until physical-reader XTC/XTCH playback and direct upload are confirmed. Other BOOX hardware is not assumed to support CrossPoint. Other brands/models listed upstream require separate profile qualification. Existing saved device IDs remain valid; the Picco firmware choice travels with its distinct profile ID. External transfer instructions do not imply automatic upload.
 
+### Additional CrossPoint-only presets (development QA)
+
+CrossPoint's [hardware list](https://github.com/crosspoint-reader/crosspoint-reader) includes the following six additional models. These explicitly named CrossPoint presets require compatible firmware already installed; selecting one does not install firmware or promise stock firmware compatibility.
+
+| Reader | Portrait canvas |
+|---|---:|
+| XTEink X4 Classic | 480×800 |
+| Seeed reTerminal Sticky | 480×800 |
+| M5Stack PaperMono | 480×800 |
+| Metalio E-Ink 4 | 480×800 |
+| EEGOREAD A4 | 552×768 |
+| OnePage Reader (ESP32-C61) | 480×800 |
+
+Each offers XTC, XTCH, EPUB 2 and EPUB 3, with XTCH as Auto, and the compatible-firmware Wi-Fi transfer route. Actual playback and upload on these individual models are not yet verified. For stock firmware consult the reader's own format and transfer instructions; use a compatible saved book rather than the CrossPoint upload route. Existing BOOX stock profiles and Picco's separate firmware selector are unchanged.
+
+Resolution references: [FreeInk hardware table](https://github.com/Free-Ink/freeink-sdk), [Seeed Sticky hardware](https://www.seeedstudio.com/sticky/docs/en/device-guide/hardware-overview/), [M5Stack PaperMono](https://docs.m5stack.com/en/core/PaperMono), [Metalio E-Ink 4 hardware](https://github.com/CloudZao/Metalio-E-INK4), [EEGOREAD A4](https://www.eegoread.com/products/eegoread-a4), [OnePage BSP](https://components.espressif.com/components/movecall/bsp_onepage_c61). Landscape panel specifications are expressed as portrait width × height here.
+
 ### Delivery is different from conversion
 
 - **XTEink:** XTC/XTCH output is intended for firmware that supports the format. The built-in Wi-Fi transfer uses the Folio Nooir/CrossPoint-style local protocol and **requires a compatible server**, not just XTEink hardware.

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'desktop/compose-preview/**'
+      - 'overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles.kt'
+      - 'tests/FormatsTest.kt'
       - '.github/workflows/desktop-compose-experiment.yml'
 permissions:
   contents: read
