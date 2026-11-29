@@ -6,6 +6,8 @@ on:
       - 'desktop/compose-preview/**'
       - 'overlay/app/src/main/java/dev/nooir/bridge/NooirDeviceProfiles.kt'
       - 'tests/FormatsTest.kt'
+      - 'desktop/ui/DesktopReaderTransfer.kt'
+      - 'tests/DesktopReaderTransferTest.kt'
       - '.github/workflows/desktop-compose-experiment.yml'
 permissions:
   contents: read
