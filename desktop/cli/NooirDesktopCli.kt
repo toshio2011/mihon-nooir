@@ -12,6 +12,8 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.util.zip.ZipFile
 import javax.imageio.ImageIO
+import javax.imageio.IIOImage
+import javax.imageio.ImageWriteParam
 
 /**
  * Decode only after inspecting image dimensions with ImageIO's metadata reader.
@@ -55,6 +57,45 @@ internal object DesktopImageDecoder {
     }
 }
 
+/** Desktop codec adapter reuses the existing dimension-bounded decoder. */
+internal object DesktopArchiveCompression {
+    fun encode(page: ArchivePage, mode: SmartArchiveCompression.Mode): ArchivePage =
+        SmartArchiveEncoder.encode(page, mode) { bytes ->
+            val image = DesktopImageDecoder.decode(bytes)
+            object : SmartArchiveEncoder.Decoded {
+                override val width get() = image.width
+                override val height get() = image.height
+                override fun row(y: Int, pixels: IntArray) {
+                    image.getRGB(0, y, width, 1, pixels, 0, width)
+                }
+                override fun jpeg(quality: Int): ByteArray? {
+                    // Never flatten transparent pages into JPEG.
+                    if (image.colorModel.hasAlpha()) return null
+                    val rgb = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+                    try {
+                        val graphics = rgb.createGraphics()
+                        try { graphics.drawImage(image, 0, 0, null) } finally { graphics.dispose() }
+                        val writers = ImageIO.getImageWritersByFormatName("jpeg")
+                        if (!writers.hasNext()) return null
+                        val writer = writers.next()
+                        val out = ByteArrayOutputStream()
+                        try {
+                            ImageIO.createImageOutputStream(out).use { stream ->
+                                writer.output = stream
+                                val settings = writer.defaultWriteParam
+                                settings.compressionMode = ImageWriteParam.MODE_EXPLICIT
+                                settings.compressionQuality = quality / 100f
+                                writer.write(null, IIOImage(rgb, null, null), settings)
+                            }
+                            return out.toByteArray()
+                        } finally { writer.dispose() }
+                    } finally { rgb.flush() }
+                }
+                override fun close() { image.flush() }
+            }
+        }
+}
+
 /**
  * JVM/Windows feasibility CLI. Compiles against the EXACT Kotlin codec, page planner,
  * grayscale PNG writer, presets and options model used by MangaNooir Android.
@@ -75,9 +116,9 @@ object NooirDesktopCli {
     @JvmStatic
     fun main(args: Array<String>) {
         try {
-            require(args.size % 2 == 0) { "Use --input PATH --output PATH --format EPUB2 --device X4 [--options-token TOKEN] [--title TITLE]" }
+            require(args.size % 2 == 0) { "Use --input PATH --output PATH --format EPUB2 --device X4 [--options-token TOKEN] [--title TITLE] [--compression ORIGINAL|HIGH|BALANCED|SMALL]" }
             val flags = args.toList().chunked(2).associate { it[0] to it[1] }
-            require(flags.keys.all { it in setOf("--input", "--output", "--format", "--device", "--options-token", "--title") }) { "Unknown option" }
+            require(flags.keys.all { it in setOf("--input", "--output", "--format", "--device", "--options-token", "--title", "--compression") }) { "Unknown option" }
             val input = File(flags["--input"] ?: error("Missing --input")).canonicalFile
             val output = File(flags["--output"] ?: error("Missing --output")).canonicalFile
             require(input.isDirectory || (input.isFile && input.extension.lowercase() in (setOf("cbz", "zip") + imageExt))) {
@@ -91,6 +132,8 @@ object NooirDesktopCli {
                 "Output extension must be .${format.extension} for $format"
             }
             val options = MangaConversionOptions.fromToken(flags["--options-token"])
+            val compression = flags["--compression"]?.let { SmartArchiveCompression.Mode.valueOf(it) }
+                ?: SmartArchiveCompression.Mode.ORIGINAL
             val title = (flags["--title"] ?: input.nameWithoutExtension).take(120).ifBlank { "Manga" }
             val profile = NooirDeviceProfiles.forId(device)
             val meta = ExtendedMetadata(title = title,
@@ -121,8 +164,9 @@ object NooirDesktopCli {
                         if (archive) {
                             BookArchiveWriter.write(format,
                                 pages.map { item ->
-                                    ArchivePage(item.chapter, item.page.colorPng ?: GrayscalePng.encode(item.page),
+                                    val original = ArchivePage(item.chapter, item.page.colorPng ?: GrayscalePng.encode(item.page),
                                         item.page.width, item.page.height, isCover = item.cover)
+                                    if (options.epubColor) original else DesktopArchiveCompression.encode(original, compression)
                                 }, out, meta, options.epubPagesPerXhtml)
                         } else {
                             val chapters = mutableListOf<BookChapter>()

@@ -84,6 +84,50 @@ class PanelDiagnosticArchiveInstrumentedTest {
         }finally{temp.deleteRecursively()}
     }
 
+    /** Actual Android compression at reader canvas sizes, not host ImageIO. */
+    @Test fun largeReaderArchiveCompression() {
+        for ((width,height) in listOf(1860 to 2480,2400 to 3200)) {
+            // Deterministic four-gray texture plus dark and white regions.
+            val levels=ByteArray(width*height) { i ->
+                val x=i%width; val y=i/width
+                if (y<128 || x<32) 3
+                else if (y%240<8) 0
+                else ((x*17+y*31+(x xor y)*7) and 3).toByte()
+            }
+            val png=dev.nooir.bridge.GrayscalePng.encode(
+                dev.nooir.bridge.QuantizedPage(width,height,levels,2))
+            val page=dev.nooir.bridge.ArchivePage("Synthetic",png,width,height)
+            val baseline=dev.nooir.bridge.SmartArchiveCompression.zipPayloadSize(png)
+            val original=AndroidArchiveCompression.encode(page,dev.nooir.bridge.SmartArchiveCompression.Mode.ORIGINAL)
+            assertSame(page,original)
+            val source=checkNotNull(BitmapFactory.decodeByteArray(png,0,png.size))
+            try {
+                val start=android.os.SystemClock.elapsedRealtime()
+                val result=AndroidArchiveCompression.encode(page,dev.nooir.bridge.SmartArchiveCompression.Mode.BALANCED)
+                val elapsed=android.os.SystemClock.elapsedRealtime()-start
+                val size=dev.nooir.bridge.SmartArchiveCompression.zipPayloadSize(result.imagePng)
+                assertTrue("ZIP payload must not grow",size<=baseline)
+                val decoded=checkNotNull(BitmapFactory.decodeByteArray(result.imagePng,0,result.imagePng.size))
+                try {
+                    assertEquals(width,decoded.width);assertEquals(height,decoded.height)
+                    val quality=dev.nooir.bridge.SmartArchiveCompression.compare(width,height,
+                        { y,row -> source.getPixels(row,0,width,0,y,width,1) },
+                        { y,row -> decoded.getPixels(row,0,width,0,y,width,1) })
+                    assertTrue(quality.alphaMatches)
+                    if(result.imageType==dev.nooir.bridge.ArchiveImageType.PNG) assertTrue(quality.exact)
+                    else {
+                        assertTrue(quality.psnr>=36)
+                        assertTrue(quality.darkRecall>=.995)
+                        assertTrue(quality.worstTileMse<=225)
+                    }
+                    android.util.Log.i("NooirCompressionQA",
+                        "canvas="+width+"x"+height+" original="+baseline+" selected="+size+
+                            " type="+result.imageType+" elapsedMs="+elapsed+" psnr="+quality.psnr)
+                } finally { decoded.recycle() }
+            } finally { source.recycle() }
+        }
+    }
+
     private fun makeCbz(folder: File): File {
         val cbz = File(folder, "synthetic-sources.cbz")
         ZipOutputStream(cbz.outputStream()).use { zip ->

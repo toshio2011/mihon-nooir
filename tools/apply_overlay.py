@@ -44,6 +44,12 @@ r8_rules.write_text(r8_rules.read_text() +
     "# synthetic CBZ / private diagnostic ZIP regression.\n" +
     "-keep class dev.nooir.mangabridge.MangaConversionOptions { *; }\n" +
     "-keep class dev.nooir.mangabridge.AndroidPageSource { *; }\n" +
+    "-keep class dev.nooir.mangabridge.AndroidArchiveCompression { *; }\n" +
+    "-keep class dev.nooir.bridge.GrayscalePng { *; }\n" +
+    "-keep class dev.nooir.bridge.ArchivePage { *; }\n" +
+    "-keep class dev.nooir.bridge.ArchiveImageType { *; }\n" +
+    "-keep class dev.nooir.bridge.SmartArchiveCompression { *; }\n" +
+    "-keep class dev.nooir.bridge.SmartArchiveCompression$* { *; }\n" +
     "-keep class dev.nooir.mangabridge.PanelDiagnosticArchive { *; }\n" +
     "-keep class dev.nooir.mangabridge.PanelDiagnosticArchive$* { *; }\n" +
     "-keep class dev.nooir.bridge.QuantizedPage { *; }\n" +
@@ -110,7 +116,7 @@ r8_rules.write_text(r8_rules.read_text() +
 
 
 vm = upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaViewModel.kt"
-replace_once(vm, "import android.content.Context\n", "import android.content.Context\nimport android.net.Uri\nimport dev.nooir.bridge.ExportFormat\nimport dev.nooir.mangabridge.MihonNooirExporter\nimport dev.nooir.mangabridge.MangaConversionOptions\nimport dev.nooir.mangabridge.NooirMangaExportWorker\n")
+replace_once(vm, "import android.content.Context\n", "import android.content.Context\nimport android.net.Uri\nimport dev.nooir.bridge.ExportFormat\nimport dev.nooir.bridge.SmartArchiveCompression\nimport dev.nooir.mangabridge.MihonNooirExporter\nimport dev.nooir.mangabridge.MangaConversionOptions\nimport dev.nooir.mangabridge.NooirMangaExportWorker\n")
 replace_once(vm, "import eu.kanade.tachiyomi.data.download.DownloadManager\n", "import eu.kanade.tachiyomi.data.download.DownloadManager\nimport eu.kanade.tachiyomi.data.download.DownloadProvider\n")
 replace_once(vm, "    private val downloadManager: DownloadManager,\n", "    private val downloadManager: DownloadManager,\n    private val nooirDownloadProvider: DownloadProvider,\n")
 replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostState()\n", '''    val snackbarHostState: SnackbarHostState = SnackbarHostState()
@@ -119,6 +125,7 @@ replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostSta
     fun exportDownloadedToNooir(
         context: Context, destination: Uri, format: ExportFormat, device: String,
         quickExport: Boolean, options: MangaConversionOptions,
+        compressionMode: SmartArchiveCompression.Mode,
     ) {
         val s = successState ?: return
         val candidates = if (s.isAnySelected) s.selectedChapters else s.chapters
@@ -128,7 +135,7 @@ replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostSta
             require(selected.isNotEmpty()) { "Select chapters to export first" }
             NooirMangaExportWorker.enqueue(context, s.manga.id, s.manga.title, selected.map { it.id },
                 destination, null, "", format, device, quickExport, options,
-                chapterNames = selected.map { it.name })
+                chapterNames = selected.map { it.name }, compressionMode = compressionMode)
             "Manga export queued in background. Check More → Send & Convert for progress."
         }.getOrElse { "Could not queue export: " + it.message }
         viewModelScope.launch { snackbarHostState.showSnackbar(result) }
@@ -137,6 +144,7 @@ replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostSta
     fun sendDownloadedToNooir(
         context: Context, format: ExportFormat, device: String, host: String, folder: String,
         quickExport: Boolean, options: MangaConversionOptions, outputName: String,
+        compressionMode: SmartArchiveCompression.Mode,
     ) {
         val s = successState ?: return
         val candidates = if (s.isAnySelected) s.selectedChapters else s.chapters
@@ -146,7 +154,7 @@ replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostSta
             require(selected.isNotEmpty()) { "Select chapters to export first" }
             NooirMangaExportWorker.enqueue(context, s.manga.id, s.manga.title, selected.map { it.id },
                 null, host, folder, format, device, quickExport, options, outputName,
-                chapterNames = selected.map { it.name })
+                chapterNames = selected.map { it.name }, compressionMode = compressionMode)
             "Manga transfer queued. It continues after Back; check More → Send & Convert."
         }.getOrElse { "Could not queue manga transfer: " + it.message }
         viewModelScope.launch { snackbarHostState.showSnackbar(result) }
@@ -155,12 +163,13 @@ replace_once(vm, "    val snackbarHostState: SnackbarHostState = SnackbarHostSta
 
 screen = upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt"
 replace_once(screen, "import androidx.compose.foundation.layout.systemBarsPadding\n",
-    "import androidx.compose.foundation.layout.systemBarsPadding\nimport dev.nooir.bridge.ExportFormat\nimport dev.nooir.mangabridge.NooirExportDialog\nimport dev.nooir.mangabridge.MangaConversionOptions\nimport dev.nooir.mangabridge.NooirMangaExportWorker\n")
+    "import androidx.compose.foundation.layout.systemBarsPadding\nimport dev.nooir.bridge.ExportFormat\nimport dev.nooir.bridge.SmartArchiveCompression\nimport dev.nooir.mangabridge.NooirExportDialog\nimport dev.nooir.mangabridge.MangaConversionOptions\nimport dev.nooir.mangabridge.NooirMangaExportWorker\n")
 replace_once(screen, "        MangaScreen(\n            state = successState,", '''        var showNooirExport by remember { mutableStateOf(false) }
         var nooirSaveFormat by remember { mutableStateOf(ExportFormat.AUTO) }
         var nooirSaveDevice by remember { mutableStateOf("X4") }
         var nooirSaveQuick by remember { mutableStateOf(false) }
         var nooirSaveOptions by remember { mutableStateOf(MangaConversionOptions()) }
+        var nooirSaveCompression by remember { mutableStateOf(SmartArchiveCompression.Mode.ORIGINAL) }
         val nooirSaveLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/octet-stream")
         ) { uri ->
@@ -175,7 +184,7 @@ replace_once(screen, "        MangaScreen(\n            state = successState,", 
                     // Some document providers grant a non-persistable URI. The
                     // worker may then fail if the app process is killed.
                 }
-                viewModel.exportDownloadedToNooir(context, uri, nooirSaveFormat, nooirSaveDevice, nooirSaveQuick, nooirSaveOptions)
+                viewModel.exportDownloadedToNooir(context, uri, nooirSaveFormat, nooirSaveDevice, nooirSaveQuick, nooirSaveOptions, nooirSaveCompression)
             }
         }
         if (showNooirExport) {
@@ -184,17 +193,18 @@ replace_once(screen, "        MangaScreen(\n            state = successState,", 
                 selectedChapterCount = successState.selectedChapters.size,
                 onlineSource = successState.source is HttpSource,
                 onDismiss = { showNooirExport = false },
-                onSave = { format, device, quickExport, options ->
+                onSave = { format, device, quickExport, options, compressionMode ->
                     nooirSaveFormat = format
                     nooirSaveDevice = device
                     nooirSaveQuick = quickExport
                     nooirSaveOptions = options
+                    nooirSaveCompression = compressionMode
                     val filename = successState.manga.title.take(70)
                         .map { c -> if (c.isLetterOrDigit() || c == ' ' || c == '-' || c == '_') c else '_' }.joinToString("")
                     nooirSaveLauncher.launch(filename + "." + format.resolved(device).extension)
                 },
-                onSend = { format, device, host, folder, quickExport, options, outputName ->
-                    viewModel.sendDownloadedToNooir(context, format, device, host, folder, quickExport, options, outputName)
+                onSend = { format, device, host, folder, quickExport, options, outputName, compressionMode ->
+                    viewModel.sendDownloadedToNooir(context, format, device, host, folder, quickExport, options, outputName, compressionMode)
                 },
             )
         }

@@ -22,6 +22,7 @@ import dev.nooir.bridge.GrayscalePng
 import dev.nooir.bridge.XtcBookPreview
 import javax.imageio.ImageIO
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 import dev.nooir.desktop.suwayomi.SuwayomiMangaCard
 import dev.nooir.desktop.suwayomi.SuwayomiChapter
@@ -42,6 +43,15 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
     var format by remember { mutableStateOf(ExportFormat.XTC) }
     val defaults=rememberMangaDefaults() ?: return
     var options by remember { mutableStateOf(defaults.options) }
+    var compression by remember { mutableStateOf(SmartArchiveCompression.Mode.ORIGINAL) }
+    val compressionLabels = linkedMapOf(
+        SmartArchiveCompression.Mode.ORIGINAL to "Original",
+        SmartArchiveCompression.Mode.HIGH to "High Quality",
+        SmartArchiveCompression.Mode.BALANCED to "Balanced",
+        SmartArchiveCompression.Mode.SMALL to "Small File",
+    )
+    fun effectiveCompression() = if (!options.epubColor && format in setOf(ExportFormat.CBZ,ExportFormat.EPUB,ExportFormat.EPUB2))
+        compression else SmartArchiveCompression.Mode.ORIGINAL
     var allowDownload by remember { mutableStateOf(false) }
     var outputText by remember { mutableStateOf("") }
     val output = remember(outputText, format) {
@@ -68,7 +78,7 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
     val valid = chapters.isNotEmpty() && chapters.size <= 500 && (missing == 0 || allowDownload)
     if(sendApproval && output!=null)ComposeConvertSendApproval(output,{sendApproval=false}){dest->
         val target=output
-        val args=arrayOf("--mode","export","--manga-id",card.id.toString(),"--chapters",chapters.joinToString(","){it.id.toString()},"--format",format.name,"--device",device.id,"--output",target.absolutePath,"--options-token",options.token(),"--download-missing",allowDownload.toString())
+        val args=arrayOf("--mode","export","--manga-id",card.id.toString(),"--chapters",chapters.joinToString(","){it.id.toString()},"--format",format.name,"--device",device.id,"--output",target.absolutePath,"--options-token",options.token(),"--compression",effectiveCompression().name,"--download-missing",allowDownload.toString())
         sessionConversions.submitWithTransfer(target,card.title,dest::send){runComposeExport(args,target)}
         sendApproval=false;close()
     }
@@ -94,9 +104,20 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
                 ExportChoice(format.name, ExportFormat.entries.filter { it != ExportFormat.AUTO && device.accepts(it) }.map { it.name }, !busy) {
                     format = ExportFormat.valueOf(it); outputText = ""
                 }
-                if(device.xteinkWifi && valid && output!=null)OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to XTEink")}
+                if(device.xteinkWifi && valid && output!=null)OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                 MangaPreferenceActions(options,!busy,defaults.warning) { options = it }
                 ComposeMangaSettings(options,format,!busy) { options = it }
+                if (format in setOf(ExportFormat.CBZ,ExportFormat.EPUB,ExportFormat.EPUB2)) {
+                    Text("Compression (experimental)",style=MaterialTheme.typography.titleMedium)
+                    if (options.epubColor) {
+                        Text("Color compression is not yet qualified; Original output is retained.",style=MaterialTheme.typography.bodySmall)
+                    } else {
+                        ExportChoice(compressionLabels.getValue(compression),compressionLabels.values.toList(),!busy) { label ->
+                            compression=compressionLabels.entries.first { it.value==label }.key
+                        }
+                        Text("Keeps resolution and layout; chooses smaller images only when quality checks pass.",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
                 ComposeLiveSample(device.id,format,options,!busy)
                 if (missing > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(allowDownload, { allowDownload = it }, enabled = !busy)
@@ -141,7 +162,7 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
                 val args=arrayOf("--mode","export","--manga-id",card.id.toString(),
                     "--chapters",chapters.joinToString(","){it.id.toString()},"--format",format.name,
                     "--device",device.id,"--output",target.absolutePath,"--options-token",options.token(),
-                    "--download-missing",allowDownload.toString())
+                    "--compression",effectiveCompression().name,"--download-missing",allowDownload.toString())
                 try {
                     sessionConversions.submit(target,card.title){runComposeExport(args,target)}
                     close()
@@ -153,7 +174,7 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
                 val args = arrayOf("--mode", "export", "--manga-id", card.id.toString(),
                     "--chapters", chapters.joinToString(",") { it.id.toString() }, "--format", format.name,
                     "--device", device.id, "--output", target.absolutePath, "--options-token", options.token(),
-                    "--download-missing", allowDownload.toString())
+                    "--compression", effectiveCompression().name, "--download-missing", allowDownload.toString())
                 busy = true
                 result = null
                 finishedBook = null
@@ -235,7 +256,7 @@ internal fun ConvertedBookPreview(file: File, back: () -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = back) { Text("Back to export") }
-            TextButton(onClick = { sendOpen = true }) { Text("Send to eReader") }
+            TextButton(onClick = { sendOpen = true }) { Text("Send to Device") }
         }
         if (sendOpen) ComposeReaderTransferHub(initialFile = file) { sendOpen = false }
     }

@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.content.Intent
 import dev.nooir.bridge.ArchivePage
 import dev.nooir.bridge.BookArchiveWriter
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.BookChapter
 import dev.nooir.bridge.ExportFormat
 import dev.nooir.bridge.ExtendedMetadata
@@ -102,6 +103,7 @@ object ImportedMangaConverter {
         onUploadProgress: (Long, Long) -> Unit = { _, _ -> },
         options: MangaConversionOptions = MangaConversionOptions(),
         outputBaseOverride: String? = null,
+        compressionMode: SmartArchiveCompression.Mode = SmartArchiveCompression.Mode.ORIGINAL,
     ): Result = withContext(Dispatchers.IO) {
         require(picked.isManga) { "This file is not a supported manga image or CBZ archive" }
         if (picked.bytes != null) require(picked.bytes <= 512L * 1024 * 1024) {
@@ -145,7 +147,11 @@ object ImportedMangaConverter {
                     val frameWidth = if (options.orientation == "LANDSCAPE") height else width
                     val frameHeight = if (options.orientation == "LANDSCAPE") width else height
                     val archivePages = source.pages(listOf(input), frameWidth, frameHeight, 2, options, fixedFramebuffer = false).map { page ->
-                        ArchivePage(baseTitle, png(page), page.width, page.height)
+                        val original = ArchivePage(baseTitle, png(page), page.width, page.height)
+                        // Color output remains on its existing path until local color export
+                        // and compression are independently qualified on Android.
+                        if (options.epubColor) original
+                        else AndroidArchiveCompression.encode(original, compressionMode)
                     }
                     count = BookArchiveWriter.write(actual, archivePages, target, metadata)
                 }

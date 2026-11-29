@@ -17,6 +17,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -55,12 +56,14 @@ class NooirMangaExportWorker(context: Context, params: WorkerParameters) : Corou
         const val KEY_SKIPPED_CHAPTERS = "skipped_chapters"
         const val KEY_MISSING_COVER = "missing_cover"
         const val KEY_PANEL_DIAGNOSTICS = "panel_diagnostics_status"
+        const val KEY_ARCHIVE_COMPRESSION = "archive_compression"
         private const val PREF_HANDLED = "preflight_handled_ids"
 
         fun enqueue(context: Context, mangaId: Long, mangaTitle: String, chapterIds: List<Long>,
             destination: Uri?, host: String?, folder: String, format: ExportFormat,
             device: String, quick: Boolean, options: MangaConversionOptions,
-            outputName: String = "", chapterNames: List<String> = emptyList()): UUID {
+            outputName: String = "", chapterNames: List<String> = emptyList(),
+            compressionMode: SmartArchiveCompression.Mode = SmartArchiveCompression.Mode.ORIGINAL): UUID {
             require(chapterIds.isNotEmpty()) { "Select at least one chapter" }
             require(destination != null || !host.isNullOrBlank()) { "Missing destination" }
             // Avoid WorkManager's 10KB Data limit with a private, durable chapter ID manifest.
@@ -74,6 +77,7 @@ class NooirMangaExportWorker(context: Context, params: WorkerParameters) : Corou
                     "host" to host.orEmpty(), "folder" to folder,
                     "format" to format.name, "device" to device,
                     "quick" to quick, "options" to options.token(),
+                    KEY_ARCHIVE_COMPRESSION to compressionMode.name,
                     KEY_OUTPUT_NAME to outputName,
                     KEY_SELECTED_CHAPTERS to chapterIds.distinct().size,
                     KEY_CHAPTER_PREVIEW to chapterNames.take(12).joinToString("\n").take(650)
@@ -229,6 +233,9 @@ class NooirMangaExportWorker(context: Context, params: WorkerParameters) : Corou
             val device = inputData.getString("device") ?: "X4"
             val quick = inputData.getBoolean("quick", false)
             val options = MangaConversionOptions.fromToken(inputData.getString("options"))
+            val compressionMode = SmartArchiveCompression.Mode.values().firstOrNull {
+                it.name == inputData.getString(KEY_ARCHIVE_COMPRESSION)
+            } ?: SmartArchiveCompression.Mode.ORIGINAL
             val output = inputData.getString("output_uri").orEmpty()
             val host = inputData.getString("host").orEmpty()
             val folder = inputData.getString("folder").orEmpty()
@@ -247,7 +254,7 @@ class NooirMangaExportWorker(context: Context, params: WorkerParameters) : Corou
                     MihonNooirExporter.export(applicationContext, downloadProvider,
                         manga, source, chapters, Uri.parse(output), format, device, quick, options,
                         onStage = { stage, i, total -> progress(stage, i, total) },
-                        coverCache = coverCache)
+                        coverCache = coverCache, compressionMode = compressionMode)
                 } else {
                     MihonNooirExporter.sendToDevice(applicationContext, downloadProvider,
                         manga, source, chapters, host, folder, format, device, quick, options,
@@ -259,7 +266,7 @@ class NooirMangaExportWorker(context: Context, params: WorkerParameters) : Corou
                                 else "Uploading to XTEink", count, count, sent, total, pct)
                         },
                         coverCache = coverCache,
-                        outputName = desiredName)
+                        outputName = desiredName, compressionMode = compressionMode)
                 }
             }
             manager.notify(notificationId, notif(if (output.isNotEmpty()) "Manga file saved"

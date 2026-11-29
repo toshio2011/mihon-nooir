@@ -18,6 +18,16 @@ internal fun ComposeDeviceChoice(device:NooirDeviceProfile,enabled:Boolean,chang
         if(name=="Custom resolution…")open=true else change(NooirDeviceProfiles.builtins.first{it.name==name})
     }
     Text(device.width.toString()+" × "+device.height+" px · Auto: "+device.autoFormat.name,style=MaterialTheme.typography.bodySmall)
+    if(NooirDeviceProfiles.supportsFirmwareChoice(device.id)){
+        Text("Reader firmware",style=MaterialTheme.typography.bodySmall)
+        ExportChoice(if(NooirDeviceProfiles.isCrossPoint(device.id)) "CrossPoint" else "Stock",
+            listOf("Stock","CrossPoint"),enabled){ firmware ->
+            val id=if(firmware=="CrossPoint")NooirDeviceProfiles.crossPointId(device.id) else NooirDeviceProfiles.stockId(device.id)
+            change(NooirDeviceProfiles.forId(id))
+        }
+        Text("Select CrossPoint only if already installed; this app does not flash firmware.",style=MaterialTheme.typography.bodySmall)
+    }
+    Text(NooirDeviceProfiles.transferHint(device.id),style=MaterialTheme.typography.bodySmall)
     if(device.note.isNotBlank())Text(device.note,style=MaterialTheme.typography.bodySmall)
     if(NooirDeviceProfiles.isCustom(device.id))Text("Custom output; verify format compatibility on your reader.",style=MaterialTheme.typography.bodySmall)
     if(open){

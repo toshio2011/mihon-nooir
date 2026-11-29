@@ -116,9 +116,9 @@ fun NooirToolsHubDialog(onDismiss: () -> Unit) {
                         Text("Activity Queue · All current jobs")
                     }
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { tool = "send" }) {
-                        Text("Send to eReader")
+                        Text("Send to Device")
                     }
-                    Text("Direct XTEink Wi-Fi or share selected files to a compatible reader app. BOOXDrop, BOOX Tiles and Kindle use their own transfer tools.")
+                    Text("Direct Wi-Fi for compatible CrossPoint or Folio Nooir firmware. Other readers use their own transfer methods, such as BOOXDrop, BOOX Tiles, Send to Kindle or USB.")
                     Text("XTEink device management")
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { tool = "device" }) {
                         Text("Browse XTEink files")

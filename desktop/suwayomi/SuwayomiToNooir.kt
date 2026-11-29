@@ -26,7 +26,7 @@ object SuwayomiToNooir {
         val flags = args.toList().chunked(2).associate { it[0] to it[1] }
         require(flags.keys.all { it in setOf(
             "--mode", "--base-url", "--manga-id", "--chapters", "--output", "--format",
-            "--device", "--title", "--options-token", "--download-missing", "--wait-seconds",
+            "--device", "--title", "--options-token", "--download-missing", "--wait-seconds", "--compression",
         ) }) { "Unknown Suwayomi CLI option" }
         val mangaId = flags["--manga-id"]?.toIntOrNull()?.takeIf { it > 0 } ?: error("Missing positive --manga-id")
         val client = SuwayomiClient(
@@ -120,6 +120,7 @@ object SuwayomiToNooir {
                         "--device", device,
                         "--title", flags["--title"] ?: manga.title,
                         "--options-token", opts.token(),
+                        "--compression", flags["--compression"] ?: "ORIGINAL",
                     )
                     NooirDesktopCli.main(forwarded)
                 } finally {

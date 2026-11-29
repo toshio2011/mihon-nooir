@@ -45,6 +45,43 @@ fun main() {
  for (tag in listOf("creator", "publisher", "rights", "description", "subject")) {
    check(!sparseOpf.contains("<dc:" + tag + ">")) { "Unexpected empty optional EPUB 3 field: " + tag }
  }
+ // Every device picker consumes this shared list; keep XTEink and BOOX adjacent.
+ val ids=NooirDeviceProfiles.builtins.map { it.id }
+ val xteinkIds=listOf("X4","X3","X4_PRO")
+ val booxIds=ids.filter { it.startsWith("BOOX_") }
+ check(ids.size==ids.distinct().size) { "Duplicate device ID" }
+ check(ids.take(xteinkIds.size)==xteinkIds) { "Keep existing XTEink order and default" }
+ check(booxIds.isNotEmpty() && ids.drop(xteinkIds.size).take(booxIds.size)==booxIds) {
+  "BOOX presets must be contiguous immediately after XTEink"
+ }
+ check("BOOX_PICCO" in booxIds)
+ check(NooirDeviceProfiles.forId("BOOX_PICCO").let {
+  it.width==480 && it.height==800 && it.autoFormat==ExportFormat.EPUB &&
+   it.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2) && !it.xteinkWifi
+ }) { "Picco compatibility must not change when reordering" }
+ // Firmware choice is model-specific, never inferred from BOOX branding.
+ val piccoCrossPoint=NooirDeviceProfiles.crossPointId("BOOX_PICCO")
+ check(NooirDeviceProfiles.isCrossPoint(piccoCrossPoint))
+ check(NooirDeviceProfiles.stockId(piccoCrossPoint)=="BOOX_PICCO")
+ check(NooirDeviceProfiles.forId(piccoCrossPoint).let {
+  it.width==480 && it.height==800 && it.xteinkWifi &&
+   it.autoFormat==ExportFormat.XTCH &&
+   it.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2,ExportFormat.XTC,ExportFormat.XTCH)
+ })
+ check(ExportFormat.XTC.resolved(piccoCrossPoint)==ExportFormat.XTC)
+ check(ExportFormat.XTCH.resolved(piccoCrossPoint)==ExportFormat.XTCH)
+ check(runCatching { ExportFormat.XTC.resolved("BOOX_PICCO") }.isFailure)
+ for(id in booxIds.filter { it!="BOOX_PICCO" }) {
+  check(!NooirDeviceProfiles.supportsFirmwareChoice(id))
+  check(!NooirDeviceProfiles.forId(id).xteinkWifi)
+  check(runCatching { NooirDeviceProfiles.forId(id+":CROSSPOINT") }.isFailure)
+  check(NooirDeviceProfiles.transferHint(id).contains("BOOXDrop"))
+ }
+ check(NooirDeviceProfiles.transferHint("BOOX_PICCO").contains("Tiles"))
+ check(NooirDeviceProfiles.transferHint("KINDLE_PW12").contains("Send to Kindle"))
+ check(NooirDeviceProfiles.transferHint("KOBO_CLARA_BW").contains("USB"))
+ println("PASS: model-specific firmware profile and external transfer guidance")
+ println("PASS: shared device ordering and Picco compatibility")
  check(ExportFormat.AUTO.resolved("X4")==ExportFormat.XTCH)
  check(ExportFormat.AUTO.resolved("X3")==ExportFormat.XTCH)
  check(ExportFormat.AUTO.resolved("X4_PRO")==ExportFormat.XTCH)
@@ -62,5 +99,70 @@ fun main() {
  check(ExportFormat.EPUB2.resolved("CUSTOM:480x801")==ExportFormat.EPUB2)
  check(!NooirDeviceProfiles.forId("KINDLE_PW12").xteinkWifi)
  check(NooirDeviceProfiles.forId("X4").xteinkWifi)
+ mixedArchiveRegression(m)
  println("EPUB/CBZ metadata and TOC tests passed")
+}
+
+// Actual decodable PNG/JPEG, both cover choices, chapter grouping, legacy defaults.
+private fun mixedArchiveRegression(meta: ExtendedMetadata) {
+ val width=2400; val height=3200
+ val bitmap=java.awt.image.BufferedImage(width,height,java.awt.image.BufferedImage.TYPE_BYTE_GRAY)
+ val g=bitmap.createGraphics()
+ try {
+  g.color=java.awt.Color.WHITE; g.fillRect(0,0,width,height)
+  g.color=java.awt.Color.BLACK
+  g.drawString("Small dialogue and line art",40,40)
+  g.drawLine(20,60,width-20,height-20)
+ } finally { g.dispose() }
+ fun encode(format:String)=ByteArrayOutputStream().also {
+  check(javax.imageio.ImageIO.write(bitmap,format,it))
+ }.toByteArray()
+ val png=encode("png"); val jpg=encode("jpeg")
+ bitmap.flush()
+ fun pages(jpegCover:Boolean)=sequenceOf(
+  ArchivePage("A",if(jpegCover) jpg else png,width,height,true,if(jpegCover) ArchiveImageType.JPEG else ArchiveImageType.PNG),
+  ArchivePage("A",if(jpegCover) png else jpg,width,height,false,if(jpegCover) ArchiveImageType.PNG else ArchiveImageType.JPEG),
+  ArchivePage("B",png,width,height))
+ val outputDir=System.getenv("NOOIR_OUTPUT_DIR")?.let { java.io.File(it).apply { mkdirs() } }
+ for(fmt in listOf(ExportFormat.CBZ,ExportFormat.EPUB,ExportFormat.EPUB2))
+  for(group in if(fmt==ExportFormat.CBZ) listOf(1) else listOf(0,1,2))
+   for(jpegCover in listOf(false,true)) {
+    val out=ByteArrayOutputStream()
+    check(BookArchiveWriter.write(fmt,pages(jpegCover),out,meta,group)==3)
+    val bytes=out.toByteArray()
+    val entries=contents(bytes)
+    val prefix=if(fmt==ExportFormat.CBZ) "pages/" else "OEBPS/images/"
+    val suffixes=if(jpegCover) listOf("jpg","png","png") else listOf("png","jpg","png")
+    for((i,ext) in suffixes.withIndex()) {
+     val name="p%05d.%s".format(i+1,ext)
+     val encoded=entries.getValue(prefix+name)
+     check(encoded.contentEquals(if(ext=="jpg") jpg else png))
+     val decoded=javax.imageio.ImageIO.read(ByteArrayInputStream(encoded))
+     check(decoded.width==width && decoded.height==height)
+     decoded.flush()
+     if(fmt!=ExportFormat.CBZ) {
+      val opf=String(entries.getValue("OEBPS/package.opf"))
+      check(opf.contains("href=\"images/$name\" media-type=\"image/"+(if(ext=="jpg") "jpeg" else "png")+"\""))
+      check(entries.filterKeys { it.startsWith("OEBPS/text/") }.values.any { String(it).contains("../images/$name") })
+     }
+    }
+    if(fmt==ExportFormat.CBZ) check(String(entries.getValue("ComicInfo.xml")).contains("PageCount>3<"))
+    if(fmt!=ExportFormat.CBZ && group==1 && jpegCover) {
+     outputDir?.resolve("MihonNooir_Mixed_"+fmt.name+".epub")?.writeBytes(bytes)
+    }
+   }
+ val invalid=ArchivePage("A",png,width,height,false,ArchiveImageType.JPEG)
+ check(runCatching { BookArchiveWriter.write(ExportFormat.CBZ,sequenceOf(invalid),ByteArrayOutputStream(),meta) }.isFailure)
+ // Stream a synthetic 200-page archive using two pre-encoded fixtures.
+ val longOut=ByteArrayOutputStream()
+ check(BookArchiveWriter.write(ExportFormat.CBZ,sequence {
+  repeat(200) { i ->
+   yield(ArchivePage("Chapter "+(i/20),if(i%2==0) png else jpg,width,height,
+    imageType=if(i%2==0) ArchiveImageType.PNG else ArchiveImageType.JPEG))
+  }
+ },longOut,meta)==200)
+ val longEntries=contents(longOut.toByteArray())
+ check(longEntries.keys.count { it.startsWith("pages/") }==200)
+ check(longEntries.getValue("pages/p00200.jpg").contentEquals(jpg))
+ println("PASS mixed PNG/JPEG CBZ, EPUB2/3 (grouped and single), both cover types, invalid JPEG and 200-page archive")
 }

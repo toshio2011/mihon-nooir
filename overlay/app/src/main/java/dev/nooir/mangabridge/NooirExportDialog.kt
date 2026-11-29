@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -39,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 
 /** Lightweight settings dialog; always preserves Mihon's original downloads. */
@@ -49,8 +52,8 @@ fun NooirExportDialog(
     onlineSource: Boolean,
     previewSourceUri: Uri? = null,
     onDismiss: () -> Unit,
-    onSave: (ExportFormat, String, Boolean, MangaConversionOptions) -> Unit,
-    onSend: (ExportFormat, String, String, String, Boolean, MangaConversionOptions, String) -> Unit,
+    onSave: (ExportFormat, String, Boolean, MangaConversionOptions, SmartArchiveCompression.Mode) -> Unit,
+    onSend: (ExportFormat, String, String, String, Boolean, MangaConversionOptions, String, SmartArchiveCompression.Mode) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { context.getSharedPreferences("manganooir_export", Context.MODE_PRIVATE) }
@@ -80,6 +83,21 @@ fun NooirExportDialog(
     }
     val activePreviewUri = chosenPreviewUri ?: previewSourceUri
     var options by remember { mutableStateOf(MangaConversionOptions.load(prefs)) }
+    var compression by remember {
+        mutableStateOf(SmartArchiveCompression.Mode.values().firstOrNull {
+            it.name == prefs.getString("manga_archive_compression", null)
+        } ?: SmartArchiveCompression.Mode.ORIGINAL)
+    }
+    var compressionExpanded by remember { mutableStateOf(false) }
+    val compressionLabels = linkedMapOf(
+        SmartArchiveCompression.Mode.ORIGINAL to "Original",
+        SmartArchiveCompression.Mode.HIGH to "High Quality",
+        SmartArchiveCompression.Mode.BALANCED to "Balanced",
+        SmartArchiveCompression.Mode.SMALL to "Small File",
+    )
+    fun effectiveCompression() = if (!options.epubColor &&
+        selectedFormat.resolved(device) in setOf(ExportFormat.CBZ, ExportFormat.EPUB, ExportFormat.EPUB2))
+        compression else SmartArchiveCompression.Mode.ORIGINAL
     val diagnosticsFile = PanelDiagnosticArchive.latestFile(context)
     var diagnosticsSaveStatus by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -109,6 +127,7 @@ fun NooirExportDialog(
             .putString("device", device)
             .putString("host", host.trim())
             .putString("destination", destination.trim())
+            .putString("manga_archive_compression", compression.name)
             .apply()
         // Diagnostics may contain copyrighted pages. Do not leave the capture
         // toggle enabled for the user's next ordinary export: the current
@@ -165,6 +184,27 @@ fun NooirExportDialog(
                     options = updated
                     previewIndex = 0
                 })
+                if (showAdvanced && selectedFormat.resolved(device) in setOf(ExportFormat.CBZ, ExportFormat.EPUB, ExportFormat.EPUB2)) {
+                    Text("Compression (experimental)")
+                    if (options.epubColor) {
+                        Text("Original output retained for color until color compression is verified.")
+                    } else {
+                        androidx.compose.foundation.layout.Box {
+                            TextButton(onClick = { compressionExpanded = true }) {
+                                Text(compressionLabels.getValue(compression) + " ▾")
+                            }
+                            DropdownMenu(expanded = compressionExpanded, onDismissRequest = { compressionExpanded = false }) {
+                                compressionLabels.forEach { (mode, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        compression = mode
+                                        compressionExpanded = false
+                                    })
+                                }
+                            }
+                        }
+                        Text("Keeps resolution and layout. Smaller images are chosen only when quality checks pass.")
+                    }
+                }
                 if (diagnosticsFile.isFile && diagnosticsFile.length() > 0L) {
                     TextButton(onClick = { diagnosticsPicker.launch("MihonNooir-panel-diagnostics.zip") }) {
                         Text("Save latest panel diagnostics ZIP")
@@ -255,14 +295,13 @@ fun NooirExportDialog(
                 } else {
                     Text("Choose a page image or CBZ above to test the conversion preview.")
                 }
-                Text(if (profile.xteinkWifi) "XTEink Wi-Fi transfer (compatible firmware only)"
-                    else "Direct XTEink Wi-Fi sending is unavailable for this reader. Save the file and transfer it with the reader’s supported method.")
+                Text(NooirDeviceProfiles.transferHint(device))
                 if (profile.xteinkWifi) OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
                     label = { Text("Device hostname or IP") },
                     singleLine = true,
-                    supportingText = { Text("Use crosspoint.local or the IP shown on your XTEink") },
+                    supportingText = { Text("Use crosspoint.local or the IP shown on your reader") },
                 )
                 if (profile.xteinkWifi) OutlinedTextField(
                     value = destination,
@@ -285,13 +324,13 @@ fun NooirExportDialog(
                 TextButton(enabled = canExport, onClick = {
                     saveSettings()
                     onDismiss()
-                    onSave(selectedFormat, device, quickExport, options)
+                    onSave(selectedFormat, device, quickExport, options, effectiveCompression())
                 }) { Text("Save file") }
                 Button(enabled = canSend, onClick = {
                     saveSettings()
                     onDismiss()
-                    onSend(selectedFormat, device, host.trim(), destination.trim(), quickExport, options, outputName.trim())
-                }) { Text("Send to XTEink") }
+                    onSend(selectedFormat, device, host.trim(), destination.trim(), quickExport, options, outputName.trim(), effectiveCompression())
+                }) { Text("Send to Device") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
