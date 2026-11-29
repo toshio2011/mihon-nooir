@@ -497,26 +497,30 @@ fun AnyFileTransferDialog(
                     }
                 }
                 Text("5 · Destination")
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("Reader hostname or IP") },
-                    singleLine = true,
-                    supportingText = { Text("Same trusted Wi-Fi. Example: 192.168.1.102 (without http://)") },
-                )
-                OutlinedTextField(
-                    value = destination,
-                    onValueChange = { destination = it },
-                    label = { Text("Destination folder on reader") },
-                    singleLine = true,
-                    supportingText = { Text("Use / if no Books folder exists.") },
-                )
-                if (!profile.xteinkWifi) Text(NooirDeviceProfiles.transferHint(device))
-                Button(enabled = canQueue, onClick = { enqueue(false) }) {
-                    Text("Send " + chosen.size + " original file(s)")
-                }
-                Button(enabled = canQueue && canConvertSelection, onClick = { enqueue(true) }) {
-                    Text("Convert & send · " + chosen.size + " file(s)")
+                if (profile.xteinkWifi) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("Reader hostname or IP") },
+                        singleLine = true,
+                        supportingText = { Text("Same trusted Wi-Fi. Example: 192.168.1.102 (without http://)") },
+                    )
+                    OutlinedTextField(
+                        value = destination,
+                        onValueChange = { destination = it },
+                        label = { Text("Destination folder on reader") },
+                        singleLine = true,
+                        supportingText = { Text("Use / if no Books folder exists.") },
+                    )
+                    Button(enabled = canQueue, onClick = { enqueue(false) }) {
+                        Text("Send " + chosen.size + " original file(s)")
+                    }
+                    Button(enabled = canQueue && canConvertSelection, onClick = { enqueue(true) }) {
+                        Text("Convert & send · " + chosen.size + " file(s)")
+                    }
+                } else {
+                    Text("Save to your phone first. Direct Wi-Fi upload is unavailable for this profile.")
+                    Text(NooirDeviceProfiles.transferHint(device))
                 }
                 TextButton(enabled = canConvertSelection && !running,
                     onClick = { persist(); chooseFolder.launch(null) }) {
