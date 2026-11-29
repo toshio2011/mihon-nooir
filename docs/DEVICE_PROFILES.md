@@ -47,6 +47,21 @@ These are the existing development preset values, not a new hardware certificati
 
 The reordered candidate passed [Android CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227300991) and [Compose CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227301006). Real screenshots of this updated picker and physical-device acceptance are pending. The previously distributed MihonNooirTest APK still uses its earlier ordering.
 
+### Firmware and Send to Device (experimental preview)
+
+Select the hardware first. For BOOX Picco only, the preview offers Stock or CrossPoint under Reader firmware. Leave Stock selected unless compatible CrossPoint firmware is already installed. MihonNooir does not install or flash firmware.
+
+| Selected profile | Export choices | How to transfer |
+|---|---|---|
+| BOOX Picco (Stock) | EPUB 2 / EPUB 3 | Save the EPUB; use [BOOX Tiles](https://booxtiles.com/) or a supported file-copy method |
+| BOOX Picco (CrossPoint) | XTC / XTCH / EPUB 2 / EPUB 3 | Open File Transfer on reader; connect both devices to the same trusted local network; enter displayed address; Send to Device |
+| XTEink (existing compatible profiles) | Existing formats retained | Direct Wi-Fi requires compatible Folio Nooir or CrossPoint-style server |
+| Other BOOX | Existing formats retained | Save book; use BOOXDrop where supported or USB |
+| Kindle | EPUB 2 / EPUB 3 | Save EPUB; use [Send to Kindle](https://www.amazon.com/sendtokindle) |
+| Kobo / PocketBook | Existing formats retained | Save book; use USB or supported reader transfer method |
+
+CrossPoint's [supported hardware list](https://github.com/crosspoint-reader/crosspoint-reader) and [file-transfer API](https://github.com/crosspoint-reader/crosspoint-reader/blob/develop/docs/webserver-endpoints.md) describe the firmware capabilities. The Picco CrossPoint variant is experimental until physical-reader XTC/XTCH playback and direct upload are confirmed. Other BOOX hardware is not assumed to support CrossPoint. Other brands/models listed upstream require separate profile qualification. Existing saved device IDs remain valid; the Picco firmware choice travels with its distinct profile ID. External transfer instructions do not imply automatic upload.
+
 ### Delivery is different from conversion
 
 - **XTEink:** XTC/XTCH output is intended for firmware that supports the format. The built-in Wi-Fi transfer uses the Folio Nooir/CrossPoint-style local protocol and **requires a compatible server**, not just XTEink hardware.
