@@ -21,8 +21,7 @@ import dev.nooir.bridge.NooirDeviceProfiles
 
 /**
  * One chooser shared by manga export and local file conversion.
- * Non-XTEink readers are export-to-file targets; their delivery is handled
- * externally using the reader's supported app/cable/network method.
+ * Firmware-capable targets opt in explicitly; other readers use external transfer.
  */
 @Composable
 fun NooirDevicePicker(device: String, onSelect: (String) -> Unit) {
@@ -48,6 +47,17 @@ fun NooirDevicePicker(device: String, onSelect: (String) -> Unit) {
                 onSelect(if (NooirDeviceProfiles.isCustom(device)) device
                     else NooirDeviceProfiles.custom(480, 800))
             })
+        }
+        if (NooirDeviceProfiles.supportsFirmwareChoice(device)) {
+            Text("Reader firmware")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(enabled = NooirDeviceProfiles.isCrossPoint(device),
+                    onClick = { onSelect(NooirDeviceProfiles.stockId(device)) }) { Text("Stock") }
+                TextButton(enabled = !NooirDeviceProfiles.isCrossPoint(device),
+                    onClick = { onSelect(NooirDeviceProfiles.crossPointId(device)) }) { Text("CrossPoint") }
+            }
+            Text(if (NooirDeviceProfiles.isCrossPoint(device)) "CrossPoint selected. Only use if already installed on this device."
+                else "Stock selected. Choose CrossPoint only if already installed; this app does not flash firmware.")
         }
         if (NooirDeviceProfiles.isCustom(device)) {
             var widthText by remember(device) { mutableStateOf(chosen.width.toString()) }
@@ -79,9 +89,8 @@ fun NooirDevicePicker(device: String, onSelect: (String) -> Unit) {
             }) { Text("Apply custom size") }
             if (custom == null) Text("64–4096 px per edge, maximum 3 million pixels.")
         }
-        Text("Auto format: ${chosen.autoFormat.extension.uppercase()} · " +
-            if (chosen.xteinkWifi) "XTEink Wi-Fi transfer requires compatible reader firmware."
-            else "Save to phone and transfer using this reader's supported method.")
+        Text("Auto format: ${chosen.autoFormat.extension.uppercase()}")
+        Text(NooirDeviceProfiles.transferHint(device))
         if (chosen.note.isNotBlank()) Text(chosen.note)
     }
 }
