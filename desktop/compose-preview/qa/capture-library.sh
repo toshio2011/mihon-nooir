@@ -199,6 +199,22 @@ import -window "$window" "$out/compose-history.png"
 xdotool mousemove --window "$window" 40 341 click 1
 sleep 2
 import -window "$window" "$out/compose-more.png"
+# Capture the real idle web, activity, and backup dialogs from the reviewed More screen.
+# No source requests, downloads, restore mutations or personal files.
+for spec in '216 QA_WEB_EDITOR_OPEN compose-web-editor.png' '288 QA_ACTIVITY_DIALOG_OPEN compose-activity-queue.png' '360 QA_BACKUP_DIALOG_OPEN compose-backup.png'; do
+  read -r y marker filename <<< "$spec"
+  xdotool mousemove --window "$window" 970 "$y" click 1
+  for i in {1..20}; do
+    if grep -Fxq "$marker" "$out/application.log"; then break; fi
+    sleep 1
+  done
+  grep -Fxq "$marker" "$out/application.log"
+  sleep 2
+  import -window root "$out/$filename"
+  test -s "$out/$filename"
+  xdotool key Escape
+  sleep 2
+done
 # Actual firmware-aware transfer chooser, no real reader or upload involved.
 xdotool mousemove --window "$window" 970 432 click 1
 for i in {1..20}; do
