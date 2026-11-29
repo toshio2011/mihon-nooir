@@ -76,7 +76,11 @@ Only public accessible chapters are supported; no login/cookies/paywall bypass. 
 
 Open **More → Activity Queue → Add books**. Choose input type, supported files, device, format and an existing output folder. The first native batch interface uses default manga/typography presets. Choose Run / recover to start, Pause after current to stop between books, Retry for failed/interrupted records, or Cancel for eligible pending/failed records. Completed XTC/XTCH records can open the real preview. Clear finished removes records only, not output files. Persistent local queue uses the existing storage and no-overwrite policy. Remote chapter/download queues still require the existing preview. Native queue GUI acceptance and screenshot remain pending.
 
-## 8. Send to XTEink
+## 8. Send to Device
+
+**Development update:** The firmware-aware candidate renames this entry to Send to Device and offers direct Wi-Fi only for compatible firmware profiles; the new [Send to Device walkthrough](SEND_TO_DEVICE.md) explains Picco Stock versus CrossPoint, BOOXDrop, Tiles, Kindle and USB alternatives. The historical XTEink walkthrough below describes older preview builds.
+
+### Earlier preview: Send to XTEink
 
 Open **More → Send to XTEink**, or Send to XTEink in the actual converted-book preview. Enable File Transfer on a compatible Folio Nooir reader on a trusted local network. Enter the private IPv4 displayed by the device, an existing folder such as /Books, and a safe filename with the original extension. Review and confirm. Transfer uses unencrypted local HTTP, checks for an existing filename, verifies the exact acknowledgement and re-lists file size. Avoid concurrent uploads to the same name. If not confirmed, inspect the reader before retrying; a partial file may exist. Over 180 MiB: save locally and copy via SD card or supported USB transfer, or split into smaller volumes. Real reader acceptance and native transfer screenshot still pending.
 
