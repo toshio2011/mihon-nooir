@@ -18,13 +18,13 @@ The current combined acceptance candidate is [PR #158](https://github.com/toshio
 
 | Task | Guide |
 |---|---|
-| Windows reading, export and conversion | [Visual quick start (10 real captures)](WINDOWS_VISUAL_QUICK_START.md) |
+| Windows reading, export and conversion | [Visual quick start (13 real captures)](WINDOWS_VISUAL_QUICK_START.md) |
 | Firmware-aware transfers on both platforms | [Send to Device](SEND_TO_DEVICE.md) |
 | Supported reader profiles | [Device compatibility](DEVICE_PROFILES.md) |
 | Android stable workflow | [Android visual guide](ANDROID_VISUAL_GUIDE.md) |
 | Android development tester | [Isolated test APKs](https://github.com/toshio2011/mihon-nooir/actions/runs/46267426347/artifacts/15313230299) |
 
-Android production code is frozen at the verified integrated candidate while desktop acceptance and documentation are completed. Windows Compose build and synthetic QA passed, but full native acceptance, actual source/extension migration, physical reader checks and remaining visual coverage are not certified. Larger BOOX profiles and color compression are not promised for this release. Preserve original backups and the stable installation.
+Android production code is frozen at the verified integrated candidate while desktop acceptance and documentation are completed. The full desktop acceptance and packaged Compose launch checks passed on their independently tested snapshots; combined-head verification, actual source/extension migration, physical reader checks and remaining visual coverage are not certified. Larger BOOX profiles and color compression are not promised for this release. Preserve original backups and the stable installation.
 
 ## Windows preview testers
 
