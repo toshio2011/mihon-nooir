@@ -30,7 +30,7 @@ internal fun ComposeTransfer(initialFile: File? = null, close: () -> Unit) {
     var name by remember { mutableStateOf(initialFile?.name.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0) }
-    var status by remember { mutableStateOf("Enable File Transfer on your compatible Folio Nooir reader.") }
+    var status by remember { mutableStateOf("Enable File Transfer on your compatible CrossPoint or Folio Nooir reader.") }
     var approval by remember { mutableStateOf<TransferApproval?>(null) }
     val tooLarge = file?.takeIf { it.isFile && it.length() > XteinkTransferPolicy.MAX_UPLOAD_BYTES } != null
     LaunchedEffect(Unit) {
@@ -42,8 +42,8 @@ internal fun ComposeTransfer(initialFile: File? = null, close: () -> Unit) {
         modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(0.85f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Send to XTEink", style = MaterialTheme.typography.headlineSmall)
-                Text("Compatible Folio Nooir Wi-Fi transfer · trusted local network only",
+                Text("Send to Device", style = MaterialTheme.typography.headlineSmall)
+                Text("Compatible CrossPoint / Folio Nooir Wi-Fi transfer · trusted local network only",
                     style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(file?.name ?: "No book selected", Modifier.weight(1f))
@@ -140,7 +140,7 @@ internal fun ComposeConvertSendApproval(target:File,close:()->Unit,approve:(Queu
     var folder by remember(target){mutableStateOf("/Books")}
     var name by remember(target){mutableStateOf(target.name)}
     var error by remember(target){mutableStateOf("")}
-    AlertDialog(onDismissRequest=close,title={Text("Convert & send to XTEink")},
+    AlertDialog(onDismissRequest=close,title={Text("Convert & send to Device")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Save a new local book, then send it over Wi-Fi. The local copy is retained even if transfer fails.")
             Text(target.name,style=MaterialTheme.typography.titleSmall)
@@ -165,9 +165,9 @@ internal fun ComposeConvertSendApproval(target:File,close:()->Unit,approve:(Queu
 
 
 internal enum class ReaderHandoff(val label:String,val instructions:String,val website:String?=null) {
-    XTEINK("XTEink · Folio Nooir Wi-Fi","Direct transfer to compatible Folio Nooir firmware."),
+    XTEINK("Compatible firmware · Direct Wi-Fi","Use only with compatible installed CrossPoint or Folio Nooir firmware. Enable File Transfer on your reader, then use the displayed private IP address."),
     BOOX("BOOX · BOOXDrop","Open BOOXDrop on your reader, connect both devices to the same Wi-Fi and enter the displayed URL in your browser. Select the book there, or use USB.","https://help.boox.com/653d4/f9a30/7ee72"),
-    PICCO("BOOX Picco · BOOX Tiles","Use BOOX Tiles or USB-C for a compatible EPUB. XTC, XTCH and CBZ are not offered for Picco.","https://booxtiles.com/"),
+    PICCO("BOOX Picco · Stock firmware (Tiles)","Use BOOX Tiles or USB-C for a compatible EPUB. Stock Picco uses EPUB. For Picco with CrossPoint installed, choose Compatible firmware · Direct Wi-Fi instead.","https://booxtiles.com/"),
     KINDLE("Kindle · Send to Kindle","Upload a compatible EPUB or PDF using Send to Kindle; EPUB is not copied directly to Kindle over USB.","https://www.amazon.com/sendtokindle"),
     OTHER("Other eReaders · file copy","Use your reader's supported USB, SD card or wireless transfer method.");
     fun accepts(file:File):Boolean=when(this){
@@ -190,7 +190,7 @@ internal fun ComposeReaderTransferHub(initialFile:File?=null,close:()->Unit){
         try{action();status="Opened external application. Finish transfer there; upload is not verified by MihonNooir."}
         catch(e:Exception){status="Unable to open external application: "+(e.message?:"Unknown error").take(150)}
     }
-    AlertDialog(onDismissRequest=close,title={Text("Send to eReader")},
+    AlertDialog(onDismissRequest=close,title={Text("Send to Device")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             ExportChoice(method.label,ReaderHandoff.entries.map{it.label},true){label->
                 method=ReaderHandoff.entries.first{it.label==label};status=""
