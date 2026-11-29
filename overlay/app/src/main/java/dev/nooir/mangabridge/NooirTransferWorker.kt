@@ -261,7 +261,7 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
                             onUploadProgress = { sent, total ->
                                 if (isStopped) throw CancellationException("EPUB upload canceled")
                                 val pct = (sent * 100L / total.coerceAtLeast(1L)).toInt()
-                                emit(if (sent >= total) "Waiting for XTEink confirmation" else "Uploading",
+                                emit(if (sent >= total) "Waiting for reader confirmation" else "Uploading",
                                     index, files.size, title, sent, total, pct)
                             },
                         )
@@ -277,7 +277,7 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
                             onUploadProgress = { sent, total ->
                                 if (isStopped) throw CancellationException("Transfer cancelled")
                                 val percent = (sent * 100L / total.coerceAtLeast(1L)).toInt()
-                                emit(if (sent >= total) "Waiting for XTEink confirmation" else "Uploading",
+                                emit(if (sent >= total) "Waiting for reader confirmation" else "Uploading",
                                     index, files.size, title, sent, total, percent)
                             },
                         )
@@ -286,12 +286,12 @@ class NooirTransferWorker(context: Context, params: WorkerParameters) : Coroutin
                         NooirUpload.uploadDocument(applicationContext, uri, host, folder, onProgress = { sent, total ->
                             if (isStopped) throw CancellationException("Transfer cancelled")
                             val percent = (sent * 100L / total.coerceAtLeast(1L)).toInt()
-                            emit(if (sent >= total) "Waiting for XTEink confirmation" else "Uploading",
+                            emit(if (sent >= total) "Waiting for reader confirmation" else "Uploading",
                                 index, files.size, title, sent, total, percent)
                         }, filenameOverride = outputName)
                     }
                     completed++
-                    emit(if (treeUri == null) "Confirmed by XTEink" else "Saved to folder",
+                    emit(if (treeUri == null) "Confirmed by reader" else "Saved to folder",
                         index, files.size, title, percent = 100)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
