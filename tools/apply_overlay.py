@@ -44,6 +44,12 @@ r8_rules.write_text(r8_rules.read_text() +
     "# synthetic CBZ / private diagnostic ZIP regression.\n" +
     "-keep class dev.nooir.mangabridge.MangaConversionOptions { *; }\n" +
     "-keep class dev.nooir.mangabridge.AndroidPageSource { *; }\n" +
+    "-keep class dev.nooir.mangabridge.AndroidArchiveCompression { *; }\n" +
+    "-keep class dev.nooir.bridge.GrayscalePng { *; }\n" +
+    "-keep class dev.nooir.bridge.ArchivePage { *; }\n" +
+    "-keep class dev.nooir.bridge.ArchiveImageType { *; }\n" +
+    "-keep class dev.nooir.bridge.SmartArchiveCompression { *; }\n" +
+    "-keep class dev.nooir.bridge.SmartArchiveCompression$* { *; }\n" +
     "-keep class dev.nooir.mangabridge.PanelDiagnosticArchive { *; }\n" +
     "-keep class dev.nooir.mangabridge.PanelDiagnosticArchive$* { *; }\n" +
     "-keep class dev.nooir.bridge.QuantizedPage { *; }\n" +
