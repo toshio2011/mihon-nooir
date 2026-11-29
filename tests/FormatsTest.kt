@@ -45,6 +45,21 @@ fun main() {
  for (tag in listOf("creator", "publisher", "rights", "description", "subject")) {
    check(!sparseOpf.contains("<dc:" + tag + ">")) { "Unexpected empty optional EPUB 3 field: " + tag }
  }
+ // Every device picker consumes this shared list; keep XTEink and BOOX adjacent.
+ val ids=NooirDeviceProfiles.builtins.map { it.id }
+ val xteinkIds=listOf("X4","X3","X4_PRO")
+ val booxIds=ids.filter { it.startsWith("BOOX_") }
+ check(ids.size==ids.distinct().size) { "Duplicate device ID" }
+ check(ids.take(xteinkIds.size)==xteinkIds) { "Keep existing XTEink order and default" }
+ check(booxIds.isNotEmpty() && ids.drop(xteinkIds.size).take(booxIds.size)==booxIds) {
+  "BOOX presets must be contiguous immediately after XTEink"
+ }
+ check("BOOX_PICCO" in booxIds)
+ check(NooirDeviceProfiles.forId("BOOX_PICCO").let {
+  it.width==480 && it.height==800 && it.autoFormat==ExportFormat.EPUB &&
+   it.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2) && !it.xteinkWifi
+ }) { "Picco compatibility must not change when reordering" }
+ println("PASS: shared device ordering and Picco compatibility")
  check(ExportFormat.AUTO.resolved("X4")==ExportFormat.XTCH)
  check(ExportFormat.AUTO.resolved("X3")==ExportFormat.XTCH)
  check(ExportFormat.AUTO.resolved("X4_PRO")==ExportFormat.XTCH)
