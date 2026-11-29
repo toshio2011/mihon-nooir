@@ -1,8 +1,8 @@
 # Windows visual quick start — combined release candidate
 
-**Status:** development preview, not an official release. Android remains frozen at the separately tested integrated source 0c04f1e. This guide is based on the real Compose application captured in [CI run 46270856990](https://github.com/toshio2011/mihon-nooir/actions/runs/46270856990), merge checkout d1f2cbf1479f4d95a74e74034a9de0f61c115553. The fixture contains original synthetic art and library records, not a user's library. Captured on Linux virtual desktop; the Windows portable image was packaged separately by Windows CI.
+**Status:** development preview, not an official release. Android remains frozen at the separately tested integrated source 0c04f1e. This guide is based on the real Compose application captured in [CI run 46283021044](https://github.com/toshio2011/mihon-nooir/actions/runs/46283021044), merge checkout beb2d10827edd7b64a19b0faffa4e6a729ab3f08. The fixture contains original synthetic art and library records, not a user's library. Captured on Linux virtual desktop; the Windows portable image was packaged separately by Windows CI.
 
-[Download the current preview](https://github.com/toshio2011/mihon-nooir/actions/runs/46270856990/artifacts/15314765271) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46270856990/artifacts/15313973946)
+[Download the packaged-launch-verified Windows preview](https://github.com/toshio2011/mihon-nooir/actions/runs/46282576793/artifacts/15318569380) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46283021044/artifacts/15318189975)
 
 ## Start and read
 
@@ -30,10 +30,16 @@ Open More → Send to Device or the saved-book preview's Send to Device action. 
 
 See [Send to Device](SEND_TO_DEVICE.md) for stock Picco/BOOX Tiles, BOOXDrop, Send to Kindle and USB alternatives. Selecting a CrossPoint profile does not install firmware.
 
+## Web books, queued conversions and backups
+
+- Open More → Web to EPUB. Enter a public HTTPS story URL or paste chapter links, review chapter selection, book details and settings, then choose a new EPUB file. Screenshot: `compose-web-editor.png` (empty editor before adding a source).
+- Open More → Activity Queue to check conversion status. Single-export jobs are session-only; completed files stay on disk. Local batch queue supports durable jobs. Screenshot: `compose-activity-queue.png` (empty session, not a completed-job capture).
+- Open More → Backup & restore. Choose backup to inspect a copy or Create backup to export library metadata. Missing extensions do not prevent library restoration. Review missing sources separately; no automatic installation. Screenshot: `compose-backup.png` (initial dialog, not a successful restore capture).
+
 ## Evidence and outstanding coverage
 
 The screenshot archive includes passed reader position, transfer preflight, local converter, backup partial recovery, catalogue review, conversion ordering, project persistence and decoded output tests. These are synthetic/loopback checks; actual third-party extension recovery and physical Android/Windows round-trip are not certified.
 
-Still capture: initial setup and managed reading service; extension recovery and backup; firmware selector and stock transfer method; compression dropdown and archive size comparison; web chapter extraction/metadata; activity queue and completion. Real Windows GUI/installation and physical reader validation remain release gates. Use the historical Swing guide only for the corresponding older interface.
+The full native desktop acceptance run [46282219245](https://github.com/toshio2011/mihon-nooir/actions/runs/46282219245) passed all nine jobs, including real Suwayomi and public web acceptance. The separate [packaged Compose launch run 46282576793](https://github.com/toshio2011/mihon-nooir/actions/runs/46282576793) passed actual Windows EXE startup, library load and normal close. These are independently verified branches; combined-head verification is still required. Still capture: initial setup and managed reading service; backup inspection/extension recovery; firmware selector and stock transfer method; compression dropdown and archive size comparison; populated web chapter extraction/metadata; completed queue. Physical reader and actual cross-platform migration remain release gates. Use the historical Swing guide only for the corresponding older interface.
 
 Actions artifacts require GitHub login and expire. Permanent screenshot assets need publication from the reviewed archive. Do not substitute concept screenshots.
