@@ -190,7 +190,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                         }
                         if(device.xteinkWifi && source!=null && format in formats &&
                             File(outputText).isAbsolute && File(outputText).extension.equals(format.extension,true))
-                            OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to XTEink")}
+                            OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                         when(mode) {
                             LocalConversionMode.MANGA, LocalConversionMode.EPUB_IMAGES ->
                                 { MangaPreferenceActions(options,!busy,defaults.warning,{mangaDefaults=it}) { options = it }; ComposeMangaSettings(options,format,!busy) { options = it }; ComposeLiveSample(device.id,format,options,!busy,localInput=source.takeIf{mode==LocalConversionMode.MANGA}) }
