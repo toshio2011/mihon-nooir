@@ -30,6 +30,17 @@ These builds passed their respective CI workflows. They are development candidat
 
 All three runs used candidate head [e2dadf7](https://github.com/toshio2011/mihon-nooir/commit/e2dadf7c0c71816514a4a8b10ffef977b6e13476). Actions archives require sign-in and expire. Before release, publish privacy-safe original captures with durable paths and update the walkthroughs to match the final build. Remaining priority screenshots: manga selection and export settings, actual converted output, queue progress, Send to eReader/device choice, extension recovery and backup/restore, web chapter analysis and completed book. The experimental compression feature is not in these builds; add its guide and capture only after a verified UI implementation.
 
+## Experimental tester builds (29 November 2026)
+
+Stable Android v1.0.20 remains the supported public release. These optional builds are development previews, not upgrades to the official APK.
+
+| Platform | Verified build | Guide and evidence |
+|---|---|---|
+| Android | [MihonNooirTest side-by-side APKs](https://github.com/toshio2011/mihon-nooir/actions/runs/46225215543/artifacts/15296136578) | [Package/signature/co-installation evidence](https://github.com/toshio2011/mihon-nooir/actions/runs/46225215543) · [Android stable visual guide](ANDROID_VISUAL_GUIDE.md) |
+| Windows | [Portable Compose preview](https://github.com/toshio2011/mihon-nooir/actions/runs/46193648707/artifacts/15290800122) | [Updated Compose guide](https://github.com/toshio2011/mihon-nooir/blob/qa/compression-direct-export-20261129/docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Actual GUI capture and direct chapter-export QA](https://github.com/toshio2011/mihon-nooir/actions/runs/46193648707/artifacts/15290351316) |
+
+MihonNooirTest uses a separate debug-signed application ID (dev.nooir.mihontrial.foss.test); its coexistence with official v1.0.20 passed emulator QA. Keep the official app installed. Windows is unsigned and portable; back up existing desktop data before testing and use a separate test data directory if supported by the preview. These test builds expose grayscale manga archive compression (Original, High Quality, Balanced, Small File) for CBZ/EPUB2/EPUB3, not XTC/XTCH. Real manga readability, performance, physical reader testing and compression-specific UI screenshots remain pending. The previous visual capture bundle does not show the new dropdown. GitHub Actions artifacts require sign-in and expire.
+
 ## Visual walkthroughs by task
 
 Choose your platform and task. **Captured** means relevant real screens exist; **partial** means the complete journey or output is not pictured. Desktop remains a development preview, and its images are from Windows QA rather than every supported operating system.
