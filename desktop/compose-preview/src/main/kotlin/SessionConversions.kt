@@ -119,6 +119,9 @@ internal fun SessionActivity(close:()->Unit,openBatch:()->Unit){
     val controller=LocalSessionConversions.current
     var preview by remember{mutableStateOf<File?>(null)}
     var sendBook by remember{mutableStateOf<File?>(null)}
+    LaunchedEffect(Unit) {
+        if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_ACTIVITY_DIALOG_OPEN")
+    }
     val jobs=controller.jobs
     if(sendBook!=null)ComposeReaderTransferHub(initialFile=sendBook){sendBook=null}
     BasicAlertDialog(onDismissRequest={if(sendBook==null)close()},properties=DialogProperties(usePlatformDefaultWidth=false),
