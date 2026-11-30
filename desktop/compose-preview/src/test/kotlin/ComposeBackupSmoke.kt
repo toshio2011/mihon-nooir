@@ -23,6 +23,27 @@ fun main() {
         writeBytes(DesktopBackupExtensions.withStores(raw, listOf(store)))
     }
     val original = input.readBytes()
+    // Verify legacy input stays read-only and malformed gzip/protobuf is rejected before transport.
+    fun gzip(payload:ByteArray):ByteArray=ByteArrayOutputStream().also{out->
+        GZIPOutputStream(out).use{it.write(payload)}
+    }.toByteArray()
+    val invalidFiles=listOf(
+        byteArrayOf(1,2,3),
+        gzip(byteArrayOf(10,20,8,42)), // truncated length-delimited manga
+        gzip(byteArrayOf(10,3,8,42,0)), // illegal zero tag
+        gzip(byteArrayOf(1,0,0,0,0,0,0,0,0,10,5,8,42,18,1,120)), // forbidden field zero before valid manga
+        gzip(byteArrayOf(10,2,8,42)), // missing manga URL
+        gzip(byteArrayOf(0)), // no valid records
+    )
+    invalidFiles.forEachIndexed{index,bytes->
+        val invalid=dir.resolve("invalid-$index.tachibk").apply{writeBytes(bytes)}
+        check(runCatching{DesktopBackupInspector.inspect(invalid)}.isFailure)
+        check(invalid.readBytes().contentEquals(bytes))
+    }
+    // The same supported serialized payload remains readable under a neutral filename.
+    val copy=dir.resolve("backup-copy.pb.gz").apply{writeBytes(original)}
+    check(DesktopBackupInspector.inspect(copy)==DesktopBackupInspector.inspect(input))
+    println("PASS: malformed backup inputs rejected without modification; filename-independent inspection")
     val recovery = dir.resolve("before-restore.tachibk")
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val operations = java.util.Collections.synchronizedList(mutableListOf<String>())
