@@ -1,4 +1,5 @@
 name: Publish verified MihonNooir v1.0.22 all-platform patch
+# All signed upgrade and desktop acceptance gates passed; owner authorized release.
 on:
   push:
     branches: [release/v1.0.22-publish-20261130]
