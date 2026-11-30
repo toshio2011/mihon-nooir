@@ -90,22 +90,83 @@ class AndroidPageSource(private val context: Context) {
     }
 
     /**
-     * Preview the first source image using exactly the export rendering pipeline.
+     * Preview a selected source image using exactly the export rendering pipeline.
      * Materialize only the requested frames, never the whole chapter.
      * Call from a background dispatcher; decoding and quantization are blocking.
      *
      * The caller owns source selection (downloaded chapter or online cache).
-     * A CBZ source uses its first archive image in natural reading order.
+     * A CBZ source uses the requested archive image in natural reading order.
      */
+    // Resolve the same selected image for Original and Converted; no chapter export,
+    // network write, or persistent copy is performed. Bound temporary archive copies.
+    private fun <T> withPreviewImage(uri:Uri, sourceIndex:Int, checkCancelled:()->Unit, use:(String,Int,()->InputStream)->T):T {
+        checkCancelled()
+        require(sourceIndex>=0)
+        val filename=name(uri)
+        if(!filename.endsWith(".cbz",true)&&!filename.endsWith(".zip",true)) {
+            require(sourceIndex==0){"No such source page"}
+            return use(filename,1){resolver.openInputStream(uri)?:error("Cannot open preview image")}
+        }
+        val temp=File.createTempFile("nooir-preview-", ".zip",context.cacheDir)
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output ->
+                    val buffer=ByteArray(64*1024)
+                    var total=0L
+                    while(true){
+                        checkCancelled()
+                        val n=input.read(buffer)
+                        if(n<0)break
+                        total+=n
+                        require(total<=512L*1024*1024){"Preview archive exceeds 512 MiB; select a page image instead"}
+                        output.write(buffer,0,n)
+                    }
+                }
+            }?:error("Cannot open preview archive")
+            checkCancelled()
+            return ZipFile(temp).use { zip ->
+                val entries=zip.entries().asSequence().onEach{checkCancelled()}.filter{!it.isDirectory&&imageExtension(it.name)}.take(5001).toList()
+                require(entries.isNotEmpty()&&entries.size<=5000){"Unsupported preview archive page count"}
+                val sorted=entries.sortedWith{a,b->NaturalPageOrder.compare(a.name,b.name)}
+                require(sourceIndex in sorted.indices){"No such source page"}
+                val entry=sorted[sourceIndex]
+                checkCancelled()
+                use(entry.name,sorted.size){zip.getInputStream(entry)}
+            }
+        } finally {temp.delete()}
+    }
+
+    fun previewSourceCount(sourceUri:Uri,checkCancelled:()->Unit={}):Int = withPreviewImage(sourceUri,0,checkCancelled){_,count,_->count}
+
+    fun previewOriginal(sourceUri:Uri,sourceIndex:Int=0,checkCancelled:()->Unit={}):Bitmap = withPreviewImage(sourceUri,sourceIndex,checkCancelled){_,_,stream->
+        val original=decode(stream)
+        val factor=minOf(1f,1800f/maxOf(original.width,original.height))
+        if(factor>=1f)original else try {
+            Bitmap.createScaledBitmap(original,(original.width*factor).toInt().coerceAtLeast(1),
+                (original.height*factor).toInt().coerceAtLeast(1),true)
+        }finally{original.recycle()}
+    }
+
     fun previewFirstPage(
         sourceUri: Uri, width: Int, height: Int, depth: Int,
         options: MangaConversionOptions = MangaConversionOptions(),
         fixedFramebuffer: Boolean = true,
         maxFrames: Int = 24,
+        sourceIndex: Int = 0,
+        checkCancelled: () -> Unit = {},
     ): List<QuantizedPage> {
         require(maxFrames in 1..64) { "Preview frame limit must be 1..64" }
-        return pages(listOf(sourceUri), width, height, depth, options, fixedFramebuffer)
-            .take(maxFrames).toList()
+        return withPreviewImage(sourceUri,sourceIndex,checkCancelled){filename,_,stream->
+            val image=decode(stream)
+            val pageOptions=optionsForFile(filename,options).let{
+                if(sourceIndex==0&&options.keepChapterFirstPageWhole)it.copy(panelMode="OFF",splitSpreads=false,
+                    cropWhiteMargins=false,layout="PAGED") else it
+            }
+            try{
+                render(image,width,height,depth,pageOptions,fixedFramebuffer,rawInput=stream)
+                                    .onEach{checkCancelled()}.take(maxFrames).toList()
+            }finally{image.recycle()}
+        }
     }
 
     private fun optionsForFile(filename: String, options: MangaConversionOptions): MangaConversionOptions {

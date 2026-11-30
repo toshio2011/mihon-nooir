@@ -97,6 +97,28 @@ test "$(grep -Fxc 'PAGE_OK 0' "$out/fixture.log" || true)" -ge 2
 sleep 3
 import -window "$window" "$out/compose-reader-return-page1.png"
 test -s "$out/compose-reader-return-page1.png"
+# Test real immersive reader entry and restoration without reopening the chapter.
+reader_before=$(grep -Fxc 'READER_OK 101' "$out/fixture.log" || true)
+xdotool key F11
+for i in {1..20}; do
+  if grep -Fxq 'QA_READER_FULLSCREEN_ENTER' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_READER_FULLSCREEN_ENTER' "$out/application.log"
+sleep 2
+import -window root "$out/compose-reader-fullscreen.png"
+test -s "$out/compose-reader-fullscreen.png"
+xdotool key Escape
+for i in {1..20}; do
+  if grep -Fxq 'QA_READER_FULLSCREEN_EXIT' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_READER_FULLSCREEN_EXIT' "$out/application.log"
+sleep 2
+test "$(grep -Fxc 'READER_OK 101' "$out/fixture.log" || true)" = "$reader_before"
+geometry="$(xdotool getwindowgeometry --shell "$window")"
+grep -qx 'WIDTH=1040' <<< "$geometry"
+grep -qx 'HEIGHT=720' <<< "$geometry"
 # Test End and Home against real fixture page requests, then Escape.
 xdotool key End
 for i in {1..20}; do
@@ -251,6 +273,8 @@ kill -- "-$app_pid" 2>/dev/null || true
 wait "$app_pid" || true
 app_pid=""
 gradle -p desktop/compose-preview qaExport --no-daemon --stacktrace -PqaOutput="$out" > "$out/export-test.log" 2>&1
+grep -Fxq 'PASS: selected chapter preview uses actual source pages and shared renderer' "$out/export-test.log"
+test -s "$out/selected-chapter-live-preview.png"
 grep -Fxq 'PASS: Compose export XTC and XTCH decoded successfully' "$out/export-test.log"
 test "$(grep -Fxc 'CBZ_OK 101' "$out/fixture.log" || true)" -eq 3
 if grep -Fxq 'REJECTED_OPERATION' "$out/fixture.log"; then

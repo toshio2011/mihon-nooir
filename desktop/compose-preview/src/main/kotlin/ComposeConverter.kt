@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.awt.SwingPanel
 import dev.nooir.bridge.ExportFormat
 import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
@@ -24,6 +25,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.JFileChooser
+import javax.swing.JLabel
+import javax.swing.SwingConstants
+import javax.swing.TransferHandler
+import java.awt.datatransfer.DataFlavor
 import javax.swing.filechooser.FileNameExtensionFilter
 
 internal enum class LocalConversionMode(val label: String) {
@@ -64,6 +69,36 @@ private fun modesFor(file: File?): List<LocalConversionMode> = when {
     file.extension.equals("pdf", true) -> listOf(LocalConversionMode.PDF, LocalConversionMode.PDF_REFLOW, LocalConversionMode.PDF_COMPANION)
     file.extension.equals("epub", true) -> listOf(LocalConversionMode.EPUB_TEXT, LocalConversionMode.EPUB_IMAGES)
     else -> listOf(LocalConversionMode.MANGA)
+}
+
+// Native Windows Explorer file drops. Never starts a conversion automatically.
+@Composable
+internal fun FileDropTarget(label:String,enabled:Boolean=true,onFiles:(List<File>)->Unit) {
+    val callback by rememberUpdatedState(onFiles)
+    val active by rememberUpdatedState(enabled)
+    SwingPanel(
+        modifier=Modifier.fillMaxWidth().height(42.dp),
+        factory={
+            JLabel(label,SwingConstants.CENTER).apply {
+                isOpaque=true
+                transferHandler=object:TransferHandler(){
+                    override fun canImport(support:TransferSupport):Boolean =
+                        active && support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+                    override fun importData(support:TransferSupport):Boolean {
+                        if(!canImport(support))return false
+                        val files=runCatching {
+                            (support.transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>)
+                                ?.filterIsInstance<File>().orEmpty()
+                        }.getOrDefault(emptyList())
+                        if(files.isEmpty())return false
+                        callback(files)
+                        return true
+                    }
+                }
+            }
+        },
+        update={it.text=label;it.isEnabled=enabled}
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,6 +143,17 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
         if (format !in available && available.isNotEmpty()) format = available.first()
         outputText = ""
     }
+    fun selectFile(file:File,autoDetect:Boolean=false) {
+        val candidate=if(autoDetect)UniversalInput.entries.firstOrNull{it.accepts(file)} else inputKind.takeIf{it.accepts(file)}
+        if(candidate==null){result="Choose a supported local input.";return}
+        inputKind=candidate
+        source=file.absoluteFile
+        mode=modesFor(file).first()
+        options=if(mode in setOf(LocalConversionMode.MANGA,LocalConversionMode.EPUB_IMAGES)) mangaDefaults
+            else androidMangaDefaults().copy(rightToLeft=false)
+        adjustFormat()
+        result="";finished=null
+    }
     LaunchedEffect(Unit){ adjustFormat() }
     if(sendApproval)ComposeConvertSendApproval(File(outputText),{sendApproval=false}){dest->
         val input=checkNotNull(source);val target=File(outputText);val selectedMode=mode
@@ -147,16 +193,13 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             }
                             if (picker.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                                 val file = picker.selectedFile.absoluteFile
-                                if (inputKind.accepts(file)) {
-                                    source = file
-                                    mode = modesFor(file).first()
-                                    options = if (mode in setOf(LocalConversionMode.MANGA,LocalConversionMode.EPUB_IMAGES)) mangaDefaults
-                                        else androidMangaDefaults().copy(rightToLeft=false)
-                                    adjustFormat()
-                                    result = ""; finished = null
-                                } else { result="Choose a supported "+inputKind.label+" input." }
+                                selectFile(file)
                             }
                         }, enabled = !busy) { Text("Choose input") }
+                    }
+                    FileDropTarget("Drop a book or image folder here",!busy&&!sendApproval){files->
+                        if(files.size==1)selectFile(files.single(),true)
+                        else result="Drop one input here, or use Activity Queue for multiple books."
                     }
                     Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,7 +236,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                         when(mode) {
                             LocalConversionMode.MANGA, LocalConversionMode.EPUB_IMAGES ->
-                                { MangaPreferenceActions(options,!busy,defaults.warning,{mangaDefaults=it}) { options = it }; ComposeMangaSettings(options,format,!busy) { options = it }; ComposeLiveSample(device.id,format,options,!busy,localInput=source.takeIf{mode==LocalConversionMode.MANGA}) }
+                                { MangaPreferenceActions(options,!busy,defaults.warning,{mangaDefaults=it}) { options = it }; ComposeMangaSettings(options,format,!busy) { options = it }; ComposeLiveSample(device.id,format,options,!busy,localInput=source.takeIf{mode==LocalConversionMode.MANGA},allowedFormat={mode.accepts(it) && it!=ExportFormat.AUTO}){id,f,o-> if(device.id!=id||format!=f)outputText="";device=NooirDeviceProfiles.forId(id);format=f;options=o} }
                             LocalConversionMode.EPUB_TEXT -> {
                                 ComposeTypographySettings(typography,!busy) { typography = it }
                                 ComposeRenderingSettings(options,!busy) { options = it }

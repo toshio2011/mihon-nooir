@@ -41,7 +41,7 @@ object DesktopBackupInspector {
         fun next(): Field? {
             if (p == end) return null
             val tag = number()
-            require(tag > 0 && tag ushr 3 <= 536870911L) { "Invalid backup field" }
+            require(tag > 0 && (tag ushr 3) in 1L..536870911L) { "Invalid backup field" }
             val n = (tag ushr 3).toInt()
             val wire = (tag and 7).toInt()
             return when(wire) {
