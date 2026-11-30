@@ -145,6 +145,27 @@ object RealSuwayomiServerSmoke {
         fun num(n:Int,x:Long)=v(n*8L)+v(x)
         fun msg(n:Int,x:ByteArray)=v(n*8L+2)+v(x.size.toLong())+x
         fun str(n:Int,x:String)=msg(n,x.toByteArray(Charsets.UTF_8))
+        // Verify the export normalizer on exact wire fixtures before server mutation.
+        fun gz(bytes:ByteArray):ByteArray {
+            val out=java.io.ByteArrayOutputStream()
+            java.util.zip.GZIPOutputStream(out).use{it.write(bytes)}
+            return out.toByteArray()
+        }
+        val default=msg(2,str(1,"Default"))
+        val custom=msg(2,str(1,"Reading")+num(2,4))
+        val unknown=msg(2000,byteArrayOf(7,8,9))
+        val testManga=msg(1,num(1,source)+str(2,"/normalizer")+num(17,4))
+        val normalized=DesktopBackupInspector.portableServerExport(gz(default+custom+unknown+testManga))
+        check(java.util.zip.GZIPInputStream(normalized.inputStream()).use{it.readBytes()}.contentEquals(custom+unknown+testManga))
+        val ambiguous= gz(default+msg(2,str(1,"Custom zero order"))+testManga)
+        check(DesktopBackupInspector.portableServerExport(ambiguous).contentEquals(ambiguous))
+        val explicitZero= gz(default+custom+msg(1,num(1,source)+str(2,"/zero")+num(17,0)))
+        check(DesktopBackupInspector.portableServerExport(explicitZero).contentEquals(explicitZero))
+        val packedZero= gz(default+custom+msg(1,num(1,source)+str(2,"/packed")+msg(17,byteArrayOf(4,0))))
+        check(DesktopBackupInspector.portableServerExport(packedZero).contentEquals(packedZero))
+        val defaultOnly=gz(default)
+        check(DesktopBackupInspector.portableServerExport(defaultOnly).contentEquals(defaultOnly))
+        println("PASS: portable server export removes only unreferenced reserved Default and retains custom and unknown fields")
         val chapterUrl="/synthetic/chapter/1"
         val chapter=msg(16,str(1,chapterUrl)+str(2,"Chapter 1")+num(4,1)+num(5,1)+num(6,7)+num(10,1))
         val history=msg(104,str(1,chapterUrl)+num(2,1700000000000L))
