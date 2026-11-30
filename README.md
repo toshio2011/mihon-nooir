@@ -22,7 +22,7 @@ Read manga on Android · Choose chapters · Convert books · Send to XTEink over
 
 ## Windows Compose preview (experimental)
 
-[**Windows preview download and visual walkthrough**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Portable ZIP (CI artifact)](https://github.com/toshio2011/mihon-nooir/actions/runs/45952282235/artifacts/15177533204). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Physical Windows acceptance is pending.
+[**Windows user guide and download**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Portable ZIP (CI artifact)](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319847474). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Packaged Windows launch passed CI; real-world extension, backup and reader acceptance remain pending.
 
 ## What's new in Android v1.0.20
 
@@ -60,17 +60,17 @@ MihonNooir is built as a minimal Android overlay on the **full [Mihon](https://g
 
 | What you want to do | Where to start in **v1.0.20** | Guide |
 |---|---|---|
-| Export selected manga chapters | **Manga details → select chapters → Export** | [Choose chapters](https://github.com/toshio2011/mihon-nooir/blob/main/docs/CHAPTER_SELECTION.md) |
-| Convert a manga to XTC / XTCH / EPUB / CBZ | **Manga details → Export → format / settings** | [Formats](https://github.com/toshio2011/mihon-nooir/blob/main/docs/CONVERSION.md) |
-| Send CBZ/images or existing books from your phone | **More → Nooir Tools → Universal Book Converter → Local files** | [Nooir Tools walkthrough](https://github.com/toshio2011/mihon-nooir/blob/main/docs/NOOIR_TOOLS_QUICK_START.md) |
-| Turn **one webpage** into an EPUB | **More → Nooir Tools → Universal Book Converter → Web link** | [Web link guide](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WEB_TO_READER.md) |
-| Turn **multiple webpage links into one EPUB** | **Web link → EPUB → Multiple web links → one EPUB** | [Multi-link / novels](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WEB_NOVELS.md) |
-| Download public web novel chapters | **More → Nooir Tools → Universal Book Converter → Web novels** | [Web novels](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WEB_NOVELS.md) |
+| Export selected manga chapters | **Manga details → select chapters → Export** | [Choose chapters](docs/CHAPTER_SELECTION.md) |
+| Convert a manga to XTC / XTCH / EPUB / CBZ | **Manga details → Export → format / settings** | [Formats](docs/CONVERSION.md) |
+| Send CBZ/images or existing books from your phone | **More → Nooir Tools → Universal Book Converter → Local files** | [Nooir Tools walkthrough](docs/NOOIR_TOOLS_QUICK_START.md) |
+| Turn **one webpage** into an EPUB | **More → Nooir Tools → Universal Book Converter → Web link** | [Web link guide](docs/WEB_TO_READER.md) |
+| Turn **multiple webpage links into one EPUB** | **Web link → EPUB → Multiple web links → one EPUB** | [Multi-link / novels](docs/WEB_NOVELS.md) |
+| Download public web novel chapters | **More → Nooir Tools → Universal Book Converter → Web novels** | [Web novels](docs/WEB_NOVELS.md) |
 | Convert one or more PDFs into EPUB / XTC / XTCH | **More → Nooir Tools → Universal Book Converter → PDF files** | [PDF conversion](docs/PDF_TO_EPUB.md) |
 | Preview manga settings before export | **Manga details → Export → Choose manga image or CBZ for preview → Preview first page** | [Conversion](docs/CONVERSION.md) |
 | Inspect actual saved XTC/XTCH pages | **Manga details → Export → Inspect an exported XTC / XTCH file** | [v1.0.19 release notes](docs/releases/v1.0.19.md) |
-| Watch transfers and diagnose a failed book | **More → Nooir Tools → Activity Queue** | [Queue and conflicts](https://github.com/toshio2011/mihon-nooir/blob/main/docs/DEVICE_FILES_AND_QUEUE.md) |
-| Browse your XTEink's SD-card files | **More → Nooir Tools → Browse XTEink files** | [Reader files](https://github.com/toshio2011/mihon-nooir/blob/main/docs/DEVICE_FILES_AND_QUEUE.md) |
+| Watch transfers and diagnose a failed book | **More → Nooir Tools → Activity Queue** | [Queue and conflicts](docs/DEVICE_FILES_AND_QUEUE.md) |
+| Browse your XTEink's SD-card files | **More → Nooir Tools → Browse XTEink files** | [Reader files](docs/DEVICE_FILES_AND_QUEUE.md) |
 
 The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls are included in v1.0.20. Mihon's native chapter Download Queue is separate.
 
@@ -101,7 +101,7 @@ The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls 
 
 **No router nearby?** Use the XTEink's temporary hotspot and the exact IP it displays. Its local web server has **no login or encryption**: use trusted networks and close File Transfer when finished.
 
-[Recommended manga settings and Auto Fit](docs/PANEL_AUTO_FIT.md) · [**Wi-Fi walkthrough →**](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WIFI_TRANSFER.md) · [Chapter selection examples](https://github.com/toshio2011/mihon-nooir/blob/main/docs/CHAPTER_SELECTION.md)
+[Recommended manga settings and Auto Fit](docs/PANEL_AUTO_FIT.md) · [**Wi-Fi walkthrough →**](docs/WIFI_TRANSFER.md) · [Chapter selection examples](docs/CHAPTER_SELECTION.md)
 
 ## More tools in the Android app
 
@@ -123,19 +123,19 @@ Windows is being developed as a separate desktop app with a local manga library/
 
 | Guide | You'll learn |
 |---|---|
-| **[Nooir Tools quick start](https://github.com/toshio2011/mihon-nooir/blob/main/docs/NOOIR_TOOLS_QUICK_START.md)** | All six tools and common workflows in one walkthrough |
-| [Getting started](https://github.com/toshio2011/mihon-nooir/blob/main/docs/GETTING_STARTED.md) | Install the right build, first export, file picker |
-| [Choosing chapters](https://github.com/toshio2011/mihon-nooir/blob/main/docs/CHAPTER_SELECTION.md) | Normal vs Quick Export, specific ranges, all downloaded chapters |
-| [Wi-Fi transfer](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WIFI_TRANSFER.md) | Join Network/hotspot, addresses, receiver confirmation |
+| **[Nooir Tools quick start](docs/NOOIR_TOOLS_QUICK_START.md)** | All six tools and common workflows in one walkthrough |
+| [Getting started](docs/GETTING_STARTED.md) | Install the right build, first export, file picker |
+| [Choosing chapters](docs/CHAPTER_SELECTION.md) | Normal vs Quick Export, specific ranges, all downloaded chapters |
+| [Wi-Fi transfer](docs/WIFI_TRANSFER.md) | Join Network/hotspot, addresses, receiver confirmation |
 | [Recommended manga panel settings](docs/PANEL_AUTO_FIT.md) | Auto Fit, genuine narrow panels, oversized enlargement and what to do if a page is grouped |
-| [Format and settings](https://github.com/toshio2011/mihon-nooir/blob/main/docs/CONVERSION.md) · [Landscape/overlap](https://github.com/toshio2011/mihon-nooir/blob/main/docs/ORIENTATION_OVERLAP.md) | XTC/XTCH/EPUB/CBZ, direction, trimming and page cuts |
-| [Web link → EPUB](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WEB_TO_READER.md) · [Multiple web links / novels](https://github.com/toshio2011/mihon-nooir/blob/main/docs/WEB_NOVELS.md) | One article, many pages in one EPUB, or many independent stories |
-| [PDF → EPUB](https://github.com/toshio2011/mihon-nooir/blob/main/docs/PDF_TO_EPUB.md) | Reflowable text plus figures, scanned-page fallback, limitations |
-| [Activity Queue and XTEink files](https://github.com/toshio2011/mihon-nooir/blob/main/docs/DEVICE_FILES_AND_QUEUE.md) | Failures, duplicate names, cover cache and device browser |
-| [XTC cover/synopsis](https://github.com/toshio2011/mihon-nooir/blob/main/docs/XTC_METADATA.md) · [FAQ](https://github.com/toshio2011/mihon-nooir/blob/main/docs/FAQ.md) | Metadata compatibility and frequent questions |
-| [Build/update policy](https://github.com/toshio2011/mihon-nooir/blob/main/docs/UPDATES.md) · [Developer handover](https://github.com/toshio2011/mihon-nooir/blob/main/docs/PROJECT_HANDOVER.md) | Signing, pinned Mihon, current development branches |
+| [Format and settings](docs/CONVERSION.md) · [Landscape/overlap](docs/ORIENTATION_OVERLAP.md) | XTC/XTCH/EPUB/CBZ, direction, trimming and page cuts |
+| [Web link → EPUB](docs/WEB_TO_READER.md) · [Multiple web links / novels](docs/WEB_NOVELS.md) | One article, many pages in one EPUB, or many independent stories |
+| [PDF → EPUB](docs/PDF_TO_EPUB.md) | Reflowable text plus figures, scanned-page fallback, limitations |
+| [Activity Queue and XTEink files](docs/DEVICE_FILES_AND_QUEUE.md) | Failures, duplicate names, cover cache and device browser |
+| [XTC cover/synopsis](docs/XTC_METADATA.md) · [FAQ](docs/FAQ.md) | Metadata compatibility and frequent questions |
+| [Build/update policy](docs/UPDATES.md) | Signing and build policy |
 
-[**Browse the full guide index →**](https://github.com/toshio2011/mihon-nooir/blob/main/docs/README.md)
+[**Browse the full guide index →**](docs/README.md)
 
 ## Source, roadmap and feedback
 
@@ -143,7 +143,6 @@ This repository contains an **integration overlay**, not an independent rewrite 
 
 - **[Official Android v1.0.20 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20)** — latest published APKs, [verified upgrade and test evidence](docs/releases/v1.0.20.md). Real-device results depend on firmware and input.
 - [**Roadmap / feature requests**](https://github.com/toshio2011/mihon-nooir/issues/8) — improvements and known work.
-- [**Project handover**](https://github.com/toshio2011/mihon-nooir/blob/main/docs/PROJECT_HANDOVER.md) — contributor context and technical status.
 
 For bug reports, include the **MihonNooir build/commit, Android version, input/source type, device and Folio Nooir firmware, destination folder, and exact error**. Please don't post copyrighted manga pages, credentials or private documents.
 
