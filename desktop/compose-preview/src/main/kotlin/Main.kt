@@ -54,6 +54,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.awt.image.BufferedImage
+import dev.nooir.desktop.storage.DesktopDataHome
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import javax.imageio.ImageIO
 
 // One reader owns the immersive state. Restore the original window placement
@@ -186,8 +192,35 @@ private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChap
     return spread.toComposeImageBitmap()
 }
 
+internal data class ReaderPreferences(val fit:MangaFit=MangaFit.PAGE,val rtl:Boolean=false,val mode:String="Single page",val continuousZoom:Int=100) {
+    init {require(mode in setOf("Single page","Double page","Continuous")&&continuousZoom in 50..200)}
+}
+
+internal class ReaderPreferenceStore(private val root:Path=DesktopDataHome.root()){
+    private val file=root.resolve("reader-preferences-v1.txt")
+    fun load():ReaderPreferences{
+        if(Files.notExists(file,NOFOLLOW_LINKS))return ReaderPreferences()
+        require(Files.isRegularFile(file,NOFOLLOW_LINKS))
+        val bytes=Files.newInputStream(file).use{it.readNBytes(1025)}
+        require(bytes.size in 1..1024)
+        val lines=bytes.toString(Charsets.UTF_8).trimEnd('\r','\n').lines()
+        require(lines.size==5&&lines[0]=="MIHONNOOIR_READER_V1")
+        return ReaderPreferences(MangaFit.valueOf(lines[1]),lines[2].toBooleanStrict(),lines[3],lines[4].toInt())
+    }
+    fun save(p:ReaderPreferences){
+        load() // Do not replace corrupt or unknown metadata.
+        Files.createDirectories(root)
+        val temp=Files.createTempFile(root,".reader-preferences-",".tmp")
+        try{
+            Files.writeString(temp,listOf("MIHONNOOIR_READER_V1",p.fit.name,p.rtl.toString(),p.mode,p.continuousZoom.toString()).joinToString("\n",postfix="\n"))
+            try{Files.move(temp,file,ATOMIC_MOVE,REPLACE_EXISTING)}
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
+        }finally{Files.deleteIfExists(temp)}
+    }
+}
+
 @Composable
-private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,index:Int,onReady:(Int,Boolean)->Unit) {
+private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,index:Int,displayWidth:androidx.compose.ui.unit.Dp,onReady:(Int,Boolean)->Unit) {
     var revision by remember(manifest,index){mutableStateOf(0)}
     var result by remember(manifest,index,revision){mutableStateOf<Result<ImageBitmap>?>(null)}
     val readyCallback by rememberUpdatedState(onReady)
@@ -201,7 +234,7 @@ private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineCha
     Box(Modifier.fillMaxWidth().padding(vertical=2.dp),contentAlignment=Alignment.Center) {
         if(bitmap!=null) {
             Image(bitmap,contentDescription="Page ${index+1}",
-                modifier=Modifier.widthIn(max=1100.dp).fillMaxWidth().aspectRatio(bitmap.width.toFloat()/bitmap.height),
+                modifier=Modifier.width(displayWidth).aspectRatio(bitmap.width.toFloat()/bitmap.height),
                 contentScale=ContentScale.Fit)
         } else {
             Column(Modifier.fillMaxWidth().height(560.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
@@ -224,10 +257,22 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var savedPage by remember(card.id, chapter.id) { mutableStateOf<Int?>(null) }
     var saveStatus by remember(card.id, chapter.id) { mutableStateOf("") }
     val fullscreen=LocalReaderFullscreen.current
-    var fitMode by remember(card.id,chapter.id){mutableStateOf(MangaFit.PAGE)}
-    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(false)}
-    var doublePage by remember(card.id,chapter.id){mutableStateOf(false)}
-    var continuous by remember(card.id,chapter.id){mutableStateOf(false)}
+    var initialPreferences by remember{mutableStateOf<Result<ReaderPreferences>?>(null)}
+    val prefsStore=remember{ReaderPreferenceStore()}
+    LaunchedEffect(Unit){initialPreferences=request{prefsStore.load()}}
+    val loadedPreferences=initialPreferences
+    if(loadedPreferences==null){
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+        return
+    }
+    val defaults=loadedPreferences.getOrDefault(ReaderPreferences())
+    var fitMode by remember(card.id,chapter.id){mutableStateOf(defaults.fit)}
+    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(defaults.rtl)}
+    var doublePage by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Double page")}
+    var continuous by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Continuous")}
+    var continuousZoom by remember(card.id,chapter.id){mutableStateOf(defaults.continuousZoom)}
+    var preferencesStatus by remember{mutableStateOf(if(loadedPreferences.isFailure)"Saved reader preferences invalid; using defaults. Original retained." else "")}
+    var savingPreferences by remember{mutableStateOf(false)}
     var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
     var controls by remember(fullscreen.active){mutableStateOf(!fullscreen.active)}
     val showControls=!fullscreen.active||controls
@@ -310,6 +355,27 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             }
             if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
         }
+        if(showControls) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            if(continuous){
+                TextButton(onClick={continuousZoom=(continuousZoom-10).coerceAtLeast(50)},enabled=continuousZoom>50&&!saving){Text("−")}
+                TextButton(onClick={continuousZoom=100},enabled=!saving){Text("$continuousZoom%")}
+                TextButton(onClick={continuousZoom=(continuousZoom+10).coerceAtMost(200)},enabled=continuousZoom<200&&!saving){Text("+")}
+            }
+            TextButton(enabled=!saving&&!savingPreferences,onClick={
+                val p=ReaderPreferences(fitMode,rightToLeft,if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",continuousZoom)
+                savingPreferences=true
+                scope.launchProtected(operations){
+                    try{
+                        withContext(Dispatchers.IO){prefsStore.save(p)}
+                        preferencesStatus="Reader defaults saved."
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){preferencesStatus="Unable to save reader defaults; existing file retained."}
+                    finally{savingPreferences=false}
+                }
+            }){Text("Save reader defaults")}
+            if(preferencesStatus.isNotBlank())Text(preferencesStatus,style=MaterialTheme.typography.labelSmall)
+
+        }
         if (result == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else if (manifest == null) {
@@ -328,9 +394,29 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             val rendered = imageResult
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if(continuous) {
-                    LazyColumn(Modifier.fillMaxSize(),state=scrollState,userScrollEnabled=!saving&&!saveOpen,horizontalAlignment=Alignment.CenterHorizontally) {
-                        items(manifest.pageCount,key={it}){index->
-                            ContinuousMangaPage(client,manifest,index){i,ready->if(ready)decodedPages[i]=true else decodedPages.remove(i)}
+                    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(manifest){
+                        awaitPointerEventScope{
+                            while(true){
+                                val event=awaitPointerEvent()
+                                if(event.type==PointerEventType.Scroll&&event.keyboardModifiers.isCtrlPressed){
+                                    val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
+                                    if(delta!=0f){
+                                        continuousZoom=(continuousZoom+if(delta<0)10 else -10).coerceIn(50,200)
+                                        event.changes.forEach{it.consume()}
+                                    }
+                                }
+                            }
+                        }
+                    }){
+                        val viewWidth=maxWidth
+                        val imageWidth=minOf(viewWidth,1100.dp)*(continuousZoom/100f)
+                        val contentWidth=maxOf(viewWidth,imageWidth)
+                        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())){
+                            LazyColumn(Modifier.width(contentWidth).fillMaxHeight(),state=scrollState,userScrollEnabled=!saving&&!saveOpen,horizontalAlignment=Alignment.CenterHorizontally) {
+                                items(manifest.pageCount,key={it}){index->
+                                    ContinuousMangaPage(client,manifest,index,imageWidth){i,ready->if(ready)decodedPages[i]=true else decodedPages.remove(i)}
+                                }
+                            }
                         }
                     }
                 } else when {
