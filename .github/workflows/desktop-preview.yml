@@ -80,9 +80,9 @@ jobs:
               test "$(git rev-parse "HEAD:$file")" = "$(git rev-parse "$android:$file")"
             done
             changed=$(git diff --name-only "$desktop" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(overlay/app/src/androidTest/java/dev/nooir/mangabridge/NooirSelectedPreviewInstrumentedTest\.kt|\.github/scripts/panel-diagnostic-smoke\.sh|\.github/workflows/(build-apk|desktop-preview)\.yml|desktop/suwayomi/RealSuwayomiServerSmoke\.kt|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(overlay/app/src/androidTest/java/dev/nooir/mangabridge/NooirSelectedPreviewInstrumentedTest\.kt|\.github/scripts/panel-diagnostic-smoke\.sh|\.github/workflows/(build-apk|desktop-preview)\.yml|desktop/suwayomi/(RealSuwayomiServerSmoke|DesktopBackupInspector|DesktopBackupTransport)\.kt|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected combined QA changes:\n%s\n' "$unexpected" >&2; exit 1; }
-            echo 'PASS: reviewed reader candidate, exact passing Android QA and enumerated real-server backup test only'
+            echo 'PASS: reviewed reader candidate, exact passing Android QA and enumerated portable backup normalization and real-server regression'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/desktop-reader-interactions-20261201" ]]; then
             candidate=e8c7be9c0978410d54f67f661460a5a3e130bfb7
             git merge-base --is-ancestor "$candidate" HEAD
