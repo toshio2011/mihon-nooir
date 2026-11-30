@@ -153,7 +153,10 @@ object RealSuwayomiServerSmoke {
         val src=msg(101,str(1,"Synthetic missing source")+num(2,source))
         java.util.zip.GZIPOutputStream(input.outputStream()).use{it.write(manga+cat+src)}
         check(backup.validate(input).missingSources.any{it.id==source}) { "Missing signed source was not reported" }
-        val firstTicket=backup.beginRestore(input,recovery)
+        val inputBytes=input.readBytes()
+        val review=backup.review(input)
+        check(review.validation.missingSources.any{it.id==source})
+        val firstTicket=backup.beginRestore(input,recovery,review.sha256,review.validation)
         val firstState=backup.await(firstTicket)
         check(firstState=="SUCCESS") { "First restore "+firstTicket.id+" ended in "+firstState+"; inspect synthetic server log" }
         check(recovery.isFile && recovery.length()>0)
@@ -174,6 +177,29 @@ object RealSuwayomiServerSmoke {
             after.read==summary.read && after.bookmarks==summary.bookmarks && after.progressed==summary.progressed &&
             after.history==summary.history) { "Repeat restore changed expected record counts" }
         println("PASS: real pinned server Android fixture validation, recovery backup, library restore/export, missing signed source, chapter flags and repeated import")
+        // Re-import bytes actually exported by the pinned desktop server, not the
+        // hand-written Android fixture. Keep all operations inside this scratch root.
+        val desktopBytes=exported.readBytes()
+        val desktopReview=backup.review(exported)
+        check(desktopReview.summary==summary)
+        val rejectedRecovery=root.resolve("rejected-stale-recovery.tachibk").toFile()
+        check(runCatching{backup.beginRestore(exported,rejectedRecovery,"0".repeat(64),desktopReview.validation)}.isFailure)
+        check(!rejectedRecovery.exists())
+        val desktopRecovery=root.resolve("before-desktop-reimport.tachibk").toFile()
+        val desktopTicket=backup.beginRestore(exported,desktopRecovery,desktopReview.sha256,desktopReview.validation)
+        check(backup.await(desktopTicket)=="SUCCESS")
+        check(desktopRecovery.isFile)
+        check(api.library(0,100).mangas.count{it.title==title}==1)
+        val roundTrip=root.resolve("after-desktop-reimport.tachibk").toFile()
+        backup.export(roundTrip,includeExtensionStores=true)
+        val finalSummary=DesktopBackupInspector.inspect(roundTrip)
+        check(finalSummary.favorites==summary.favorites && finalSummary.categories==summary.categories &&
+            finalSummary.chapters==summary.chapters && finalSummary.read==summary.read &&
+            finalSummary.bookmarks==summary.bookmarks && finalSummary.progressed==summary.progressed &&
+            finalSummary.history==summary.history && finalSummary.referencedSourceIds==summary.referencedSourceIds)
+        check(input.readBytes().contentEquals(inputBytes))
+        check(exported.readBytes().contentEquals(desktopBytes))
+        println("PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability")
     }
 
 }
