@@ -67,7 +67,7 @@ jobs:
             git merge-base --is-ancestor "$candidate" HEAD
             test "$(cat config/version.txt)" = '1.0.22'
             changed=$(git diff --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/compose-preview/src/main/kotlin/(ComposeLiveSample|ComposeExport|ComposeConverter|Main)\.kt|desktop/compose-preview/src/test/kotlin/ComposeExportSmoke\.kt|desktop/compose-preview/qa/capture-library\.sh|overlay/app/src/main/java/dev/nooir/mangabridge/(AndroidPageSource|NooirExportDialog)\.kt|docs/(WINDOWS_COMPOSE_PREVIEW_GUIDE|GETTING_STARTED)\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/compose-preview/src/main/kotlin/(ComposeLiveSample|ComposeExport|ComposeConverter|ComposeQueue|Main)\.kt|desktop/compose-preview/src/test/kotlin/ComposeExportSmoke\.kt|desktop/compose-preview/qa/capture-library\.sh|overlay/app/src/main/java/dev/nooir/mangabridge/(AndroidPageSource|NooirExportDialog)\.kt|docs/(WINDOWS_COMPOSE_PREVIEW_GUIDE|GETTING_STARTED)\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected preview changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: reviewed live preview and reader zoom scope'
           elif [[ "${GITHUB_HEAD_REF:-}" == "release-candidate/firmware-picker-v1.0.22-20261130" ]]; then

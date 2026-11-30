@@ -220,7 +220,7 @@ private fun ComposeBatchOptions(close: () -> Unit,
             }) { Text(folder?.name ?: "Choose output folder") }
             if(selectionError.isNotBlank()) Text(selectionError,color=MaterialTheme.colorScheme.error)
             when(kind) {
-                BatchKind.MANGA,BatchKind.EPUB_IMAGES -> { MangaPreferenceActions(options,true,defaults.warning,{mangaDefaults=it}){options=it}; ComposeMangaSettings(options,format,true){options=it}; ComposeLiveSample(device.id,format,options,formats.contains(format),localInput=files.firstOrNull().takeIf{kind==BatchKind.MANGA}) }
+                BatchKind.MANGA,BatchKind.EPUB_IMAGES -> { MangaPreferenceActions(options,true,defaults.warning,{mangaDefaults=it}){options=it}; ComposeMangaSettings(options,format,true){options=it}; ComposeLiveSample(device.id,format,options,formats.contains(format),localInput=files.firstOrNull().takeIf{kind==BatchKind.MANGA},allowedFormat={kind.accepts(it)&&it!=ExportFormat.AUTO}){id,f,o->device=NooirDeviceProfiles.forId(id);format=f;options=o} }
                 BatchKind.PDF -> ComposePdfSettings(options,format,true){options=it}
                 BatchKind.EPUB_TEXT -> {ComposeTypographySettings(typography,true){typography=it};ComposeRenderingSettings(options,true){options=it}}
                 BatchKind.REFLOW -> Text("PDF reflow uses existing extraction defaults.")

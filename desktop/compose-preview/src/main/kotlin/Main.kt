@@ -1,7 +1,9 @@
 package dev.nooir.desktop.compose
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -792,15 +794,43 @@ internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Mo
         val y=((image.height*fit*z-viewport.height)/2).coerceAtLeast(0f)
         return Offset(p.x.coerceIn(-x,x),p.y.coerceIn(-y,y))
     }
-    fun zoom(z:Float){scale=z.coerceIn(1f,4f);offset=clamp(offset,scale)}
-    Box(modifier.clipToBounds().onSizeChanged{viewport=it;offset=clamp(offset,scale)},contentAlignment=Alignment.Center){
-        Image(image,contentDescription=description,contentScale=ContentScale.Fit,
-            modifier=Modifier.fillMaxSize()
-                .pointerInput(image){detectTapGestures(onDoubleTap={zoom(if(scale>1f)1f else 2f)})}
-                .pointerInput(image){detectDragGestures{change,amount->
-                    if(scale>1f){change.consume();offset=clamp(offset+amount,scale)}
-                }}
-                .graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
+    fun zoom(z:Float,anchor:Offset=Offset(viewport.width/2f,viewport.height/2f),pan:Offset=Offset.Zero){
+        val next=z.coerceIn(1f,4f)
+        val center=Offset(viewport.width/2f,viewport.height/2f)
+        val relative=anchor-center
+        // Keep the image point beneath the cursor/gesture centroid stable.
+        val moved=relative-(relative-offset)*(next/scale)+pan
+        scale=next
+        offset=clamp(moved,next)
+    }
+    Box(modifier.clipToBounds().onSizeChanged{viewport=it;offset=clamp(offset,scale)}
+        .pointerInput(image){
+            awaitPointerEventScope {
+                while(true){
+                    val event=awaitPointerEvent()
+                    // Windows precision touchpads commonly deliver pinch as Ctrl+wheel.
+                    // Unmodified wheel events are intentionally left alone.
+                    if(event.type==PointerEventType.Scroll && event.keyboardModifiers.isCtrlPressed){
+                        val change=event.changes.firstOrNull()
+                        if(change!=null && change.scrollDelta.y!=0f){
+                            val factor=kotlin.math.exp((-change.scrollDelta.y*.12f).coerceIn(-.7f,.7f).toDouble()).toFloat()
+                            zoom(scale*factor,change.position)
+                            event.changes.forEach{it.consume()}
+                        }
+                    }
+                }
+            }
+        },contentAlignment=Alignment.Center){
+        // Gesture coordinates stay in the unscaled viewport. Native pinch is
+        // accepted when the platform delivers multiple pointers to Compose.
+        Box(Modifier.fillMaxSize()
+            .pointerInput(image){detectTapGestures(onDoubleTap={point->zoom(if(scale>1f)1f else 2f,point)})}
+            .pointerInput(image){detectTransformGestures { centroid,pan,gestureZoom,_ ->
+                if(gestureZoom!=1f||scale>1f)zoom(scale*gestureZoom,centroid,pan)
+            }}){
+            Image(image,contentDescription=description,contentScale=ContentScale.Fit,
+                modifier=Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
+        }
         Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.small){
                 Row(verticalAlignment=Alignment.CenterVertically){
