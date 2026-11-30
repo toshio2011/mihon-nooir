@@ -8,8 +8,8 @@ Everything you need to install, read, convert and transfer your books.
 
 | Platform | Guide |
 |---|---|
-| Android (stable v1.0.20) | [Installation and first export](GETTING_STARTED.md) · [Visual walkthrough](ANDROID_VISUAL_GUIDE.md) |
-| Windows (development preview) | [Visual quick start](WINDOWS_VISUAL_QUICK_START.md) · [Complete preview guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
+| Android (stable v1.0.20) | [Android user guide (with screenshots)](GETTING_STARTED.md) |
+| Windows (development preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
 
 Windows is not yet an official release. The upcoming firmware-aware Android and Windows features described in development guides are not all included in v1.0.20.
 

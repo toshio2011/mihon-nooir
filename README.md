@@ -22,7 +22,7 @@ Read manga on Android · Choose chapters · Convert books · Send to XTEink over
 
 ## Windows Compose preview (experimental)
 
-[**Windows preview download and visual walkthrough**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Portable ZIP (CI artifact)](https://github.com/toshio2011/mihon-nooir/actions/runs/45952282235/artifacts/15177533204). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Physical Windows acceptance is pending.
+[**Windows user guide and download**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Portable ZIP (CI artifact)](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319847474). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Packaged Windows launch passed CI; real-world extension, backup and reader acceptance remain pending.
 
 ## What's new in Android v1.0.20
 
