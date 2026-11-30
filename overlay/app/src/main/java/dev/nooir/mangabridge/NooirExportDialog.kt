@@ -93,6 +93,7 @@ fun NooirExportDialog(
         }
     }
     val activePreviewUri = chosenPreviewUri ?: previewSourceUri
+    var previewSourceIndex by remember(activePreviewUri){mutableStateOf(0)}
     var options by remember { mutableStateOf(MangaConversionOptions.load(prefs)) }
     var compression by remember {
         mutableStateOf(SmartArchiveCompression.Mode.values().firstOrNull {
@@ -229,7 +230,7 @@ fun NooirExportDialog(
                 TextButton(onClick = { showActualBinaryPreview = true }) {
                     Text("Inspect an exported XTC / XTCH file")
                 }
-                Text("The existing live preview shows the intended first-page conversion. Inspect exported file verifies the actual saved 1-bit/2-bit page data.")
+                Text("Live preview shows the selected source page and its converted screens. Inspect exported file verifies the actual saved 1-bit/2-bit page data.")
                 TextButton(onClick = { previewPicker.launch(arrayOf("image/*", "application/zip", "application/x-cbz", "application/vnd.comicbook+zip")) }) {
                     Text("Choose manga image or CBZ for preview")
                 }
@@ -249,11 +250,28 @@ fun NooirExportDialog(
                             TextButton(onClick={originalView=true},enabled=!originalView){Text("Original")}
                             TextButton(onClick={originalView=false},enabled=originalView){Text("Converted")}
                         }
-                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewRefresh,originalView){
+                        val sourceCount by produceState<Result<Int>?>(null,activePreviewUri,previewRefresh){
+                            value=null
+                            value=withContext(Dispatchers.IO){
+                                try { Result.success(AndroidPageSource(context).previewSourceCount(activePreviewUri)) }
+                                catch(e:CancellationException){throw e}
+                                catch(e:Exception){Result.failure(e)}
+                            }
+                        }
+                        val count=sourceCount?.getOrNull()
+                        LaunchedEffect(count){
+                            if(count!=null)previewSourceIndex=previewSourceIndex.coerceIn(0,count-1)
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+                            TextButton(enabled=count!=null&&previewSourceIndex>0,onClick={previewSourceIndex--;previewIndex=0;previewFrameLimit=24}){Text("‹ Page")}
+                            Text(if(count!=null)"Page ${previewSourceIndex+1} / $count" else if(sourceCount==null)"Counting pages…" else "Page count unavailable")
+                            TextButton(enabled=count!=null&&previewSourceIndex<count-1,onClick={previewSourceIndex++;previewIndex=0;previewFrameLimit=24}){Text("Page ›")}
+                        }
+                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewSourceIndex,previewRefresh,originalView){
                             value=null
                             if(originalView){
                                 value=withContext(Dispatchers.IO){
-                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri)) }
+                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri,previewSourceIndex)) }
                                     catch(e:CancellationException){throw e}
                                     catch(e:Exception){Result.failure(e)}
                                 }
@@ -269,19 +287,19 @@ fun NooirExportDialog(
                         val depth = if (actualFormat == ExportFormat.XTC) 1 else 2
                         val fixed = actualFormat == ExportFormat.XTC || actualFormat == ExportFormat.XTCH
                         val preview by produceState<Result<List<QuantizedPage>>?>(initialValue = null,
-                            activePreviewUri, device, actualFormat, options, previewFrameLimit, previewRefresh) {
+                            activePreviewUri, device, actualFormat, options, previewFrameLimit, previewRefresh, previewSourceIndex, originalView) {
                             value = null
-                            value = withContext(Dispatchers.IO) {
+                            if(!originalView)value = withContext(Dispatchers.IO) {
                                 try {
                                     Result.success(AndroidPageSource(context).previewFirstPage(
                                         activePreviewUri, profile.width, profile.height,
-                                        depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit,
+                                        depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit, sourceIndex = previewSourceIndex,
                                     ))
                                 }catch(e:CancellationException){throw e}
                                 catch(e:Exception){Result.failure(e)}
                             }
                         }
-                        LaunchedEffect(activePreviewUri, device, actualFormat, options, previewRefresh) {
+                        LaunchedEffect(activePreviewUri, device, actualFormat, options, previewRefresh, previewSourceIndex) {
                             previewIndex = 0
                         }
                         val frames = preview?.getOrNull()
@@ -309,7 +327,7 @@ fun NooirExportDialog(
                         }else when {
                             preview == null -> Text("Rendering preview…")
                             preview?.isFailure == true -> Text("Preview failed: " +
-                                (preview?.exceptionOrNull()?.message ?: "Unable to decode first page"))
+                                (preview?.exceptionOrNull()?.message ?: "Unable to decode selected page"))
                             frames.isNullOrEmpty() -> Text("No readable preview frames.")
                             else -> {
                                 val current = previewIndex.coerceIn(0, frames.lastIndex)
@@ -317,7 +335,7 @@ fun NooirExportDialog(
                                     val bitmap=displayBitmap
                                     if(bitmap!=null)Image(
                                         bitmap=bitmap.asImageBitmap(),
-                                        contentDescription="Converted first page, screen ${current+1}",
+                                        contentDescription="Converted selected page, screen ${current+1}",
                                         modifier=Modifier.fillMaxSize(),
                                         contentScale=ContentScale.Fit,
                                     )else Text("Loading screen…")
@@ -329,13 +347,13 @@ fun NooirExportDialog(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     TextButton(enabled = current > 0, onClick = { previewIndex = current - 1 }) {
-                                        Text("Previous")
+                                        Text("Previous screen")
                                     }
                                     Text("Screen ${current + 1} of ${frames.size}" +
                                         if (frames.size == previewFrameLimit) " (first $previewFrameLimit)" else "")
                                     TextButton(enabled = current < frames.lastIndex,
                                         onClick = { previewIndex = current + 1 }) {
-                                        Text("Next")
+                                        Text("Next screen")
                                     }
                                 }
                             }
