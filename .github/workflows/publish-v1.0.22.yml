@@ -1,0 +1,37 @@
+name: Publish verified MihonNooir v1.0.22 all-platform patch
+on:
+  push:
+    branches: [release/v1.0.22-publish-20261130]
+    paths: ['.github/workflows/publish-v1.0.22.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mihonnooir-v1.0.22-publish
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release/v1.0.22-publish-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify reviewed patch source and signing-only changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat config/version.txt)" = '1.0.22'
+          test "$(cat desktop/windows-version.txt)" = '1.0.22'
+          git merge-base --is-ancestor 31e42072da8f4953bdb9dff7f8fe8331196eb5dd HEAD
+          git diff --exit-code 31e42072da8f4953bdb9dff7f8fe8331196eb5dd HEAD -- . ':!README.md' ':!docs/**' ':!desktop/README.md' ':!.github/workflows/publish-v1.0.22.yml' ':!.github/scripts/promote-v1.0.22.py' ':!.github/scripts/v1.0.22-assets.json'
+          git fetch origin release-candidate/android-v1.0.22-signing-qa-20261130
+          git merge-base --is-ancestor 31e42072da8f4953bdb9dff7f8fe8331196eb5dd d9ac406fba339416db59b32cd8161c290bdf4181
+          git diff --exit-code 31e42072da8f4953bdb9dff7f8fe8331196eb5dd d9ac406fba339416db59b32cd8161c290bdf4181 -- . ':!.github/workflows/verify-v1.0.22-updaters-signing.yml' ':!.github/scripts/verify-v1.0.22-updaters-upgrade.sh'
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 'c1100b219d862d8472334ca09d6de51387bda804'
+      - name: Promote accepted signed Android and all native desktop assets
+        run: python3 .github/scripts/promote-v1.0.22.py

@@ -1,0 +1,77 @@
+{
+  "candidate": "31e42072da8f4953bdb9dff7f8fe8331196eb5dd",
+  "signedCandidate": "d9ac406fba339416db59b32cd8161c290bdf4181",
+  "base": "c1100b219d862d8472334ca09d6de51387bda804",
+  "androidRun": 46368451217,
+  "signedRun": 46370667856,
+  "composeRun": 46368451168,
+  "nativeRun": 46368451272,
+  "compose": [
+    15353647439,
+    "mihonnooir-compose-versioned-candidate",
+    "2c13063016472bee88c97bc318c5455a73e48bd41a2b7b1728e5c66bed1054ef"
+  ],
+  "native": [
+    [
+      "windows-x64",
+      15353619175,
+      "mihonnooir-windows-preview-unsigned",
+      "452b27883a1480d6d8f45779bf1c758bf68a12b110eefa20cd90bd93463b78f6",
+      [
+        "MihonNooir-Windows-1.0.22-x64.msi",
+        "MihonNooir-Windows-1.0.22-x64.zip"
+      ]
+    ],
+    [
+      "windows-arm64",
+      15353912300,
+      "native-desktop-preview-windows-arm64",
+      "031844a2545f8f956f75e13beff7e15765621e15f5694e0ab22ef9a361fd8f52",
+      [
+        "MihonNooir-Desktop-1.0.22-windows-arm64.zip"
+      ]
+    ],
+    [
+      "macos-x64",
+      15353678732,
+      "native-desktop-preview-macos-x64",
+      "46ba47af11546474cbb227b79eda9f459601dd22504615617853b09d7eab970e",
+      [
+        "MihonNooir-Desktop-1.0.22-macos-x64.dmg",
+        "MihonNooir-Desktop-1.0.22-macos-x64.tar.gz"
+      ]
+    ],
+    [
+      "macos-arm64",
+      15354291553,
+      "native-desktop-preview-macos-arm64",
+      "af615afa4b5fec416eea0868cee7417ec9f3402fb930ed501ecf7153e60fd6d3",
+      [
+        "MihonNooir-Desktop-1.0.22-macos-arm64.dmg",
+        "MihonNooir-Desktop-1.0.22-macos-arm64.tar.gz"
+      ]
+    ],
+    [
+      "linux-x64",
+      15353962626,
+      "native-desktop-preview-linux-x64",
+      "56bccd0084c3f337585b578c3e54092c7e8bad2b86a0bde592d9e891ea9bda62",
+      [
+        "MihonNooir-Desktop-1.0.22-linux-x64.deb",
+        "MihonNooir-Desktop-1.0.22-linux-x64.rpm",
+        "MihonNooir-Desktop-1.0.22-linux-x64.tar.gz"
+      ]
+    ],
+    [
+      "linux-arm64",
+      15353847760,
+      "native-desktop-preview-linux-arm64",
+      "aa9601aa7522dd7b24eaa06616ffd82177223e9737e2e41f7f2fb2860052ab35",
+      [
+        "MihonNooir-Desktop-1.0.22-linux-arm64.deb",
+        "MihonNooir-Desktop-1.0.22-linux-arm64.rpm",
+        "MihonNooir-Desktop-1.0.22-linux-arm64.tar.gz"
+      ]
+    ]
+  ]
+}
