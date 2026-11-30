@@ -1,0 +1,1 @@
+Real Compose captures, synthetic test library, CI run 46284412615 artifact 15319777055, merge checkout eb4711f5c65c3c64b92eb9c2de1b2088fa4e178c. Captured on Linux virtual desktop; Windows packaged EXE tested separately in same run.

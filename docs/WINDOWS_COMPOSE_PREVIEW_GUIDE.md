@@ -4,7 +4,9 @@
 
 [Download the latest tested Windows portable package](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319847474) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
 
-The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The PNGs are currently in the downloadable archive, not embedded in this Markdown file. GitHub login and artifact retention apply.
+The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The reviewed PNGs are embedded directly below; the archive is optional. GitHub login and artifact retention apply.
+
+**On this page:** [Install](#1-download-and-launch) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)
 
 ## 1. Download and launch
 
@@ -29,7 +31,9 @@ On first launch, choose **Set up MihonNooir**, then explicitly approve the pinne
 4. In **Browse → Extensions → Repositories**, configure only trusted repositories and review their signing identities.
 5. Return to backup recovery and choose **Review extensions**. Approve compatible packages individually; unsupported entries can remain missing without preventing library restoration.
 
-**Screenshot:** `compose-backup.png` (initial dialog, not a completed restore).
+**Backup and restore — initial dialog**
+
+![ Backup and restore — initial dialog](screenshots/windows-preview/compose-backup.png)
 
 Android preferences, downloaded chapter images, credentials and Nooir settings are not automatically migrated. Do not disable TLS certificate checks; report certificate errors. Real third-party extension and physical Android↔Windows backup compatibility remain acceptance tasks.
 
@@ -39,7 +43,17 @@ Use the navigation rail for Library, Updates, History, Browse and More. Select a
 
 Updates shows recently fetched local chapter records; History shows saved reading timestamps.
 
-**Screenshots:** `compose-library.png`, `compose-manga-details.png`, `compose-reader-page1.png`, `compose-reader-page2.png`, `compose-updates.png`, `compose-history.png`.
+**Library**
+
+![ Library](screenshots/windows-preview/compose-library.png)
+
+**Manga details and chapters**
+
+![ Manga details and chapters](screenshots/windows-preview/compose-manga-details.png)
+
+**Reader displaying the synthetic QA chapter**
+
+![ Reader displaying the synthetic QA chapter](screenshots/windows-preview/compose-reader-page1.png)
 
 ## 4. Export manga for an e-reader
 
@@ -48,7 +62,25 @@ Updates shows recently fetched local chapter records; History shows saved readin
 3. Choose a new output filename. Export does not replace existing files; a missing downloaded chapter may require approval.
 4. Export or queue the task. Preview the actual saved XTC/XTCH pages and inspect the artwork before transferring.
 
-**Screenshots:** `compose-chapter-selection.png`, `compose-export-dialog.png`, `compose-export-ready.png`, `compose-export-complete.png`, `compose-converted-book-preview.png`.
+**Select chapters**
+
+![ Select chapters](screenshots/windows-preview/compose-chapter-selection.png)
+
+**Export dialog**
+
+![ Export dialog](screenshots/windows-preview/compose-export-dialog.png)
+
+**Output path and export confirmation**
+
+![ Output path and export confirmation](screenshots/windows-preview/compose-export-ready.png)
+
+**Completed export**
+
+![ Completed export](screenshots/windows-preview/compose-export-complete.png)
+
+**Actual saved XTC preview**
+
+![ Actual saved XTC preview](screenshots/windows-preview/compose-converted-book-preview.png)
 
 These captures show a synthetic XTC export, not the compression dropdown.
 
@@ -56,7 +88,13 @@ These captures show a synthetic XTC export, not the compression dropdown.
 
 Open **More → Universal Converter**. Choose Local files, PDF files, Web link, Web novels or the finished-book inspector. Pick the input type before browsing. Select a compatible output and reader profile, review conversion settings, and choose a new destination file. For image manga, use panel and orientation options; for text EPUB, review typography. PDFs can use original-page rendering or supported reflow/companion EPUB options. Inspect actual saved XTC/XTCH when available.
 
-**Screenshots:** `compose-more.png`, `compose-universal-hub.png`, `compose-universal-converter.png`.
+**Universal converter source menu**
+
+![ Universal converter source menu](screenshots/windows-preview/compose-universal-hub.png)
+
+**Local converter**
+
+![ Local converter](screenshots/windows-preview/compose-universal-converter.png)
 
 ### Smart compression (experimental)
 
@@ -66,13 +104,17 @@ Grayscale manga exported to CBZ, EPUB 2 or EPUB 3 can use Original, High Quality
 
 Open **More → Web to EPUB**. Paste a public story URL or individual chapter links, review the chapter list, order and preview, then check Book details (title, author, synopsis, language and cover). Choose EPUB 2/3 and reading settings, then export to a new file. Use projects to save your chapter inventory and book details where available. Only publicly accessible content is supported; no logins, cookies or paywall bypass.
 
-**Screenshot:** `compose-web-editor.png` (initial editor before adding a source). Populated web metadata and chapter-selection screenshots remain outstanding.
+**Web to EPUB — initial editor**
+
+![ Web to EPUB — initial editor](screenshots/windows-preview/compose-web-editor.png) Populated web metadata and chapter-selection screenshots remain outstanding.
 
 ## 7. Activity Queue
 
 Open **More → Activity Queue** to monitor single exports. These records are session-only; finished files remain on disk. Local batch queue supports durable local jobs: choose input, output, device and destination, then Run/recover, Pause after current, Retry or Cancel where eligible. Clear finished removes records, not books. Preview completed XTC/XTCH files or send a saved compatible book.
 
-**Screenshot:** `compose-activity-queue.png` (empty session). Completed queue screenshots are still pending.
+**Activity queue — empty session**
+
+![ Activity queue — empty session](screenshots/windows-preview/compose-activity-queue.png) Completed queue screenshots are still pending.
 
 ## 8. Send to Device
 
@@ -80,7 +122,9 @@ Use **More → Send to Device**, or the completed-book preview. Direct Wi-Fi req
 
 Stock BOOX Picco uses EPUB and BOOX Tiles; other supported BOOX readers use BOOXDrop where available or USB. Kindle uses Send to Kindle; Kobo and PocketBook use USB or another supported reader method. Selecting a firmware profile does not install it.
 
-**Screenshot:** `compose-send-to-device.png`.
+**Send to Device**
+
+![ Send to Device](screenshots/windows-preview/compose-send-to-device.png)
 
 [Full device transfer instructions](SEND_TO_DEVICE.md) · [Device compatibility](DEVICE_PROFILES.md)
 
