@@ -10,6 +10,26 @@ import dev.nooir.mangabridge.MangaConversionOptions
 import java.io.File
 
 fun main(args: Array<String>) {
+    for (count in 1..20) {
+        for (doublePage in listOf(false,true)) {
+            var page=0
+            val visited=mutableListOf<Int>()
+            while(true) {
+                val end=readerSpreadEnd(page,count,doublePage)
+                check(end in page until count)
+                visited.addAll(page..end)
+                val next=readerStep(page,count,doublePage,1)
+                if(next==page)break
+                check(readerStep(next,count,doublePage,-1)==page)
+                page=next
+            }
+            check(visited==(0 until count).toList())
+            check(readerSpreadStart(count-1,doublePage)==page)
+        }
+    }
+    check(readerSpreadStart(2,true)==1)
+    check(readerSpreadEnd(3,4,true)==3)
+    println("PASS: reader spreads cover all pages with reversible navigation")
     require(args.size == 1 && args[0].isNotBlank())
     val folder = File(args[0]).canonicalFile
     require(folder.isDirectory)
