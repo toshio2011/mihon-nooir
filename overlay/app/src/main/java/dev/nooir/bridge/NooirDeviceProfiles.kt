@@ -28,11 +28,12 @@ data class NooirDeviceProfile(
 object NooirDeviceProfiles {
     private val xteink = setOf(ExportFormat.XTC, ExportFormat.XTCH, ExportFormat.EPUB, ExportFormat.EPUB2, ExportFormat.CBZ)
     private val crosspointFormats = setOf(ExportFormat.XTC, ExportFormat.XTCH, ExportFormat.EPUB, ExportFormat.EPUB2)
-    // Explicit firmware-only presets: no stock firmware compatibility is implied.
-    private fun crosspointReader(id: String, name: String, width: Int, height: Int) =
-        NooirDeviceProfile(id, "$name (CrossPoint)", width, height, ExportFormat.XTCH,
-            crosspointFormats, true,
-            "Experimental preset. Requires compatible installed CrossPoint firmware; stock firmware is not supported by this preset. Physical playback and upload testing pending.")
+    // Stock firmware compatibility is not yet qualified for these models.
+    // Generic local EPUB export is offered without a reader compatibility claim.
+    private fun unverifiedStock(id: String, name: String, width: Int, height: Int) =
+        NooirDeviceProfile(id, name, width, height, ExportFormat.EPUB,
+            setOf(ExportFormat.EPUB, ExportFormat.EPUB2), false,
+            "Stock firmware compatibility is unverified. Generic EPUB export only; check your reader's supported formats before transfer. CrossPoint requires compatible installed firmware.")
 
     private val archive = setOf(ExportFormat.EPUB, ExportFormat.EPUB2, ExportFormat.CBZ)
     private val kindle = setOf(ExportFormat.EPUB, ExportFormat.EPUB2)
@@ -43,7 +44,7 @@ object NooirDeviceProfiles {
         NooirDeviceProfile("X3", "XTEink X3", 528, 792, ExportFormat.XTCH, xteink, true),
         NooirDeviceProfile("X4_PRO", "XTEink X4 Pro", 480, 800, ExportFormat.XTCH, xteink, true,
             "Local Wi-Fi transfer requires compatible custom firmware; stock support varies."),
-        crosspointReader("X4_CLASSIC_CP", "XTEink X4 Classic", 480, 800),
+        unverifiedStock("X4_CLASSIC", "XTEink X4 Classic", 480, 800),
         NooirDeviceProfile("BOOX_GO6", "BOOX Go 6", 1072, 1448, ExportFormat.CBZ, archive, false,
             "Use BOOXDrop or USB; direct XTEink Wi-Fi upload is not supported."),
         NooirDeviceProfile("BOOX_PALMA", "BOOX Palma", 824, 1648, ExportFormat.CBZ, archive, false),
@@ -58,11 +59,11 @@ object NooirDeviceProfiles {
             "Native monochrome grid; color display resolution 632 × 840."),
         NooirDeviceProfile("BOOX_PICCO", "BOOX Picco", 480, 800, ExportFormat.EPUB, setOf(ExportFormat.EPUB, ExportFormat.EPUB2), false,
             "235 PPI. EPUB export only; fixed-layout/image-heavy EPUB needs hardware verification. Transfer using BOOX Tiles or USB."),
-        crosspointReader("SEEED_STICKY_CP", "Seeed reTerminal Sticky", 480, 800),
-        crosspointReader("M5_PAPERMONO_CP", "M5Stack PaperMono", 480, 800),
-        crosspointReader("METALIO_EINK4_CP", "Metalio E-Ink 4", 480, 800),
-        crosspointReader("EEGO_A4_CP", "EEGOREAD A4", 552, 768),
-        crosspointReader("ONEPAGE_CP", "OnePage Reader (ESP32-C61)", 480, 800),
+        unverifiedStock("SEEED_STICKY", "Seeed reTerminal Sticky", 480, 800),
+        unverifiedStock("M5_PAPERMONO", "M5Stack PaperMono", 480, 800),
+        unverifiedStock("METALIO_EINK4", "Metalio E-Ink 4", 480, 800),
+        unverifiedStock("EEGO_A4", "EEGOREAD A4", 552, 768),
+        unverifiedStock("ONEPAGE", "OnePage Reader (ESP32-C61)", 480, 800),
         NooirDeviceProfile("KINDLE_PW12", "Kindle Paperwhite (12th gen)", 1264, 1680, ExportFormat.EPUB, kindle, false,
             "Send EPUB using Send to Kindle; not by copying EPUB over USB."),
         NooirDeviceProfile("KINDLE_PW11", "Kindle Paperwhite (11th gen)", 1236, 1648, ExportFormat.EPUB, kindle, false,
@@ -77,16 +78,23 @@ object NooirDeviceProfiles {
 
     // Keep stock and existing IDs unchanged. Only explicitly supported models
     // may opt in to a different firmware profile; queued jobs retain that ID.
-    private const val CROSSPOINT_SUFFIX = ":CROSSPOINT"
-    private val crosspointOptional = setOf("BOOX_PICCO")
+    // Canonical hardware IDs map to the exact previously persisted firmware IDs.
+    private val firmwareIds = mapOf(
+        "BOOX_PICCO" to "BOOX_PICCO:CROSSPOINT",
+        "X4_CLASSIC" to "X4_CLASSIC_CP",
+        "SEEED_STICKY" to "SEEED_STICKY_CP",
+        "M5_PAPERMONO" to "M5_PAPERMONO_CP",
+        "METALIO_EINK4" to "METALIO_EINK4_CP",
+        "EEGO_A4" to "EEGO_A4_CP",
+        "ONEPAGE" to "ONEPAGE_CP",
+    )
+    private val hardwareIds = firmwareIds.entries.associate { (hardware, firmware) -> firmware to hardware }
 
-    fun supportsFirmwareChoice(id: String): Boolean = stockId(id) in crosspointOptional
-    fun stockId(id: String): String = id.removeSuffix(CROSSPOINT_SUFFIX)
-    fun isCrossPoint(id: String): Boolean = id.endsWith(CROSSPOINT_SUFFIX) && supportsFirmwareChoice(id)
-    fun crossPointId(id: String): String {
-        require(supportsFirmwareChoice(id)) { "CrossPoint profile is not qualified for this model" }
-        return stockId(id) + CROSSPOINT_SUFFIX
-    }
+    fun supportsFirmwareChoice(id: String): Boolean = stockId(id) in firmwareIds
+    fun stockId(id: String): String = hardwareIds[id] ?: id
+    fun isCrossPoint(id: String): Boolean = id in hardwareIds
+    fun crossPointId(id: String): String =
+        requireNotNull(firmwareIds[stockId(id)]) { "CrossPoint profile is not qualified for this model" }
 
     fun transferHint(id: String): String {
         val profile = forId(id)
@@ -118,8 +126,8 @@ object NooirDeviceProfiles {
         builtins.firstOrNull { it.id == id }?.let { return it }
         if (isCrossPoint(id)) {
             val base = forId(stockId(id))
-            return base.copy(id=id, name=base.name+" (CrossPoint)", autoFormat=ExportFormat.XTCH,
-                formats=setOf(ExportFormat.XTC,ExportFormat.XTCH,ExportFormat.EPUB,ExportFormat.EPUB2),
+            return base.copy(id=id, autoFormat=ExportFormat.XTCH,
+                formats=crosspointFormats,
                 xteinkWifi=true, note="Experimental CrossPoint firmware profile. XTC/XTCH and direct Wi-Fi require compatible installed firmware; physical-reader validation pending.")
         }
         val match = customPattern.matchEntire(id)

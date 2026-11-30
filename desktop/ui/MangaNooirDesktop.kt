@@ -134,7 +134,7 @@ private class DesktopWindow : JFrame("MihonNooir — Desktop preview") {
     private val chapterList = JList(chapters)
     private val search = JTextField(20)
     private val format = JComboBox(arrayOf("EPUB2", "EPUB", "XTC", "XTCH", "CBZ"))
-    private val device = JComboBox(NooirDeviceProfiles.builtins.map { it.id }.toTypedArray())
+    private val device = NativeReaderChoice(format)
     private val downloadMissing = JCheckBox("Download missing chapters (explicit opt-in)")
     private val conversionSettings = JButton("Conversion settings")
     private val localImport = JButton("Convert local folder / CBZ")
@@ -798,7 +798,7 @@ private class DesktopWindow : JFrame("MihonNooir — Desktop preview") {
             return
         }
         val outputFormat = ExportFormat.valueOf(format.selectedItem as String)
-        val deviceId = device.selectedItem as String
+        val deviceId = device.selectedId()
         if (!NooirDeviceProfiles.forId(deviceId).accepts(outputFormat)) {
             showError("This device preset does not support ${outputFormat.name}.")
             return
@@ -1021,7 +1021,7 @@ private class DesktopWindow : JFrame("MihonNooir — Desktop preview") {
             if (confirm != JOptionPane.YES_OPTION) return
         }
         val outputFormat = ExportFormat.valueOf(format.selectedItem as String)
-        val deviceId = device.selectedItem as String
+        val deviceId = device.selectedId()
         if (!NooirDeviceProfiles.forId(deviceId).accepts(outputFormat)) {
             showError("This device preset does not support ${outputFormat.name}. Choose another format.")
             return

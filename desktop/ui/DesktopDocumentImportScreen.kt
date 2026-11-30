@@ -24,7 +24,7 @@ internal object DesktopDocumentImportScreen {
         val pdf = source.extension.equals("pdf",true)
         if (!pdf && !source.extension.equals("epub",true)) return
         val format = JComboBox(arrayOf("EPUB2","EPUB","XTC","XTCH","CBZ"))
-        val profile = JComboBox(NooirDeviceProfiles.builtins.map { it.id }.toTypedArray())
+        val profile = NativeReaderChoice(format)
         val pdfMode = JComboBox(arrayOf("Original pages", "Reflowable text + image fallback", "Original pages + selectable text"))
         pdfMode.isEnabled = pdf
         val epubMode = JComboBox(arrayOf("Text + illustrations (XTC/XTCH)", "Image comic (existing converter)"))
@@ -53,7 +53,7 @@ internal object DesktopDocumentImportScreen {
         if (JOptionPane.showConfirmDialog(parent, fields,"Document conversion",
                 JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return
         val outputFormat = ExportFormat.valueOf(format.selectedItem as String)
-        val device = profile.selectedItem as String
+        val device = profile.selectedId()
         if (!NooirDeviceProfiles.forId(device).accepts(outputFormat) ||
             (pdf && pdfMode.selectedIndex != 0 && outputFormat !in setOf(ExportFormat.EPUB,ExportFormat.EPUB2))) {
             JOptionPane.showMessageDialog(parent,"Choose a compatible device/format; reflow and text companion need EPUB.")
@@ -117,5 +117,59 @@ internal object DesktopDocumentImportScreen {
             }
         }.execute()
         dialog.isVisible=true
+    }
+}
+
+
+/** Single hardware choice and explicit firmware selector for the native Swing UI. */
+internal class NativeReaderChoice(private val format: JComboBox<String>) : JPanel(java.awt.GridLayout(0,1,2,2)) {
+    private val hardware = JComboBox(NooirDeviceProfiles.builtins.map { it.name }.toTypedArray())
+    private val firmware = JComboBox(arrayOf("Stock","CrossPoint"))
+    private val firmwareLabel = JLabel("Reader firmware")
+    private val hint = JLabel()
+    private var updating = false
+
+    init {
+        add(hardware); add(firmwareLabel); add(firmware); add(hint)
+        hardware.addActionListener {
+            updating = true
+            firmware.selectedIndex = 0
+            updating = false
+            refresh()
+        }
+        firmware.addActionListener { if (!updating) refresh() }
+        refresh()
+    }
+
+    fun selectedId(): String {
+        val base = NooirDeviceProfiles.builtins[hardware.selectedIndex].id
+        return if (NooirDeviceProfiles.supportsFirmwareChoice(base) && firmware.selectedIndex == 1)
+            NooirDeviceProfiles.crossPointId(base) else base
+    }
+
+    private fun refresh() {
+        val id = selectedId()
+        val profile = NooirDeviceProfiles.forId(id)
+        val choice = NooirDeviceProfiles.supportsFirmwareChoice(id)
+        firmwareLabel.isVisible = choice
+        firmware.isVisible = choice
+        firmware.isEnabled = isEnabled && choice
+        hint.text = when {
+            NooirDeviceProfiles.isCrossPoint(id) -> "CrossPoint must already be installed"
+            choice && id != "BOOX_PICCO" -> "Stock formats unverified; generic EPUB only"
+            else -> ""
+        }
+        hint.toolTipText = profile.note + " " + NooirDeviceProfiles.transferHint(id)
+        val previous = format.selectedItem as? String
+        val choices = listOf("EPUB2","EPUB","XTC","XTCH","CBZ").filter { profile.accepts(ExportFormat.valueOf(it)) }
+        format.model = DefaultComboBoxModel(choices.toTypedArray())
+        format.selectedItem = if (previous in choices) previous else profile.autoFormat.name
+        revalidate()
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        for (component in components) component.isEnabled = enabled
+        if (componentCount > 0) firmware.isEnabled = enabled && firmware.isVisible
     }
 }

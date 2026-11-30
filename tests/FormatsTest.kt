@@ -47,7 +47,7 @@ fun main() {
  }
  // Every device picker consumes this shared list; keep XTEink and BOOX adjacent.
  val ids=NooirDeviceProfiles.builtins.map { it.id }
- val xteinkIds=listOf("X4","X3","X4_PRO","X4_CLASSIC_CP")
+ val xteinkIds=listOf("X4","X3","X4_PRO","X4_CLASSIC")
  val booxIds=ids.filter { it.startsWith("BOOX_") }
  check(ids.size==ids.distinct().size) { "Duplicate device ID" }
  check(ids.take(xteinkIds.size)==xteinkIds) { "Keep existing XTEink order and default" }
@@ -84,20 +84,33 @@ fun main() {
   "SEEED_STICKY_CP" to (480 to 800), "M5_PAPERMONO_CP" to (480 to 800),
   "METALIO_EINK4_CP" to (480 to 800), "EEGO_A4_CP" to (552 to 768),
   "ONEPAGE_CP" to (480 to 800))
- val additionalIds=newReaders.keys.drop(1)
+ val additionalIds=newReaders.keys.drop(1).map(NooirDeviceProfiles::stockId)
  check(ids.drop(xteinkIds.size+booxIds.size).take(additionalIds.size)==additionalIds)
  for((id,dimensions) in newReaders) {
   val p=NooirDeviceProfiles.forId(id)
   check(p.width==dimensions.first && p.height==dimensions.second)
-  check(p.name.endsWith("(CrossPoint)") && p.note.contains("Requires compatible installed CrossPoint"))
+  val stockId=NooirDeviceProfiles.stockId(id)
+  val stock=NooirDeviceProfiles.forId(stockId)
+  check(stockId != id && NooirDeviceProfiles.crossPointId(stockId)==id && NooirDeviceProfiles.crossPointId(id)==id)
+  check(NooirDeviceProfiles.isCrossPoint(id) && !NooirDeviceProfiles.isCrossPoint(stockId))
+  check(NooirDeviceProfiles.supportsFirmwareChoice(stockId))
+  check(p.name==stock.name && !p.name.endsWith("(CrossPoint)"))
+  check(stock.width==p.width && stock.height==p.height && !stock.xteinkWifi)
+  check(stock.autoFormat==ExportFormat.EPUB && stock.formats==setOf(ExportFormat.EPUB,ExportFormat.EPUB2))
+  check(stock.note.contains("unverified"))
+  check(ExportFormat.AUTO.resolved(stockId)==ExportFormat.EPUB)
+  check(runCatching { ExportFormat.XTC.resolved(stockId) }.isFailure)
+  check(runCatching { ExportFormat.XTCH.resolved(stockId) }.isFailure)
+  check(NooirDeviceProfiles.builtins.count { it.name==stock.name }==1)
+  check(id !in ids && stockId in ids)
   check(p.xteinkWifi && p.autoFormat==ExportFormat.XTCH)
   check(p.formats==setOf(ExportFormat.XTC,ExportFormat.XTCH,ExportFormat.EPUB,ExportFormat.EPUB2))
   check(ExportFormat.XTC.resolved(id)==ExportFormat.XTC)
   check(ExportFormat.XTCH.resolved(id)==ExportFormat.XTCH)
-  check(!NooirDeviceProfiles.supportsFirmwareChoice(id))
+  check(NooirDeviceProfiles.supportsFirmwareChoice(id))
   check(runCatching { ExportFormat.CBZ.resolved(id) }.isFailure)
  }
- println("PASS: six new CrossPoint-only profiles, dimensions, formats and picker order")
+ println("PASS: six legacy CrossPoint IDs preserved; single hardware entry, explicit firmware choice, stock fallback and picker order")
  println("PASS: model-specific firmware profile and external transfer guidance")
  println("PASS: shared device ordering and Picco compatibility")
  check(ExportFormat.AUTO.resolved("X4")==ExportFormat.XTCH)

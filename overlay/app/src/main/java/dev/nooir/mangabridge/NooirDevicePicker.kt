@@ -38,7 +38,8 @@ fun NooirDevicePicker(device: String, onSelect: (String) -> Unit) {
                     text = { Text("${entry.name} (${entry.width}×${entry.height})") },
                     onClick = {
                         expanded = false
-                        onSelect(entry.id)
+                        // Reselecting current hardware must not reset a saved CrossPoint choice.
+                        onSelect(if (NooirDeviceProfiles.stockId(device) == entry.id) device else entry.id)
                     },
                 )
             }

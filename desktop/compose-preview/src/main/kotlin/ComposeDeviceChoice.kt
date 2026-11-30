@@ -15,7 +15,10 @@ internal fun validatedCustomReader(width:String,height:String):NooirDeviceProfil
 internal fun ComposeDeviceChoice(device:NooirDeviceProfile,enabled:Boolean,change:(NooirDeviceProfile)->Unit) {
     var open by remember{mutableStateOf(false)}
     ExportChoice(device.name,NooirDeviceProfiles.builtins.map{it.name}+"Custom resolution…",enabled){name->
-        if(name=="Custom resolution…")open=true else change(NooirDeviceProfiles.builtins.first{it.name==name})
+        if(name=="Custom resolution…")open=true else {
+            val hardware=NooirDeviceProfiles.builtins.first{it.name==name}
+            if(NooirDeviceProfiles.stockId(device.id)!=hardware.id)change(hardware)
+        }
     }
     Text(device.width.toString()+" × "+device.height+" px · Auto: "+device.autoFormat.name,style=MaterialTheme.typography.bodySmall)
     if(NooirDeviceProfiles.supportsFirmwareChoice(device.id)){
