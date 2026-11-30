@@ -2,7 +2,7 @@
 
 > **Screenshot guide:** Device-profile screenshots are pending. See [actual saved-book viewer captures](ANDROID_VISUAL_GUIDE.md#d-inspect-a-finished-xtcxtch) for the separate output-inspection workflow.
 
-> **Current release:** [MihonNooir v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) (30 November 2026). Android is officially signed; Windows x64 is an unsigned Compose portable preview. See [release notes](releases/v1.0.21.md). Individual inputs, sources and reader firmware may behave differently.
+> **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) (30 November 2026). Android is officially signed; Windows x64 is an unsigned Compose portable preview. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
 
 MihonNooir now separates **export output profiles** from **network-transfer capabilities**. Presets choose the image canvas size and `Auto` format; they **do not** make all formats compatible with all reader firmware.
 
@@ -47,13 +47,13 @@ These are the released preset values, not a new hardware certification. Picco of
 
 The reordered candidate passed [Android CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227300991) and [Compose CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227301006). Real screenshots of this updated picker and physical-device acceptance are pending. The previously distributed MihonNooirTest APK still uses its earlier ordering.
 
-### v1.0.22 firmware-picker patch (candidate)
+### v1.0.22 firmware picker
 
 Select the hardware model once, then select **Stock** or **CrossPoint** for Picco, X4 Classic, Sticky, PaperMono, Metalio E-Ink 4, EEGOREAD A4 and OnePage. New hardware choices default to Stock. Existing saved CrossPoint IDs retain their firmware choice and existing output dimensions, formats and compatible Wi-Fi behavior. For the six previously CrossPoint-only devices, Stock offers generic local EPUB 2/3 export without claiming stock playback compatibility, and does not enable direct Wi-Fi. The stock Picco retains its existing EPUB/Tiles route. Other device profiles are unchanged.
 
 ### Firmware and Send to Device (experimental preview)
 
-Select the hardware first. For BOOX Picco only, the preview offers Stock or CrossPoint under Reader firmware. Leave Stock selected unless compatible CrossPoint firmware is already installed. MihonNooir does not install or flash firmware.
+Select the hardware first. For the seven hardware models listed above, choose Stock or CrossPoint under Reader firmware. Leave Stock selected unless compatible CrossPoint firmware is already installed. MihonNooir does not install or flash firmware.
 
 | Selected profile | Export choices | How to transfer |
 |---|---|---|
@@ -66,9 +66,9 @@ Select the hardware first. For BOOX Picco only, the preview offers Stock or Cros
 
 CrossPoint's [supported hardware list](https://github.com/crosspoint-reader/crosspoint-reader) and [file-transfer API](https://github.com/crosspoint-reader/crosspoint-reader/blob/develop/docs/webserver-endpoints.md) describe the firmware capabilities. The Picco CrossPoint variant is experimental until physical-reader XTC/XTCH playback and direct upload are confirmed. Other BOOX hardware is not assumed to support CrossPoint. Other brands/models listed upstream require separate profile qualification. Existing saved device IDs remain valid; the Picco firmware choice travels with its distinct profile ID. External transfer instructions do not imply automatic upload.
 
-### Additional CrossPoint-only presets (development QA)
+### Additional hardware with CrossPoint choice
 
-CrossPoint's [hardware list](https://github.com/crosspoint-reader/crosspoint-reader) includes the following six additional models. These explicitly named CrossPoint presets require compatible firmware already installed; selecting one does not install firmware or promise stock firmware compatibility.
+CrossPoint's [hardware list](https://github.com/crosspoint-reader/crosspoint-reader) includes the following six additional models. Each hardware appears once. Selecting CrossPoint requires compatible firmware already installed; it does not install firmware or promise stock firmware compatibility.
 
 | Reader | Portrait canvas |
 |---|---:|
@@ -79,7 +79,7 @@ CrossPoint's [hardware list](https://github.com/crosspoint-reader/crosspoint-rea
 | EEGOREAD A4 | 552×768 |
 | OnePage Reader (ESP32-C61) | 480×800 |
 
-Each offers XTC, XTCH, EPUB 2 and EPUB 3, with XTCH as Auto, and the compatible-firmware Wi-Fi transfer route. Actual playback and upload on these individual models are not yet verified. For stock firmware consult the reader's own format and transfer instructions; use a compatible saved book rather than the CrossPoint upload route. Existing BOOX stock profiles and Picco's separate firmware selector are unchanged.
+When CrossPoint is selected, each offers XTC, XTCH, EPUB 2 and EPUB 3, with XTCH as Auto, and the compatible-firmware Wi-Fi transfer route. Actual playback and upload on these individual models are not yet verified. For stock firmware consult the reader's own format and transfer instructions; use a compatible saved book rather than the CrossPoint upload route. Existing BOOX stock profiles and Picco's separate firmware selector are unchanged.
 
 Resolution references: [FreeInk hardware table](https://github.com/Free-Ink/freeink-sdk), [Seeed Sticky hardware](https://www.seeedstudio.com/sticky/docs/en/device-guide/hardware-overview/), [M5Stack PaperMono](https://docs.m5stack.com/en/core/PaperMono), [Metalio E-Ink 4 hardware](https://github.com/CloudZao/Metalio-E-INK4), [EEGOREAD A4](https://www.eegoread.com/products/eegoread-a4), [OnePage BSP](https://components.espressif.com/components/movecall/bsp_onepage_c61). Landscape panel specifications are expressed as portrait width × height here.
 
@@ -100,4 +100,4 @@ XTCH custom dimensions require a **height divisible by 8 pixels** (for example 8
 
 The larger non-XTEink EPUB/CBZ pages consume more Android memory during conversion. Try a short volume first. Device dimensions and basic format guidance were crosschecked with [MangaPoint's public device profiles](https://github.com/W1seGit/MangaPoint/blob/main/crates/device-profiles/src/lib.rs), but this UI is independently implemented and real-device validation is still required.
 
-**Status:** These profiles are included in v1.0.21 Android and Windows Compose preview; profiles describe output dimensions, not firmware support.
+**Status:** These profiles are included in v1.0.22 Android and desktop previews; profiles describe output dimensions, not firmware support.

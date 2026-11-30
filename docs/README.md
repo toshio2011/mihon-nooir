@@ -8,11 +8,11 @@ Everything you need to install, read, convert and transfer your books.
 
 | Platform | Guide |
 |---|---|
-| Android (stable v1.0.21) | [Android user guide (with screenshots)](GETTING_STARTED.md) |
-| Windows x64 (v1.0.21 Compose portable preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
+| Android (stable v1.0.22) | [Android user guide (with screenshots)](GETTING_STARTED.md) |
+| Windows x64 (v1.0.22 Compose portable preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
 | Windows ARM64, macOS, Linux and legacy Windows x64 | [Native desktop previews and downloads](NATIVE_DESKTOP_GUIDE.md) |
 
-Both platforms share version 1.0.21. Android is officially signed; Windows is an unsigned portable preview. Firmware-aware transfer requires compatible reader firmware.
+Both platforms share version 1.0.22. Android is officially signed; Windows is an unsigned portable preview. Firmware-aware transfer requires compatible reader firmware.
 
 ## Read and convert
 

@@ -1,8 +1,8 @@
 # MihonNooir — Windows user guide
 
-> **Development preview:** App display version 1.0.21-preview; Windows package version 1.0.21. Public unsigned Windows x64 portable preview. Keep your existing app and original backups.
+> **Development preview:** App display version 1.0.22-preview; Windows package version 1.0.22. Public unsigned Windows x64 portable preview. Keep your existing app and original backups.
 
-[Download Windows v1.0.21 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/MihonNooir-Compose-Windows-1.0.21-x64.zip) · [SHA-256 checksum](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS-compose-windows.txt) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
+[Download Windows v1.0.22 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/MihonNooir-Compose-Windows-1.0.22-x64.zip) · [SHA-256 checksum](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/SHA256SUMS-compose-windows.txt) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
 
 The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The reviewed PNGs are embedded directly below; the archive is optional. GitHub login and artifact retention apply.
 
@@ -37,7 +37,7 @@ In the Windows x64 Compose preview, open **More → Check for updates**. This ch
 
 The old application folder is not replaced and no new executable is launched automatically. If verification fails, retry the download or use **Release page**. The Windows preview is unsigned; SHA-256 verifies the archive against the official release checksum but is not an Authenticode signature.
 
-v1.0.21 is the first public Windows Compose preview; a newer compatible public release is required to demonstrate release-to-release updating. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. [Actual updater dialog capture and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46354294361/artifacts/15347731582) are available as separate visual QA evidence. The capture has not yet been embedded; physical user-library acceptance remains pending.
+v1.0.21 introduced the first public Windows Compose preview. v1.0.22 is its first patch update; end-to-end public updater UI acceptance remains pending. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. [Actual updater dialog capture and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46354294361/artifacts/15347731582) are available as separate visual QA evidence. The capture has not yet been embedded; physical user-library acceptance remains pending.
 
 ## 2. Restore your library and extensions
 
@@ -138,6 +138,8 @@ Completed queue screenshots are still pending.
 
 ## 8. Send to Device
 
+For BOOX Picco, X4 Classic, Sticky, PaperMono, Metalio E-Ink 4, EEGOREAD A4 and OnePage, choose the hardware and then Stock or CrossPoint separately. Select CrossPoint only if installed. Stock profiles without verified firmware compatibility permit generic local EPUB export, not direct Wi-Fi. See [device profiles](DEVICE_PROFILES.md).
+
 Use **More → Send to Device**, or the completed-book preview. Direct Wi-Fi requires installed compatible CrossPoint or Folio Nooir firmware and an enabled file-transfer server. Select the correct hardware/firmware, enter the reader's displayed private IPv4 and existing folder, review filename and confirm. Transfer uses local HTTP on a trusted network, checks status and filename, verifies acknowledgement and re-lists file size. Do not retry an unconfirmed upload without inspecting the reader. Above the 180 MiB limit, save locally and use a compatible file-copy method.
 
 Stock BOOX Picco uses EPUB and BOOX Tiles; other supported BOOX readers use BOOXDrop where available or USB. Kindle uses Send to Kindle; Kobo and PocketBook use USB or another supported reader method. Selecting a firmware profile does not install it.
@@ -154,4 +156,4 @@ Keep original backups. Test your own extension sources, restore/export a backup 
 
 ## Screenshot provenance and verification
 
-The [combined release Compose run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133877) passed all five jobs, including actual Windows EXE startup, synthetic library and covers, and normal close. The [full desktop acceptance run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133894) passed all nine jobs including real Suwayomi and live web acceptance. Real extension sources, physical backup migration, reader compatibility, and remaining screenshot coverage are not certified by CI. The public v1.0.21 Windows x64 package is an unsigned preview.
+The [combined release Compose run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133877) passed all five jobs, including actual Windows EXE startup, synthetic library and covers, and normal close. The [full desktop acceptance run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133894) passed all nine jobs including real Suwayomi and live web acceptance. Real extension sources, physical backup migration, reader compatibility, and remaining screenshot coverage are not certified by CI. The public v1.0.22 Windows x64 package is an unsigned preview.

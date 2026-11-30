@@ -1,12 +1,12 @@
-# Send to Device — Android and Windows v1.0.21
+# Send to Device — Android and Windows v1.0.22
 
-> Included in v1.0.21 Android and Windows x64 Compose preview. Physical Picco acceptance remains pending; direct Wi-Fi requires compatible installed firmware. See the [Windows visual guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#8-send-to-device).
+> Included in v1.0.22 Android and Windows x64 Compose preview. Physical Picco acceptance remains pending; direct Wi-Fi requires compatible installed firmware. See the [Windows visual guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#8-send-to-device).
 
 ## 1. Choose your reader and firmware
 
 In manga export or Universal Book Converter → Local files, select your target e-reader. The list groups XTEink first, then BOOX, Kindle, Kobo and PocketBook.
 
-For BOOX Picco, select **Stock** unless CrossPoint is already installed. Select **CrossPoint** only when your own device is running compatible CrossPoint firmware. MihonNooir does not install firmware, and CrossPoint support for Picco does not imply support for other BOOX models.
+For BOOX Picco, X4 Classic, Sticky, PaperMono, Metalio E-Ink 4, EEGOREAD A4 and OnePage, select **Stock** unless CrossPoint is already installed. Select **CrossPoint** only when your own device is running compatible CrossPoint firmware. MihonNooir does not install firmware, and CrossPoint support for Picco does not imply support for other BOOX models.
 
 ## 2. Choose a supported output format
 
@@ -14,6 +14,8 @@ For BOOX Picco, select **Stock** unless CrossPoint is already installed. Select 
 |---|---|---|
 | XTEink (existing presets) | Existing XTC, XTCH, EPUB, EPUB 2, CBZ options | Compatible file-transfer server required for direct Wi-Fi |
 | BOOX Picco — Stock | EPUB 3, EPUB 2 | BOOX Tiles or supported file copy |
+| Other six models — Stock | Generic EPUB 2/3 only; playback unverified | Save locally; supported external transfer only |
+| Other six models — CrossPoint | XTC, XTCH, EPUB 3, EPUB 2 | Experimental direct Wi-Fi |
 | BOOX Picco — CrossPoint | XTC, XTCH, EPUB 3, EPUB 2 | Experimental direct Wi-Fi |
 | Other supported BOOX profiles | EPUB 3, EPUB 2, CBZ | BOOXDrop where supported, or USB |
 | Kindle | EPUB 3, EPUB 2 | Send to Kindle |

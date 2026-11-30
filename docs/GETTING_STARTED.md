@@ -1,6 +1,6 @@
 # MihonNooir — Android user guide
 
-> **Release status (30 November 2026):** [MihonNooir v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) is the latest official Android release. It uses the same persistent signing certificate as official v1.0.18 and v1.0.17. [Release notes and verification](releases/v1.0.21.md). Windows x64 portable preview is available.
+> **Release status (30 November 2026):** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) is the latest official Android release. It uses the same persistent signing certificate as official v1.0.18 and v1.0.17. [Release notes and verification](releases/v1.0.22.md). Windows x64 portable preview is available.
 
 [← Homepage](../README.md) · [All guides](README.md) · [Nooir Tools quick start](NOOIR_TOOLS_QUICK_START.md) · [Wi-Fi guide](WIFI_TRANSFER.md)
 
@@ -15,24 +15,28 @@ The 18 images are actual v1.0.20 release-source Android emulator captures from [
 
 ## Step 1 — Choose the correct APK
 
-Download from the [official v1.0.21 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21), not an Actions/debug artifact or the separate QA app.
+Download from the [official v1.0.22 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22), not an Actions/debug artifact or the separate QA app.
 
 | Android device | APK |
 |---|---|
-| Most modern phones (ARM64) | [app-arm64-v8a-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-arm64-v8a-foss.apk) |
-| Architecture uncertain | [app-universal-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-universal-foss.apk) |
-| Other supported devices | [All APKs and checksums](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) |
+| Most modern phones (ARM64) | [app-arm64-v8a-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/app-arm64-v8a-foss.apk) |
+| Architecture uncertain | [app-universal-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/app-universal-foss.apk) |
+| Other supported devices | [All APKs and checksums](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) |
 
-1. Download the APK and optionally verify its SHA-256 against [SHA256SUMS.txt](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS.txt).
+1. Download the APK and optionally verify its SHA-256 against [SHA256SUMS.txt](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/SHA256SUMS.txt).
 2. Back up your existing MihonNooir library and important downloads before updating. From official v1.0.19 or v1.0.18, use the in-app updater or the manual download. From v1.0.17, use the manual download above because the old updater may select an incompatible APK.
 3. Open the APK from Android's file manager; no ZIP extraction is required. Allow installation from the chosen file manager if prompted.
 4. If updating the official app, install **over** the existing installation. Do not uninstall or clear storage.
-5. Open MihonNooir and confirm About shows **FOSS v1.0.21**; verify your library and reading progress. It can coexist with ordinary Mihon.
+5. Open MihonNooir and confirm About shows **FOSS v1.0.22**; verify your library and reading progress. It can coexist with ordinary Mihon.
 
 > [!WARNING]
 > Older temporary-key builds, such as v1.0.12, may not update in place. If Android reports a signature or package conflict, stop and report it rather than deleting app data. No manga or source extensions are bundled.
 
-[Current release notes](releases/v1.0.21.md) · [Build/update details](UPDATES.md)
+[Current release notes](releases/v1.0.22.md) · [Build/update details](UPDATES.md)
+
+## Select reader and firmware
+
+In v1.0.22, choose the hardware model once. For BOOX Picco and the six additional CrossPoint-capable readers, choose **Stock** or **CrossPoint** separately. New choices default to Stock. Select CrossPoint only when the compatible firmware is already installed. See [device profiles](DEVICE_PROFILES.md) for format and transfer restrictions.
 
 ## Updating MihonNooir
 
