@@ -25,6 +25,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import dev.nooir.bridge.QuantizedPage
 import kotlinx.coroutines.withContext
@@ -253,7 +254,7 @@ fun NooirExportDialog(
                         val sourceCount by produceState<Result<Int>?>(null,activePreviewUri,previewRefresh){
                             value=null
                             value=withContext(Dispatchers.IO){
-                                try { Result.success(AndroidPageSource(context).previewSourceCount(activePreviewUri)) }
+                                try { Result.success(AndroidPageSource(context).previewSourceCount(activePreviewUri){ensureActive()}) }
                                 catch(e:CancellationException){throw e}
                                 catch(e:Exception){Result.failure(e)}
                             }
@@ -271,7 +272,7 @@ fun NooirExportDialog(
                             value=null
                             if(originalView){
                                 value=withContext(Dispatchers.IO){
-                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri,previewSourceIndex)) }
+                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri,previewSourceIndex){ensureActive()}) }
                                     catch(e:CancellationException){throw e}
                                     catch(e:Exception){Result.failure(e)}
                                 }
@@ -294,6 +295,7 @@ fun NooirExportDialog(
                                     Result.success(AndroidPageSource(context).previewFirstPage(
                                         activePreviewUri, profile.width, profile.height,
                                         depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit, sourceIndex = previewSourceIndex,
+                                        checkCancelled = { ensureActive() },
                                     ))
                                 }catch(e:CancellationException){throw e}
                                 catch(e:Exception){Result.failure(e)}
