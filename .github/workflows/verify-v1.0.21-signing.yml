@@ -208,6 +208,13 @@ jobs:
           gh release download v1.0.20 --repo "$GH_REPO" \
             --pattern app-arm64-v8a-foss.apk \
             --dir "$RUNNER_TEMP/previous-official"
+          gh release download v1.0.20 --repo "$GH_REPO" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP/previous-official"
+          (
+            cd "$RUNNER_TEMP/previous-official"
+            awk '$2 == "app-arm64-v8a-foss.apk" || $2 == "./app-arm64-v8a-foss.apk" {print}' SHA256SUMS.txt > baseline.sha256
+            test "$(wc -l < baseline.sha256)" -eq 1
+            sha256sum --strict -c baseline.sha256
+          )
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           apksigner="$build_tools/apksigner"
           signer_sha() {
@@ -285,6 +292,13 @@ jobs:
           mkdir -p official-v1.0.20
           gh release download v1.0.20 --repo "$GH_REPO" \
             --pattern app-x86_64-foss.apk --dir official-v1.0.20
+          gh release download v1.0.20 --repo "$GH_REPO" --pattern SHA256SUMS.txt --dir official-v1.0.20
+          (
+            cd official-v1.0.20
+            awk '$2 == "app-x86_64-foss.apk" || $2 == "./app-x86_64-foss.apk" {print}' SHA256SUMS.txt > baseline.sha256
+            test "$(wc -l < baseline.sha256)" -eq 1
+            sha256sum --strict -c baseline.sha256
+          )
           (cd candidate-v1.0.21 && sha256sum -c SHA256SUMS.txt)
           test -s official-v1.0.20/app-x86_64-foss.apk
           test -s candidate-v1.0.21/app-x86_64-foss.apk
