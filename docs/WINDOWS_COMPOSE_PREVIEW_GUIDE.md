@@ -95,6 +95,10 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 <a href="screenshots/windows-preview/compose-export-complete.png"><img src="screenshots/windows-preview/compose-export-complete.png" alt="Completed export" width="760"></a>
 
+**Upcoming immersive manga reader (development)**
+
+In the development candidate, **F11** or the Fullscreen button enters true fullscreen, hiding the navigation rail and ordinary reader chrome. **H** or Controls reveals the reader toolbar; Escape exits fullscreen before going back to chapter details. Previous/next, zoom, and explicit Save position remain available. Fullscreen preserves the current chapter and page and restores the previous window placement when leaving. These changes are not part of the published v1.0.22 yet.
+
 **Actual saved XTC preview**
 
 <a href="screenshots/windows-preview/compose-converted-book-preview.png"><img src="screenshots/windows-preview/compose-converted-book-preview.png" alt="Actual saved XTC preview" width="760"></a>

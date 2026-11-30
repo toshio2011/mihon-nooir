@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
 import dev.nooir.desktop.suwayomi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,28 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 
+// One reader owns the immersive state. Restore the original window placement
+// on exit or if navigation disposes the reader.
+private class ReaderFullscreen(private val window:WindowState){
+    var active by mutableStateOf(false)
+        private set
+    private var previous=WindowPlacement.Floating
+    fun enter(){
+        if(active)return
+        previous=window.placement
+        active=true
+        window.placement=WindowPlacement.Fullscreen
+        if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_ENTER")
+    }
+    fun exit(){
+        if(!active)return
+        window.placement=previous
+        active=false
+        if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_EXIT")
+    }
+    fun toggle(){if(active)exit() else enter()}
+}
+private val LocalReaderFullscreen=staticCompositionLocalOf<ReaderFullscreen>{error("Reader window unavailable")}
 private val coverSlots = Semaphore(3)
 
 private fun desktopPreviewLabel():String {
@@ -135,6 +159,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var saving by remember(card.id, chapter.id) { mutableStateOf(false) }
     var savedPage by remember(card.id, chapter.id) { mutableStateOf<Int?>(null) }
     var saveStatus by remember(card.id, chapter.id) { mutableStateOf("") }
+    val fullscreen=LocalReaderFullscreen.current
+    var controls by remember(fullscreen.active){mutableStateOf(!fullscreen.active)}
+    val showControls=!fullscreen.active||controls
+    DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, chapter.id, openRevision) {
@@ -148,12 +176,19 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     val readerFocus=remember{FocusRequester()}
     var pageReady by remember(manifest,page,pageRevision){mutableStateOf(false)}
     var pageDecoded by remember(manifest,page,pageRevision){mutableStateOf(false)}
-    LaunchedEffect(card.id,chapter.id,saveOpen,saving) {
+    LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
     }
     Column(Modifier.fillMaxSize().focusRequester(readerFocus).onPreviewKeyEvent { event ->
         if(event.type!=KeyEventType.KeyUp || saving || saveOpen || operations.active) false
-        else if(event.key==Key.Escape && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){back();true}
+        else if(event.key==Key.Escape && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            if(fullscreen.active)fullscreen.exit() else back()
+            true
+        } else if(event.key==Key.F11 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            fullscreen.toggle();true
+        } else if(event.key==Key.H && fullscreen.active && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            controls=!controls;true
+        }
         else if(event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && event.key==Key.S &&
             manifest!=null && pageDecoded && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
             saveOpen=true;true
@@ -168,10 +203,13 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             }
             if(target!=null){page=target;true}else false
         } else false
-    }.focusable().padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back, enabled = !saving) { Text("‹ Chapters") }
+    }.focusable().padding(if(fullscreen.active)0.dp else 16.dp)) {
+        if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {fullscreen.exit();back()}, enabled = !saving) { Text("‹ Chapters") }
             Text(card.title + " · " + chapter.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick={fullscreen.toggle()},enabled=!saving&&!saveOpen&&!operations.active){
+                Text(if(fullscreen.active)"Exit fullscreen" else "Fullscreen (F11)")
+            }
             if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
         }
         if (result == null) {
@@ -196,10 +234,27 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                         Text("Unable to display this page.")
                         Button(onClick = { pageRevision++ }) { Text("Retry page") }
                     }
-                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + (page + 1),Modifier.fillMaxSize())
+                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + (page + 1),Modifier.fillMaxSize(),showControls)
+                }
+                if(fullscreen.active&&!showControls){
+                    Surface(Modifier.align(Alignment.TopEnd).padding(6.dp),shape=MaterialTheme.shapes.small,
+                        color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={controls=true},enabled=!saving){Text("Controls")}
+                            TextButton(onClick={fullscreen.exit()},enabled=!saving){Text("Exit · Esc")}
+                        }
+                    }
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
+                        shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={page--},enabled=!saving&&pageReady&&page>0){Text("‹")}
+                            Text("${page+1} / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
+                            TextButton(onClick={page++},enabled=!saving&&pageReady&&page+1<manifest.pageCount){Text("›")}
+                        }
+                    }
                 }
             }
-            Box(Modifier.fillMaxWidth()) {
+            if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { page-- }, enabled = !saving && page > 0 && rendered != null) { Text("Previous") }
                     Text("${page + 1} / ${manifest.pageCount}")
@@ -209,7 +264,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     enabled = !saving && rendered?.isSuccess == true &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
-            Text(saveStatus.ifBlank { "←/→ or PgUp/PgDn · Space/Shift+Space · Home/End · Ctrl+S save · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
                 text = { Text("Save page " + (page + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
@@ -669,6 +724,8 @@ fun main() = application {
     val lifecycle = rememberCoroutineScope()
     val sessionConversions = remember { SessionConversions(lifecycle) }
     var closing by remember { mutableStateOf(false) }
+    val windowState=rememberWindowState(width=1040.dp,height=720.dp)
+    val readerFullscreen=remember(windowState){ReaderFullscreen(windowState)}
     Window(onCloseRequest = {
         if (operations.active || sessionConversions.active) {
             closeBlocked = true
@@ -680,7 +737,7 @@ fun main() = application {
             }
         }
     }, title = "MihonNooir · "+desktopPreviewLabel()+" · Compose experiment",
-        state = rememberWindowState(width = 1040.dp, height = 720.dp)) {
+        state = windowState) {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
         var batchOpen by remember { mutableStateOf(false) }
@@ -694,7 +751,7 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions) {
+        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen) {
         MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
@@ -706,6 +763,7 @@ fun main() = application {
                 } else if (backendState !is BackendState.Ready) {
                     ComposeBackendSetup(backend, backendState, { backendState = it }) { setupRevision++ }
                 } else Row(Modifier.fillMaxSize()) {
+                    if(!readerFullscreen.active) {
                     NavigationRail {
                         Spacer(Modifier.height(16.dp))
                         Text("Nooir", style = MaterialTheme.typography.titleMedium)
@@ -716,6 +774,7 @@ fun main() = application {
                         }
                     }
                     VerticalDivider()
+                    }
                     if(activityOpen) SessionActivity({activityOpen=false},{activityOpen=false;batchOpen=true})
                     if(batchOpen) ComposeQueue { batchOpen=false }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -783,7 +842,7 @@ fun main() = application {
 
 /** View-only zoom: never alters conversion output, source bytes or reading position. */
 @Composable
-internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier) {
+internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier,showControls:Boolean=true) {
     var scale by remember(image){mutableStateOf(1f)}
     var offset by remember(image){mutableStateOf(Offset.Zero)}
     var viewport by remember{mutableStateOf(IntSize.Zero)}
@@ -831,7 +890,7 @@ internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Mo
             Image(image,contentDescription=description,contentScale=ContentScale.Fit,
                 modifier=Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
         }
-        Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
+        if(showControls) Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.small){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={zoom(scale-.25f)},enabled=scale>1f){Text("−")}
