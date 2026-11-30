@@ -21,7 +21,7 @@ The manga Panel by Panel and oversized-split settings do not apply to the separa
 
 ## Large files and batches
 
-The old fixed 600-page, 100 MiB source, and 300 MiB output cutoffs were removed in v1.0.18 and remain removed in v1.0.20. [Long PDF acceptance](PDF_ANDROID_DEVICE_ACCEPTANCE_2026-11-12.md) and [release verification](releases/v1.0.19.md) describe tests beyond 1,000 and 2,000 pages. Multiple inputs are processed sequentially, not combined into one book. Local saving is still bounded by storage, real output-format limits and decoding/rendering resources; enormous or unusual PDFs can fail. Wi-Fi transfer has a separate **180 MiB per-file** application safety limit. The original PDF is not changed.
+The old fixed 600-page, 100 MiB source, and 300 MiB output cutoffs were removed in v1.0.18 and remain removed in v1.0.20. [Release verification](releases/v1.0.19.md) describes large-PDF acceptance testing. Multiple inputs are processed sequentially, not combined into one book. Local saving is still bounded by storage, real output-format limits and decoding/rendering resources; enormous or unusual PDFs can fail. Wi-Fi transfer has a separate **180 MiB per-file** application safety limit. The original PDF is not changed.
 
 ## What happens on different source pages?
 

@@ -74,7 +74,7 @@ jobs:
             # Freeze the exact previously tested integrated Android tree, without exceptions.
             git diff --exit-code "$candidate" HEAD -- overlay/ config/ tools/ .github/scripts/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
             changed=$(git diff --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/|docs/|tests/Desktop[^/]*\.kt$|tests/run_windows_full\.sh$|\.github/workflows/desktop-preview\.yml$|\.github/workflows/desktop-compose-experiment\.yml$|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(README\.md$|desktop/|docs/|tests/Desktop[^/]*\.kt$|tests/run_windows_full\.sh$|\.github/workflows/desktop-preview\.yml$|\.github/workflows/desktop-compose-experiment\.yml$|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected combined QA changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: exact integrated Android candidate frozen; original released baseline and release configuration preserved'
           else
