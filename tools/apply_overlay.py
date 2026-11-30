@@ -159,6 +159,83 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "val results = tracker.search(query)\n",
         "val results = tracker.search(query).distinctBy { it.remote_id }\n")
 
+    # Stable-compatible activity handlers adapted from Mihon ad4e9ed.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import android.content.ClipData\n",
+        "import android.content.ActivityNotFoundException\nimport android.content.ClipData\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import androidx.appcompat.view.ContextThemeWrapper\n",
+        "import androidx.activity.result.ActivityResultLauncher\nimport androidx.appcompat.view.ContextThemeWrapper\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import eu.kanade.domain.ui.model.ThemeMode\n",
+        "import dev.icerock.moko.resources.StringResource\nimport eu.kanade.domain.ui.model.ThemeMode\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "private fun Context.defaultBrowserPackageName(): String? {",
+        "fun Context.startActivityOrToast(intent: Intent, message: StringResource = MR.strings.no_app_found) {\n    toastIfNoActivity(message) { startActivity(intent) }\n}\n\nfun <I> ActivityResultLauncher<I>.launchOrToast(context: Context, input: I, message: StringResource = MR.strings.file_picker_error) {\n    context.toastIfNoActivity(message) { launch(input) }\n}\n\nprivate inline fun Context.toastIfNoActivity(message: StringResource, start: () -> Unit) {\n    try {\n        start()\n    } catch (e: ActivityNotFoundException) {\n        logcat(LogPriority.WARN, e)\n        toast(message)\n    } catch (e: SecurityException) {\n        logcat(LogPriority.WARN, e)\n        toast(message)\n    }\n}\n\nprivate fun Context.defaultBrowserPackageName(): String? {")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "        startActivity(intent)\n    } catch (e: Exception) {\n        toast(e.message)\n    }\n}\n",
+        "        startActivityOrToast(intent)\n    } catch (e: Exception) {\n        toast(e.message)\n    }\n}\n")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/base/strings.xml",
+        "    <string name=\"file_picker_error\">No file picker app found</string>\n",
+        "    <string name=\"file_picker_error\">No file picker app found</string>\n    <string name=\"no_app_found\">No app found to open this</string>\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "            val intent = it.toUri().toShareIntent(this, type = \"text/plain\")\n            startActivity(intent)",
+        "            val intent = it.toUri().toShareIntent(this, type = \"text/plain\")\n            startActivityOrToast(intent)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "        startActivity(intent)\n    }\n\n    private fun onCopyImageResult",
+        "        startActivityOrToast(intent)\n    }\n\n    private fun onCopyImageResult")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "EditCoverAction.EDIT -> getContent.launch(\"image/*\")",
+        "EditCoverAction.EDIT -> getContent.launchOrToast(context, \"image/*\")")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "                context.startActivity(intent)\n            }\n        } catch (e: Exception)",
+        "                context.startActivityOrToast(intent)\n            }\n        } catch (e: Exception)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewViewModel.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewViewModel.kt",
+        "context.startActivity(url.toUri().toShareIntent(context, type = \"text/plain\"))",
+        "context.startActivityOrToast(url.toUri().toShareIntent(context, type = \"text/plain\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "chooseBackup.launch(arrayOf(\"*/*\"))",
+        "chooseBackup.launchOrToast(context, arrayOf(\"*/*\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "saveFileLauncher.launch(\"mihon_library.csv\")",
+        "saveFileLauncher.launchOrToast(context, \"mihon_library.csv\")")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "pickStorageLocation.launch(null)",
+        "pickStorageLocation.launchOrToast(context, null)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/CreateBackupScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/CreateBackupScreen.kt",
+        "chooseBackupDir.launch(BackupCreator.getFilename())",
+        "chooseBackupDir.launchOrToast(context, BackupCreator.getFilename())")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/StorageStep.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/StorageStep.kt",
+        "pickStorageLocation.launch(null)",
+        "pickStorageLocation.launchOrToast(context, null)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "                    context.startActivity(intent)\n                },",
+        "                    context.startActivityOrToast(intent)\n                },")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "chooseColorProfile.launch(arrayOf(\"*/*\"))",
+        "chooseColorProfile.launchOrToast(context, arrayOf(\"*/*\"))")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
