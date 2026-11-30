@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -47,6 +48,7 @@ import dev.nooir.desktop.suwayomi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -185,6 +187,33 @@ private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChap
 }
 
 @Composable
+private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,index:Int,onReady:(Int,Boolean)->Unit) {
+    var revision by remember(manifest,index){mutableStateOf(0)}
+    var result by remember(manifest,index,revision){mutableStateOf<Result<ImageBitmap>?>(null)}
+    val readyCallback by rememberUpdatedState(onReady)
+    LaunchedEffect(client,manifest,index,revision) {
+        readyCallback(index,false)
+        result=pageSlots.withPermit { request { decodeReaderPage(client.onlinePage(manifest,index)) } }
+        readyCallback(index,result?.isSuccess==true)
+    }
+    DisposableEffect(manifest,index){onDispose{readyCallback(index,false)}}
+    val bitmap=result?.getOrNull()
+    Box(Modifier.fillMaxWidth().padding(vertical=2.dp),contentAlignment=Alignment.Center) {
+        if(bitmap!=null) {
+            Image(bitmap,contentDescription="Page ${index+1}",
+                modifier=Modifier.widthIn(max=1100.dp).fillMaxWidth().aspectRatio(bitmap.width.toFloat()/bitmap.height),
+                contentScale=ContentScale.Fit)
+        } else {
+            Column(Modifier.fillMaxWidth().height(560.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+                Text("Page ${index+1}")
+                if(result==null) CircularProgressIndicator()
+                else {Text("Unable to display this page.");TextButton(onClick={revision++}){Text("Retry page")}}
+            }
+        }
+    }
+}
+
+@Composable
 private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: SuwayomiChapter, back: () -> Unit) {
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -198,6 +227,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var fitMode by remember(card.id,chapter.id){mutableStateOf(MangaFit.PAGE)}
     var rightToLeft by remember(card.id,chapter.id){mutableStateOf(false)}
     var doublePage by remember(card.id,chapter.id){mutableStateOf(false)}
+    var continuous by remember(card.id,chapter.id){mutableStateOf(false)}
+    var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
     var controls by remember(fullscreen.active){mutableStateOf(!fullscreen.active)}
     val showControls=!fullscreen.active||controls
     DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
@@ -212,10 +243,24 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     val result = manifestResult
     val manifest = result?.getOrNull()
     val readerFocus=remember{FocusRequester()}
-    val lastPage=manifest?.let{readerSpreadEnd(page,it.pageCount,doublePage)}?:page
+    val scrollState=rememberLazyListState()
+    val decodedPages=remember(manifest){mutableStateMapOf<Int,Boolean>()}
+    LaunchedEffect(continuous,manifest) {
+        if(continuous && manifest!=null) {
+            scrollState.scrollToItem(page.coerceIn(0,manifest.pageCount-1))
+            snapshotFlow { scrollState.firstVisibleItemIndex }.collect { page=it }
+        }
+    }
+    fun goTo(target:Int){
+        if(continuous)scope.launch{scrollState.scrollToItem(target)}
+        else page=target
+    }
+    val lastPage=manifest?.let{readerSpreadEnd(page,it.pageCount,doublePage&&!continuous)}?:page
     val positionLabel=if(page==lastPage) "${page+1}" else "${page+1}–${lastPage+1}"
-    var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft){mutableStateOf(false)}
-    var pageDecoded by remember(manifest,page,pageRevision,doublePage,rightToLeft){mutableStateOf(false)}
+    var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
+    var pageDecoded by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
+    val canNavigate=continuous||pageReady
+    val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
     LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
     }
@@ -230,30 +275,36 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             controls=!controls;true
         }
         else if(event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && event.key==Key.S &&
-            manifest!=null && pageDecoded && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
-            saveOpen=true;true
-        } else if(manifest!=null && pageReady && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            manifest!=null && canSave && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
+            saveTarget=page;saveOpen=true;true
+        } else if(manifest!=null && canNavigate && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
             val target=when(event.key){
                 Key.DirectionRight->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1)
                 Key.DirectionLeft->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1)
                 Key.PageDown->readerStep(page,manifest.pageCount,doublePage,1)
                 Key.PageUp->readerStep(page,manifest.pageCount,doublePage,-1)
+                Key.DirectionDown->if(continuous)readerStep(page,manifest.pageCount,false,1) else null
+                Key.DirectionUp->if(continuous)readerStep(page,manifest.pageCount,false,-1) else null
                 Key.MoveHome->0
                 Key.MoveEnd->readerSpreadStart(manifest.pageCount-1,doublePage)
                 Key.Spacebar->readerStep(page,manifest.pageCount,doublePage,if(event.isShiftPressed)-1 else 1)
                 else->null
             }
-            if(target!=null){page=target;true}else false
+            if(target!=null){goTo(target);true}else false
         } else false
     }.focusable().padding(if(fullscreen.active)0.dp else 16.dp)) {
         if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {fullscreen.exit();back()}, enabled = !saving) { Text("‹ Chapters") }
             Text(card.title + " · " + chapter.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ExportChoice(fitMode.label,MangaFit.entries.map{it.label},!saving){label->
+            ExportChoice(fitMode.label,MangaFit.entries.map{it.label},!saving&&!continuous){label->
                 fitMode=MangaFit.entries.first{it.label==label}
             }
             TextButton(onClick={rightToLeft=!rightToLeft},enabled=!saving){Text(if(rightToLeft)"RTL" else "LTR")}
-            TextButton(onClick={doublePage=!doublePage;page=readerSpreadStart(page,doublePage)},enabled=!saving&&!saveOpen){Text(if(doublePage)"Double page" else "Single page")}
+            ExportChoice(if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",listOf("Single page","Double page","Continuous"),!saving&&!saveOpen){mode->
+                continuous=mode=="Continuous"
+                doublePage=mode=="Double page"
+                page=readerSpreadStart(page,doublePage)
+            }
             TextButton(onClick={fullscreen.toggle()},enabled=!saving&&!saveOpen&&!operations.active){
                 Text(if(fullscreen.active)"Exit fullscreen" else "Fullscreen (F11)")
             }
@@ -265,8 +316,9 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             Text("Unable to open chapter. Check the installed source and server connection.", color = MaterialTheme.colorScheme.error)
             Button(onClick = { openRevision++ }) { Text("Retry chapter") }
         } else {
-            var imageResult by remember(manifest, page, pageRevision,doublePage,rightToLeft) { mutableStateOf<Result<ImageBitmap>?>(null) }
-            LaunchedEffect(client, manifest, page, pageRevision,doublePage,rightToLeft) {
+            var imageResult by remember(manifest, page, pageRevision,doublePage,rightToLeft,continuous) { mutableStateOf<Result<ImageBitmap>?>(null) }
+            LaunchedEffect(client, manifest, page, pageRevision,doublePage,rightToLeft,continuous) {
+                if(continuous)return@LaunchedEffect
                 val index = page
                 imageResult = pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
                 pageReady=true
@@ -275,7 +327,13 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             if (manifest.syncConflict != null) Text("Reading-position conflict reported by server. No position is being written.")
             val rendered = imageResult
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                when {
+                if(continuous) {
+                    LazyColumn(Modifier.fillMaxSize(),state=scrollState,userScrollEnabled=!saving&&!saveOpen,horizontalAlignment=Alignment.CenterHorizontally) {
+                        items(manifest.pageCount,key={it}){index->
+                            ContinuousMangaPage(client,manifest,index){i,ready->if(ready)decodedPages[i]=true else decodedPages.remove(i)}
+                        }
+                    }
+                } else when {
                     rendered == null -> CircularProgressIndicator()
                     rendered.isFailure -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Unable to display this page.")
@@ -294,10 +352,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
                         shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={page=readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1)},enabled=!saving&&pageReady&&
+                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1))},enabled=!saving&&canNavigate&&
                                 (if(rightToLeft)lastPage+1<manifest.pageCount else page>0)){Text("‹")}
                             Text("$positionLabel / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
-                            TextButton(onClick={page=readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1)},enabled=!saving&&pageReady&&
+                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1))},enabled=!saving&&canNavigate&&
                                 (if(rightToLeft)page>0 else lastPage+1<manifest.pageCount)){Text("›")}
                         }
                     }
@@ -305,20 +363,20 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             }
             if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { page=readerStep(page,manifest.pageCount,doublePage,-1) }, enabled = !saving && page > 0 && rendered != null) { Text("Previous") }
+                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,-1)) }, enabled = !saving && page > 0 && canNavigate) { Text("Previous") }
                     Text("$positionLabel / ${manifest.pageCount}")
-                    TextButton(onClick = { page=readerStep(page,manifest.pageCount,doublePage,1) }, enabled = !saving && lastPage + 1 < manifest.pageCount && rendered != null) { Text("Next") }
+                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,1)) }, enabled = !saving && lastPage + 1 < manifest.pageCount && canNavigate) { Text("Next") }
                 }
-                TextButton(onClick = { saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
-                    enabled = !saving && rendered?.isSuccess == true &&
+                TextButton(onClick = { saveTarget=page;saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
+                    enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
             if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
-                text = { Text("Save page " + (page + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
+                text = { Text("Save page " + (saveTarget + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
                 confirmButton = { Button(onClick = {
-                    val target = page
+                    val target = saveTarget
                     saveOpen = false; saving = true; saveStatus = "Checking position…"
                     scope.launchProtected(operations) {
                         try {
