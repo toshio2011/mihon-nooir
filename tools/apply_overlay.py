@@ -18,6 +18,288 @@ for source in (root / "overlay").rglob("*.kt"):
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
 
+# Reviewed Mihon upstream backports, kept on the pinned stable checkout.
+# Synthetic integration anchor fixture does not contain the upstream source-api tree.
+if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/HttpSource.kt").is_file():
+    # https://github.com/mihonapp/mihon/commit/0cbc0f1713dd64ef542cc9f2f7dbd6c7cca86c2f
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "import androidx.compose.ui.unit.dp\nimport kotlinx.coroutines.flow.collectLatest\nimport kotlinx.coroutines.flow.distinctUntilChanged\nimport kotlinx.coroutines.flow.map\nimport kotlinx.coroutines.launch\nimport tachiyomi.presentation.core.components.material.padding\nimport tachiyomi.presentation.core.util.clearFocusOnSoftKeyboardHide\n",
+        "import androidx.compose.ui.unit.dp\nimport kotlinx.coroutines.flow.collectLatest\nimport kotlinx.coroutines.flow.distinctUntilChanged\nimport kotlinx.coroutines.flow.mapNotNull\nimport kotlinx.coroutines.launch\nimport tachiyomi.presentation.core.components.material.padding\nimport tachiyomi.presentation.core.util.clearFocusOnSoftKeyboardHide\n")
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "\n    LaunchedEffect(lazyListState, onSelectionChanged) {\n        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }\n            .map { calculateSnappedItemIndex(lazyListState) }\n            .distinctUntilChanged()\n            .collectLatest {\n                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)\n",
+        "\n    LaunchedEffect(lazyListState, onSelectionChanged) {\n        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }\n            .mapNotNull { calculateSnappedItemIndex(lazyListState) }\n            .distinctUntilChanged()\n            .collectLatest {\n                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)\n")
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "    }\n}\n\nprivate fun calculateSnappedItemIndex(lazyListState: LazyListState): Int {\n    return lazyListState.layoutInfo.visibleItemsInfo\n        .maxBy { calculateAnimatedAlpha(lazyListState, it.index) }\n        .index\n}\n\nobject WheelPickerDefaults {\n",
+        "    }\n}\n\nprivate fun calculateSnappedItemIndex(lazyListState: LazyListState): Int? {\n    return lazyListState.layoutInfo.visibleItemsInfo\n        .maxByOrNull { calculateAnimatedAlpha(lazyListState, it.index) }\n        ?.index\n}\n\nobject WheelPickerDefaults {\n")
+
+    # Adapted from https://github.com/mihonapp/mihon/commit/e1f0f8f10e174305c5cfaa71405b29b6c7117510
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/download/Downloader.kt",
+        "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.NonCancellable\nimport kotlinx.coroutines.coroutineScope\nimport kotlinx.coroutines.delay\nimport kotlinx.coroutines.flow.MutableStateFlow\nimport kotlinx.coroutines.flow.asStateFlow\nimport kotlinx.coroutines.flow.collectLatest\n",
+        "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.NonCancellable\nimport kotlinx.coroutines.coroutineScope\nimport kotlinx.coroutines.currentCoroutineContext\nimport kotlinx.coroutines.delay\nimport kotlinx.coroutines.ensureActive\nimport kotlinx.coroutines.flow.MutableStateFlow\nimport kotlinx.coroutines.flow.asStateFlow\nimport kotlinx.coroutines.flow.collectLatest\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/download/Downloader.kt",
+        "            page.status = Page.State.Ready\n        } catch (e: Throwable) {\n            if (e is CancellationException) throw e\n            // Mark this page as error and allow to download the remaining\n            page.progress = 0\n            page.status = Page.State.Error(e)\n",
+        "            page.status = Page.State.Ready\n        } catch (e: Throwable) {\n            if (e is CancellationException) throw e\n            // A cancelled image call fails its read with an IOException\n            currentCoroutineContext().ensureActive()\n            // Mark this page as error and allow to download the remaining\n            page.progress = 0\n            page.status = Page.State.Error(e)\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.SupervisorJob\nimport kotlinx.coroutines.cancel\nimport kotlinx.coroutines.joinAll\nimport kotlinx.coroutines.launch\nimport kotlinx.coroutines.withContext\n",
+        "import kotlinx.coroutines.Job\nimport kotlinx.coroutines.SupervisorJob\nimport kotlinx.coroutines.cancel\nimport kotlinx.coroutines.currentCoroutineContext\nimport kotlinx.coroutines.ensureActive\nimport kotlinx.coroutines.isActive\nimport kotlinx.coroutines.joinAll\nimport kotlinx.coroutines.launch\nimport kotlinx.coroutines.withContext\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "        if (page.index !in pages.indices) return@withContext\n        pages.loadByRollingChunked(page.index, 3, 5) { chunks ->\n            val continueLoading = chunks.take(2).flatten().map { it.index }.toSet()\n            downloadJobs.keys.filter { it !in continueLoading }\n                .forEach { downloadJobs.remove(it)?.cancel() }\n        }\n    }\n\n",
+        "        if (page.index !in pages.indices) return@withContext\n        pages.loadByRollingChunked(page.index, 3, 5) { chunks ->\n            val continueLoading = chunks.take(2).flatten().map { it.index }.toSet()\n            // Not removed: a cancelled download keeps its page's status until it ends, so a new one queues behind it\n            downloadJobs.filterKeys { it !in continueLoading }.values.forEach { it.cancel() }\n        }\n    }\n\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "        }\n\n        val pageIndex = page.index\n        downloadJobs.remove(pageIndex)?.cancel()\n        scope.launch { internalLoadPage(page, force = true) }.trackAsDownloadJob(pageIndex)\n    }\n\n    override fun recycle() {\n",
+        "        }\n\n        val pageIndex = page.index\n        val previous = downloadJobs[pageIndex]?.also { it.cancel() }\n        scope.launch {\n            // Or its end would overwrite this load's status\n            previous?.join()\n            internalLoadPage(page, force = true)\n        }\n            .trackAsDownloadJob(pageIndex)\n    }\n\n    override fun recycle() {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "    private fun launchLoadOnce(page: ReaderPage): Job? {\n        val pageIndex = page.index\n        // A page another chain is already loading still counts towards this chunk, otherwise the chain moves on\n        // and starts the next chunk while it's in flight\n        downloadJobs[pageIndex]?.takeIf { it.isActive }?.let { return it }\n        if (page.status !is Page.State.Queue && page.status !is Page.State.Error) return null\n\n        val job = scope.launch(start = CoroutineStart.LAZY) { internalLoadPage(page) }\n        val running = downloadJobs.putIfAbsent(pageIndex, job)\n        if (running != null) {\n            job.cancel()\n            // Hand back the in flight job so the chunk still waits for this page and the chunk size keeps bounding\n            // how many downloads run at once\n            return running\n        }\n        job.invokeOnCompletion { downloadJobs.remove(pageIndex, job) }\n        job.start()\n",
+        "    private fun launchLoadOnce(page: ReaderPage): Job? {\n        val pageIndex = page.index\n        // A page another chain is already loading still counts towards this chunk, otherwise the chain moves on\n        // and starts the next chunk while it's in flight. Not isActive, which is also false before a claimed job\n        // starts.\n        val previous = downloadJobs[pageIndex]\n        if (previous != null && !previous.isCancelled && !previous.isCompleted) return previous\n        if (previous == null && page.status !is Page.State.Queue && page.status !is Page.State.Error) return null\n\n        // A cancelled download only puts its page back in the queue once it ends\n        val job = scope.launch(start = CoroutineStart.LAZY) {\n            previous?.join()\n            if (page.status is Page.State.Queue || page.status is Page.State.Error) internalLoadPage(page)\n        }\n        val claimed = if (previous == null) {\n            downloadJobs.putIfAbsent(pageIndex, job) == null\n        } else {\n            downloadJobs.replace(pageIndex, previous, job)\n        }\n        if (!claimed) {\n            job.cancel()\n            // Another chain claimed it first, so hand back its job and the chunk size keeps bounding how many\n            // downloads run at once\n            return launchLoadOnce(page)\n        }\n        job.invokeOnCompletion { downloadJobs.remove(pageIndex, job) }\n        job.start()\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "            page.status = Page.State.Ready\n        } catch (e: Throwable) {\n            if (e is CancellationException) {\n                // Chunk chains get cancelled on every page turn, so a cancelled page isn't an error. Put it back in\n                // the queue, otherwise it's stuck in a state no later pass will pick up.\n                page.status = Page.State.Queue\n                throw e\n            }\n            page.status = Page.State.Error(e)\n",
+        "            page.status = Page.State.Ready\n        } catch (e: Throwable) {\n            // Also when not a CancellationException, as cancelling the call fails its read with an IOException\n            if (e is CancellationException || !currentCoroutineContext().isActive) {\n                // Chunk chains get cancelled on every page turn, so a cancelled page isn't an error. Put it back in\n                // the queue, otherwise it's stuck in a state no later pass will pick up.\n                page.status = Page.State.Queue\n                currentCoroutineContext().ensureActive()\n                throw e\n            }\n            page.status = Page.State.Error(e)\n")
+    replace_once(upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/HttpSource.kt",
+        "import eu.kanade.tachiyomi.source.model.Page\nimport eu.kanade.tachiyomi.source.model.SChapter\nimport eu.kanade.tachiyomi.source.model.SManga\nimport okhttp3.Headers\nimport okhttp3.OkHttpClient\nimport okhttp3.Request\n",
+        "import eu.kanade.tachiyomi.source.model.Page\nimport eu.kanade.tachiyomi.source.model.SChapter\nimport eu.kanade.tachiyomi.source.model.SManga\nimport kotlinx.coroutines.InternalCoroutinesApi\nimport kotlinx.coroutines.Job\nimport kotlinx.coroutines.currentCoroutineContext\nimport okhttp3.Headers\nimport okhttp3.OkHttpClient\nimport okhttp3.Request\n")
+    replace_once(upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/HttpSource.kt",
+        "    )\n    protected open fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()\n\n    suspend fun getImage(page: Page, existingSize: Long = 0L): Response {\n        return client.newCachelessCallWithProgress(imageRequest(page), page, existingSize)\n            .awaitSuccess()\n    }\n\n    /**\n",
+        "    )\n    protected open fun imageUrlParse(response: Response): String = throw UnsupportedOperationException()\n\n    @OptIn(InternalCoroutinesApi::class)\n    suspend fun getImage(page: Page, existingSize: Long = 0L): Response {\n        val call = client.newCachelessCallWithProgress(imageRequest(page), page, existingSize)\n        // The body is read after this returns, where cancelling the caller no longer reaches the call. Cancelling it\n        // fails a read stalled on the connection, which otherwise only ends at the read timeout.\n        currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) { if (it != null) call.cancel() }\n        return call.awaitSuccess()\n    }\n\n    /**\n")
+    # Adapted from https://github.com/mihonapp/mihon/commit/a7674290f7b5fd5512cc7850b8d2d80641f01483
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n\n        // Save last page read and mark as read if needed\n        updateChapterProgress(selectedChapter, page)\n",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n        selectedChapter.pageLoader?.onPageSelected(page)\n\n        // Save last page read and mark as read if needed\n        updateChapterProgress(selectedChapter, page)\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "    private var chunkProcessJob: Job? = null\n    private val downloadJobs = ConcurrentHashMap<Int, Job>()\n\n    override var isLocal: Boolean = false\n\n    /**\n",
+        "    private var chunkProcessJob: Job? = null\n    private val downloadJobs = ConcurrentHashMap<Int, Job>()\n\n    /** The page being read, which downloads are planned around. */\n    @Volatile\n    private var selectedIndex = -1\n\n    override var isLocal: Boolean = false\n\n    /**\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "            }\n        }\n            .also {\n                it.loadByRollingChunked(0, 1, 1)\n            }\n    }\n\n    /**\n     * Loads a page through the queue. Handles re-enqueueing pages if they were evicted from the cache.\n     */\n    override suspend fun loadPage(page: ReaderPage) = withContext(Dispatchers.IO) {\n        val imageUrl = page.imageUrl\n\n        // Check if the image has been deleted\n",
+        "            }\n        }\n            .also {\n                selectedIndex = minOf(chapter.requestedPage, it.lastIndex)\n                it.loadByRollingChunked(selectedIndex, 1, 1)\n            }\n    }\n\n    /**\n     * Loads a page through the queue. Handles re-enqueueing pages if they were evicted from the cache.\n     */\n    override suspend fun loadPage(page: ReaderPage) {\n        withContext(Dispatchers.IO) {\n            requeueIfNeeded(page)\n            // Others wait for the selected page rather than for the chain, which reaches pages before it last, and\n            // without load ahead only those near it\n            downloadJobs[selectedIndex]?.join()\n            launchLoadOnce(page)\n        }\n    }\n\n    override fun onPageSelected(page: ReaderPage) {\n        selectedIndex = page.index\n        scope.launch {\n            requeueIfNeeded(page)\n            synchronized(chunkProcessLock) {\n                // A newer selection plans instead, else this one would cancel its downloads\n                if (page.index != selectedIndex) return@launch\n                // Planning the chunks walks the whole chapter, so don't make the page being read wait on it\n                launchLoadOnce(page)\n                // Alone in the first chunk, so it has the connection to itself and shows sooner\n                chapter.pages.orEmpty().loadByRollingChunked(page.index, 1, 5) { chunks ->\n                    val continueLoading = chunks.take(3).flatten().map { it.index }.toSet()\n                    // Not removed: a cancelled download keeps its page's status until it ends, so a new one queues\n                    // behind it\n                    downloadJobs.filterKeys { it !in continueLoading }.values.forEach { it.cancel() }\n                }\n            }\n        }\n    }\n\n    /**\n     * Puts [page] back in the queue if it failed or its image was evicted from the cache.\n     */\n    private suspend fun requeueIfNeeded(page: ReaderPage) {\n        val imageUrl = page.imageUrl\n\n        // Check if the image has been deleted\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "        if (page.status is Page.State.Error) {\n            page.status = Page.State.Queue\n        }\n\n        // Start the page being read before anything else. Planning the chunks walks the whole chapter and takes\n        // chunkProcessLock, and the chain only reaches this page once it has, so don't make it wait on either.\n        launchLoadOnce(page)\n\n        val pages = page.chapter.pages.orEmpty()\n        if (page.index !in pages.indices) return@withContext\n        pages.loadByRollingChunked(page.index, 3, 5) { chunks ->\n            val continueLoading = chunks.take(2).flatten().map { it.index }.toSet()\n            // Not removed: a cancelled download keeps its page's status until it ends, so a new one queues behind it\n            downloadJobs.filterKeys { it !in continueLoading }.values.forEach { it.cancel() }\n        }\n    }\n\n    /**\n",
+        "        if (page.status is Page.State.Error) {\n            page.status = Page.State.Queue\n        }\n    }\n\n    /**\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "        val window = if (canLoadAhead()) items.indices else (index - 1)..(index + LIMITED_PAGES_AHEAD)\n        val chunks = buildList {\n            items.getOrNull(index)?.let(::add)\n            items.getOrNull(index - 1)?.let(::add)\n            items.getOrNull(index + 1)?.let(::add)\n            // `items.lastIndex`, not the list being built, whose lastIndex is at most 2 here\n            if (index < items.lastIndex - 1) {\n                items.subList(index + 2, items.size).let(::addAll)\n",
+        "        val window = if (canLoadAhead()) items.indices else (index - 1)..(index + LIMITED_PAGES_AHEAD)\n        val chunks = buildList {\n            items.getOrNull(index)?.let(::add)\n            // Next before previous, as reading goes forward\n            items.getOrNull(index + 1)?.let(::add)\n            items.getOrNull(index - 1)?.let(::add)\n            // `items.lastIndex`, not the list being built, whose lastIndex is at most 2 here\n            if (index < items.lastIndex - 1) {\n                items.subList(index + 2, items.size).let(::addAll)\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "            .rollingChunked(chunkStartSize, chunkEndSize)\n            .also(onNewChunks)\n\n        // Every visible page holder calls loadPage, so this runs concurrently\n        synchronized(chunkProcessLock) {\n            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n",
+        "            .rollingChunked(chunkStartSize, chunkEndSize)\n            .also(onNewChunks)\n\n        // getPages and selections plan from different threads\n        synchronized(chunkProcessLock) {\n            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/PageLoader.kt",
+        "     */\n    open fun retryPage(page: ReaderPage) {}\n\n    /**\n     * Recycles this loader. Implementations must override this method to clean up any active\n     * resources.\n",
+        "     */\n    open fun retryPage(page: ReaderPage) {}\n\n    /**\n     * Called when [page] becomes the one being read, so loading can prioritise it.\n     */\n    open fun onPageSelected(page: ReaderPage) {}\n\n    /**\n     * Recycles this loader. Implementations must override this method to clean up any active\n     * resources.\n")
+    # Adapted from https://github.com/mihonapp/mihon/commit/32c9e5bd5e6934811a2b0556676bf70e6433f282
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/webview/WebViewScreenContent.kt",
+        "                        WebView.setWebContentsDebuggingEnabled(true)\n                    }\n\n                    webView.setUserAgent(headers[\"user-agent\"] ?: defaultUserAgentProvider())\n                },\n                onDispose = { webView ->\n                    val window = windowStack.items.find { it.webView == webView }\n",
+        "                        WebView.setWebContentsDebuggingEnabled(true)\n                    }\n\n                    // Header names keep the source's case, e.g. \"User-Agent\"\n                    val userAgent = headers.entries\n                        .firstOrNull { it.key.equals(\"User-Agent\", ignoreCase = true) }\n                        ?.value\n                    webView.setUserAgent(userAgent ?: defaultUserAgentProvider())\n                },\n                onDispose = { webView ->\n                    val window = windowStack.items.find { it.webView == webView }\n")
+
+    # Adapted from https://github.com/mihonapp/mihon/commit/d967fe5dcca9d7af1c06e92494721e7d9970c366
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "     */\n    private var loader: ChapterLoader? = null\n\n    /**\n     * The time the chapter was started reading\n     */\n",
+        "     */\n    private var loader: ChapterLoader? = null\n\n    /** The chapter of the page last selected, the only one that loads ahead. */\n    @Volatile\n    private var activeChapter: ReaderChapter? = null\n\n    /**\n     * The time the chapter was started reading\n     */\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "                    chapterCache,\n                    appScope,\n                    ::canLoadAhead,\n                    manga,\n                    source,\n                )\n",
+        "                    chapterCache,\n                    appScope,\n                    ::canLoadAhead,\n                    { it === activeChapter },\n                    manga,\n                    source,\n                )\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n        selectedChapter.pageLoader?.onPageSelected(page)\n\n        // Save last page read and mark as read if needed\n",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n        activeChapter = selectedChapter\n        selectedChapter.pageLoader?.onPageSelected(page)\n\n        // Save last page read and mark as read if needed\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/ChapterLoader.kt",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val manga: Manga,\n    private val source: Source,\n) {\n",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val isBeingRead: (ReaderChapter) -> Boolean,\n    private val manga: Manga,\n    private val source: Source,\n) {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/ChapterLoader.kt",
+        "                    is Format.Epub -> EpubPageLoader(format.file.epubReader(context))\n                }\n            }\n            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache, appScope, canLoadAhead)\n            source is StubSource -> error(context.stringResource(MR.strings.source_not_installed, source.toString()))\n            else -> error(context.stringResource(MR.strings.loader_not_implemented_error))\n        }\n",
+        "                    is Format.Epub -> EpubPageLoader(format.file.epubReader(context))\n                }\n            }\n            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache, appScope, canLoadAhead) {\n                isBeingRead(chapter)\n            }\n            source is StubSource -> error(context.stringResource(MR.strings.source_not_installed, source.toString()))\n            else -> error(context.stringResource(MR.strings.loader_not_implemented_error))\n        }\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n) : PageLoader() {\n\n    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)\n",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val isBeingRead: () -> Boolean,\n) : PageLoader() {\n\n    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "                it.loadByRollingChunked(selectedIndex, 1, 1)\n",
+        "                // Wait for explicit selection before loading ahead in this chapter.\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n                for (chunk in chunks) {\n                    val jobs = chunk.mapNotNull { page -> launchLoadOnce(page) }\n                    jobs.joinAll()\n                }\n",
+        "            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n                for (chunk in chunks) {\n                    // Left for another chapter, which gets the bandwidth\n                    if (!isBeingRead()) break\n                    val jobs = chunk.mapNotNull { page -> launchLoadOnce(page) }\n                    jobs.joinAll()\n                }\n")
+
+    # Compatible list-identity fixes from https://github.com/mihonapp/mihon/commit/e373188ca925b31d1cfe75d2a5697fab96ea135c
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/history/HistoryScreen.kt",
+        "    ) {\n        items(\n            items = history,\n            key = { \"history-${it.hashCode()}\" },\n            contentType = {\n                when (it) {\n                    is HistoryUiModel.Header -> \"header\"\n",
+        "    ) {\n        items(\n            items = history,\n            key = { it.key },\n            contentType = {\n                when (it) {\n                    is HistoryUiModel.Header -> \"header\"\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/history/HistoryScreen.kt",
+        "}\n\nsealed interface HistoryUiModel {\n    data class Header(val date: LocalDate) : HistoryUiModel\n    data class Item(val item: HistoryWithRelations) : HistoryUiModel\n}\n\n@PreviewLightDark\n",
+        "}\n\nsealed interface HistoryUiModel {\n    val key: String\n\n    data class Header(val date: LocalDate) : HistoryUiModel {\n        override val key: String get() = \"history-header-$date\"\n    }\n\n    data class Item(val item: HistoryWithRelations) : HistoryUiModel {\n        override val key: String get() = \"history-${item.id}\"\n    }\n}\n\n@PreviewLightDark\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsSearchScreen.kt",
+        "                    contentPadding = contentPadding,\n                    horizontalAlignment = Alignment.CenterHorizontally,\n                ) {\n                    items(\n                        items = it,\n                        key = { i -> i.hashCode() },\n                    ) { item ->\n                        Column(\n                            modifier = Modifier\n                                .fillMaxWidth()\n",
+        "                    contentPadding = contentPadding,\n                    horizontalAlignment = Alignment.CenterHorizontally,\n                ) {\n                    items(items = it) { item ->\n                        Column(\n                            modifier = Modifier\n                                .fillMaxWidth()\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/track/TrackerSearch.kt",
+        "                    ) {\n                        items(\n                            items = availableTracks,\n                            key = { it.hashCode() },\n                        ) {\n                            SearchResultItem(\n                                trackSearch = it,\n",
+        "                    ) {\n                        items(\n                            items = availableTracks,\n                            key = { it.remote_id },\n                        ) {\n                            SearchResultItem(\n                                trackSearch = it,\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/browse/extension/ExtensionsViewModel.kt",
+        "                .groupBy { it.lang }\n                .toSortedMap(LocaleHelper.comparator)\n                .map { (lang, exts) ->\n                    ExtensionUiModel.Header.Text(LocaleHelper.getSourceDisplayName(lang, context)) to\n                        exts.map(extensionMapper(downloads))\n                }\n            if (languagesWithExtensions.isNotEmpty()) {\n",
+        "                .groupBy { it.lang }\n                .toSortedMap(LocaleHelper.comparator)\n                .map { (lang, exts) ->\n                    ExtensionUiModel.Header.Text(lang, LocaleHelper.getSourceDisplayName(lang, context)) to\n                        exts.map(extensionMapper(downloads))\n                }\n            if (languagesWithExtensions.isNotEmpty()) {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/browse/extension/ExtensionsViewModel.kt",
+        "\nobject ExtensionUiModel {\n    sealed interface Header {\n        data class Resource(val textRes: StringResource) : Header\n        data class Text(val text: String) : Header\n    }\n\n    data class Item(\n        val extension: Extension,\n        val installStep: InstallStep,\n    )\n}\n",
+        "\nobject ExtensionUiModel {\n    sealed interface Header {\n        val key: String\n\n        data class Resource(val textRes: StringResource) : Header {\n            override val key: String get() = \"extensionHeader-${textRes.resourceId}\"\n        }\n\n        data class Text(val lang: String, val text: String) : Header {\n            override val key: String get() = \"extensionHeader-$lang\"\n        }\n    }\n\n    data class Item(\n        val extension: Extension,\n        val installStep: InstallStep,\n    ) {\n        val key: String\n            get() = when (extension) {\n                is Extension.NotLoaded -> \"extension-not-loaded-${extension.pkgName}\"\n                is Extension.Loaded -> \"extension-loaded-${extension.pkgName}\"\n                is Extension.Available -> \"extension-available-${extension.store.indexUrl}-${extension.pkgName}\"\n            }\n    }\n}\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/browse/source/globalsearch/SearchViewModel.kt",
+        "\n    private fun updateItem(source: Source, result: SearchItemResult) {\n        state.update { currentState ->\n            val newItems = currentState.items + (source to result)\n            currentState.copy(\n                items = newItems.toSortedMap(sortComparator(newItems)),\n            )\n",
+        "\n    private fun updateItem(source: Source, result: SearchItemResult) {\n        state.update { currentState ->\n            val key = currentState.items.keys.find { it.id == source.id } ?: return@update currentState\n            val newItems = currentState.items + (key to result)\n            currentState.copy(\n                items = newItems.toSortedMap(sortComparator(newItems)),\n            )\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/download/DownloadQueueViewModel.kt",
+        "    val state: StateFlow<List<DownloadQueueSection>> = downloadManager.queueState\n        .map { downloads ->\n            downloads\n                .groupBy { it.source }\n                .map { (source, downloads) -> DownloadQueueSection(source.id, source.name, downloads) }\n        }\n        .flowOn(Dispatchers.Default)\n        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())\n",
+        "    val state: StateFlow<List<DownloadQueueSection>> = downloadManager.queueState\n        .map { downloads ->\n            downloads\n                .groupBy { it.source.id }\n                .map { (id, downloads) -> DownloadQueueSection(id, downloads.first().source.name, downloads) }\n        }\n        .flowOn(Dispatchers.Default)\n        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())\n")
+    replace_once(upstream / "app/src/main/java/mihon/feature/upcoming/UpcomingScreenContent.kt",
+        "        }\n        items(\n            items = items,\n            key = { \"upcoming-${it.hashCode()}\" },\n            contentType = {\n                when (it) {\n                    is UpcomingUIModel.Header -> \"header\"\n",
+        "        }\n        items(\n            items = items,\n            key = { it.key },\n            contentType = {\n                when (it) {\n                    is UpcomingUIModel.Header -> \"header\"\n")
+    replace_once(upstream / "app/src/main/java/mihon/feature/upcoming/UpcomingScreenContent.kt",
+        "            FastScrollLazyColumn(state = listState) {\n                items(\n                    items = items,\n                    key = { \"upcoming-${it.hashCode()}\" },\n                    contentType = {\n                        when (it) {\n                            is UpcomingUIModel.Header -> \"header\"\n",
+        "            FastScrollLazyColumn(state = listState) {\n                items(\n                    items = items,\n                    key = { it.key },\n                    contentType = {\n                        when (it) {\n                            is UpcomingUIModel.Header -> \"header\"\n")
+    replace_once(upstream / "app/src/main/java/mihon/feature/upcoming/UpcomingUIModel.kt",
+        "import tachiyomi.domain.manga.model.Manga\n\nsealed interface UpcomingUIModel {\n    data class Header(val date: LocalDate, val mangaCount: Int) : UpcomingUIModel\n    data class Item(val manga: Manga) : UpcomingUIModel\n}\n",
+        "import tachiyomi.domain.manga.model.Manga\n\nsealed interface UpcomingUIModel {\n    val key: String\n\n    data class Header(val date: LocalDate, val mangaCount: Int) : UpcomingUIModel {\n        override val key: String get() = \"upcoming-header-$date\"\n    }\n\n    data class Item(val manga: Manga) : UpcomingUIModel {\n        override val key: String get() = \"upcoming-${manga.id}\"\n    }\n}\n")
+
+    # Remaining stable list keys and tracker de-duplication.
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionsScreen.kt",
+        "        state.items.forEach { (header, items) ->\n            item(\n                contentType = \"header\",\n                key = \"extensionHeader-${header.hashCode()}\",\n            ) {\n                when (header) {\n                    is ExtensionUiModel.Header.Resource -> {\n",
+        "        state.items.forEach { (header, items) ->\n            item(\n                contentType = \"header\",\n                key = header.key,\n            ) {\n                when (header) {\n                    is ExtensionUiModel.Header.Resource -> {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionsScreen.kt",
+        "            items(\n                items = items,\n                contentType = { \"item\" },\n                key = { item ->\n                    when (item.extension) {\n                        is Extension.NotLoaded -> \"extension-not-loaded-${item.hashCode()}\"\n                        is Extension.Loaded -> \"extension-loaded-${item.hashCode()}\"\n                        is Extension.Available -> \"extension-available-${item.hashCode()}\"\n                    }\n                },\n            ) { item ->\n                ExtensionItem(\n                    modifier = Modifier.animateItem(),\n",
+        "            items(\n                items = items,\n                contentType = { \"item\" },\n                key = { it.key },\n            ) { item ->\n                ExtensionItem(\n                    modifier = Modifier.animateItem(),\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/track/TrackInfoDialog.kt",
+        "val results = tracker.search(query)\n",
+        "val results = tracker.search(query).distinctBy { it.remote_id }\n")
+
+    # Stable-compatible activity handlers adapted from Mihon ad4e9ed.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import android.content.ClipData\n",
+        "import android.content.ActivityNotFoundException\nimport android.content.ClipData\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import androidx.appcompat.view.ContextThemeWrapper\n",
+        "import androidx.activity.result.ActivityResultLauncher\nimport androidx.appcompat.view.ContextThemeWrapper\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "import eu.kanade.domain.ui.model.ThemeMode\n",
+        "import dev.icerock.moko.resources.StringResource\nimport eu.kanade.domain.ui.model.ThemeMode\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "private fun Context.defaultBrowserPackageName(): String? {",
+        "fun Context.startActivityOrToast(intent: Intent, message: StringResource = MR.strings.no_app_found) {\n    toastIfNoActivity(message) { startActivity(intent) }\n}\n\nfun <I> ActivityResultLauncher<I>.launchOrToast(context: Context, input: I, message: StringResource = MR.strings.file_picker_error) {\n    context.toastIfNoActivity(message) { launch(input) }\n}\n\nprivate inline fun Context.toastIfNoActivity(message: StringResource, start: () -> Unit) {\n    try {\n        start()\n    } catch (e: ActivityNotFoundException) {\n        logcat(LogPriority.WARN, e)\n        toast(message)\n    } catch (e: SecurityException) {\n        logcat(LogPriority.WARN, e)\n        toast(message)\n    }\n}\n\nprivate fun Context.defaultBrowserPackageName(): String? {")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt",
+        "        startActivity(intent)\n    } catch (e: Exception) {\n        toast(e.message)\n    }\n}\n",
+        "        startActivityOrToast(intent)\n    } catch (e: Exception) {\n        toast(e.message)\n    }\n}\n")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/base/strings.xml",
+        "    <string name=\"file_picker_error\">No file picker app found</string>\n",
+        "    <string name=\"file_picker_error\">No file picker app found</string>\n    <string name=\"no_app_found\">No app found to open this</string>\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "            val intent = it.toUri().toShareIntent(this, type = \"text/plain\")\n            startActivity(intent)",
+        "            val intent = it.toUri().toShareIntent(this, type = \"text/plain\")\n            startActivityOrToast(intent)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt",
+        "        startActivity(intent)\n    }\n\n    private fun onCopyImageResult",
+        "        startActivityOrToast(intent)\n    }\n\n    private fun onCopyImageResult")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "EditCoverAction.EDIT -> getContent.launch(\"image/*\")",
+        "EditCoverAction.EDIT -> getContent.launchOrToast(context, \"image/*\")")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt",
+        "                context.startActivity(intent)\n            }\n        } catch (e: Exception)",
+        "                context.startActivityOrToast(intent)\n            }\n        } catch (e: Exception)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewViewModel.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewViewModel.kt",
+        "context.startActivity(url.toUri().toShareIntent(context, type = \"text/plain\"))",
+        "context.startActivityOrToast(url.toUri().toShareIntent(context, type = \"text/plain\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "chooseBackup.launch(arrayOf(\"*/*\"))",
+        "chooseBackup.launchOrToast(context, arrayOf(\"*/*\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "saveFileLauncher.launch(\"mihon_library.csv\")",
+        "saveFileLauncher.launchOrToast(context, \"mihon_library.csv\")")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt",
+        "pickStorageLocation.launch(null)",
+        "pickStorageLocation.launchOrToast(context, null)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/CreateBackupScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/CreateBackupScreen.kt",
+        "chooseBackupDir.launch(BackupCreator.getFilename())",
+        "chooseBackupDir.launchOrToast(context, BackupCreator.getFilename())")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/StorageStep.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/StorageStep.kt",
+        "pickStorageLocation.launch(null)",
+        "pickStorageLocation.launchOrToast(context, null)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.toast\n",
+        "import eu.kanade.tachiyomi.util.system.launchOrToast\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "                    context.startActivity(intent)\n                },",
+        "                    context.startActivityOrToast(intent)\n                },")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt",
+        "chooseColorProfile.launch(arrayOf(\"*/*\"))",
+        "chooseColorProfile.launchOrToast(context, arrayOf(\"*/*\"))")
+
+    # Remaining stable activity-handler call sites; installer permission flow is kept separate.
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionDetailsScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.copyToClipboard\n",
+        "import eu.kanade.tachiyomi.util.system.copyToClipboard\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionDetailsScreen.kt",
+        "context.startActivity(this)",
+        "context.startActivityOrToast(this)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/PermissionStep.kt",
+        "import eu.kanade.tachiyomi.util.system.telemetryIncluded\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.telemetryIncluded\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/PermissionStep.kt",
+        "context.startActivity(intent)",
+        "context.startActivityOrToast(intent, MR.strings.battery_optimization_setting_activity_not_found)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "context.startActivity(uri.toShareIntent(context))",
+        "context.startActivityOrToast(uri.toShareIntent(context))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "context.startActivity(uri.toShareIntent(context, fileMimeType))",
+        "context.startActivityOrToast(uri.toShareIntent(context, fileMimeType))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaCoverViewModel.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaCoverViewModel.kt",
+        "context.startActivity(uri.toShareIntent(context))",
+        "context.startActivityOrToast(uri.toShareIntent(context))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/CrashLogUtil.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/CrashLogUtil.kt",
+        "context.startActivity(uri.toShareIntent(context, \"text/plain\"))",
+        "context.startActivityOrToast(uri.toShareIntent(context, \"text/plain\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import android.content.res.Resources\n",
+        "import android.content.Context\nimport android.content.res.Resources\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import androidx.compose.runtime.CompositionLocalProvider\n",
+        "import androidx.compose.runtime.CompositionLocalProvider\nimport androidx.compose.runtime.remember\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import androidx.compose.ui.platform.ComposeView\n",
+        "import androidx.compose.ui.platform.ComposeView\nimport androidx.compose.ui.platform.LocalUriHandler\nimport androidx.compose.ui.platform.UriHandler\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import eu.kanade.presentation.theme.TachiyomiTheme\n",
+        "import eu.kanade.presentation.theme.TachiyomiTheme\nimport eu.kanade.tachiyomi.util.system.openInBrowser\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "                LocalMetroViewModelFactory provides appGraph.viewModelFactory,\n",
+        "                LocalMetroViewModelFactory provides appGraph.viewModelFactory,\n                LocalUriHandler provides remember { ToastingUriHandler(this) },\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "                LocalContentColor provides MaterialTheme.colorScheme.onBackground,\n            )",
+        "                LocalContentColor provides MaterialTheme.colorScheme.onBackground,\n                LocalUriHandler provides remember { ToastingUriHandler(context) },\n            )")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "fun View?.isVisibleOnScreen(): Boolean {",
+        "class ToastingUriHandler(private val context: Context) : UriHandler {\n    override fun openUri(uri: String) = context.openInBrowser(uri)\n}\n\nfun View?.isVisibleOnScreen(): Boolean {")
+
+    # Preserve private extensions and the hardened installer; protect the OS Settings handoff.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/extension/util/ExtensionInstaller.kt",
+        "import eu.kanade.tachiyomi.util.system.isPackageInstalled\n",
+        "import eu.kanade.tachiyomi.util.system.isPackageInstalled\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/extension/util/ExtensionInstaller.kt",
+        "            context.startActivity(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension",
+        "            context.startActivityOrToast(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
