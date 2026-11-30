@@ -141,6 +141,21 @@ jobs:
             }
             if (Test-Path -LiteralPath $qa) { Remove-Item -LiteralPath $qa -Recurse -Force }
           }
+      - name: Stage versioned Compose archive and checksum after packaged acceptance
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/windows-version.txt -Raw).Trim()
+          $name = "MihonNooir-Compose-Windows-$version-x64.zip"
+          Copy-Item -LiteralPath MihonNooir-Compose-Windows-Preview.zip -Destination $name
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $name).Hash.ToLowerInvariant()
+          "$sha  $name" | Set-Content -Encoding ascii SHA256SUMS-compose-windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihonnooir-compose-versioned-candidate
+          path: |
+            MihonNooir-Compose-Windows-*-x64.zip
+            SHA256SUMS-compose-windows.txt
+          if-no-files-found: error
       - name: Retain native Windows packaged launcher evidence
         if: always()
         uses: actions/upload-artifact@v4
