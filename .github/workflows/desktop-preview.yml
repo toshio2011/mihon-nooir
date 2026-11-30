@@ -62,7 +62,18 @@ jobs:
           set -euo pipefail
           # Combined QA is intentionally based on the reviewed Android+Windows candidate.
           # Retain the independent historical public-release source check.
-          if [[ "${GITHUB_HEAD_REF:-}" == "qa/combined-release-acceptance-20261130" ]]; then
+          if [[ "${GITHUB_HEAD_REF:-}" == "release-candidate/combined-v1.0.21-20261130" ]]; then
+            candidate=d68578d70ee8d5173807be8ea4bb9561bbd0cb81
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(git show "$candidate:config/version.txt")" = '1.0.20'
+            test "$(cat config/version.txt)" = '1.0.21'
+            test "$(cat desktop/windows-version.txt)" = '1.0.21'
+            git diff --exit-code "$candidate" HEAD -- overlay/ tools/ .github/scripts/ config/mihon-upstream.sha .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(config/version\.txt|desktop/windows-version\.txt|desktop/ui/DesktopWindowsUpdates\.kt|desktop/compose-preview/build\.gradle\.kts|desktop/windows/verify-installed-data\.ps1|docs/releases/v1\.0\.21\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected version candidate changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: reviewed application snapshot preserved; only explicit v1.0.21 metadata and acceptance wiring allowed'
+          elif [[ "${GITHUB_HEAD_REF:-}" == "qa/combined-release-acceptance-20261130" ]]; then
             released=72baf818aa4d26b5d33cffae8259200913a3a781
             historical=9b0be79fb715798fdbb07be64b363750cea2a120
             candidate=0c04f1e5a83b705735742a4f235ed216d4e4f59e
@@ -602,7 +613,7 @@ jobs:
   live-web-acceptance:
     # Explicit, same-repository development test only. Never run on forks,
     # arbitrary input URLs, routine PRs or the public release workflow.
-    if: github.event_name == 'pull_request' && (github.head_ref == 'desktop/live-web-acceptance-20261125' || github.head_ref == 'desktop/final-acceptance-20261126' || github.head_ref == 'qa/combined-release-acceptance-20261130') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && (github.head_ref == 'desktop/live-web-acceptance-20261125' || github.head_ref == 'desktop/final-acceptance-20261126' || github.head_ref == 'qa/combined-release-acceptance-20261130' || github.head_ref == 'release-candidate/combined-v1.0.21-20261130') && github.event.pull_request.head.repo.full_name == github.repository
     needs: build-jvm
     runs-on: ubuntu-latest
     timeout-minutes: 10
