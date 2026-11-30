@@ -96,7 +96,7 @@ internal object NooirSelfUpdate {
     fun download(context: Context, link: String, file: File, progress: (Int) -> Unit) {
         require(Build.VERSION.SDK_INT >= 28) { "Use the official release page on older Android" }
         val expected = expectedHash(link)
-        val temp = File.createTempFile("nooir-update-", ".part", context.cacheDir)
+        val temp = File.createTempFile("nooir-update-", ".apk", context.cacheDir)
         try {
             request(link) { c ->
                 val total = c.contentLengthLong
