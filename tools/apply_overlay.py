@@ -148,6 +148,17 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "import tachiyomi.domain.manga.model.Manga\n\nsealed interface UpcomingUIModel {\n    data class Header(val date: LocalDate, val mangaCount: Int) : UpcomingUIModel\n    data class Item(val manga: Manga) : UpcomingUIModel\n}\n",
         "import tachiyomi.domain.manga.model.Manga\n\nsealed interface UpcomingUIModel {\n    val key: String\n\n    data class Header(val date: LocalDate, val mangaCount: Int) : UpcomingUIModel {\n        override val key: String get() = \"upcoming-header-$date\"\n    }\n\n    data class Item(val manga: Manga) : UpcomingUIModel {\n        override val key: String get() = \"upcoming-${manga.id}\"\n    }\n}\n")
 
+    # Remaining stable list keys and tracker de-duplication.
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionsScreen.kt",
+        "        state.items.forEach { (header, items) ->\n            item(\n                contentType = \"header\",\n                key = \"extensionHeader-${header.hashCode()}\",\n            ) {\n                when (header) {\n                    is ExtensionUiModel.Header.Resource -> {\n",
+        "        state.items.forEach { (header, items) ->\n            item(\n                contentType = \"header\",\n                key = header.key,\n            ) {\n                when (header) {\n                    is ExtensionUiModel.Header.Resource -> {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionsScreen.kt",
+        "            items(\n                items = items,\n                contentType = { \"item\" },\n                key = { item ->\n                    when (item.extension) {\n                        is Extension.NotLoaded -> \"extension-not-loaded-${item.hashCode()}\"\n                        is Extension.Loaded -> \"extension-loaded-${item.hashCode()}\"\n                        is Extension.Available -> \"extension-available-${item.hashCode()}\"\n                    }\n                },\n            ) { item ->\n                ExtensionItem(\n                    modifier = Modifier.animateItem(),\n",
+        "            items(\n                items = items,\n                contentType = { \"item\" },\n                key = { it.key },\n            ) { item ->\n                ExtensionItem(\n                    modifier = Modifier.animateItem(),\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/track/TrackInfoDialog.kt",
+        "val results = tracker.search(query)\n",
+        "val results = tracker.search(query).distinctBy { it.remote_id }\n")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
