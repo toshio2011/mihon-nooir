@@ -570,6 +570,10 @@ private fun Library(client: SuwayomiClient) {
     var offset by remember { mutableStateOf(0) }
     var revision by remember { mutableStateOf(0) }
     var search by remember { mutableStateOf("") }
+    var submittedSearch by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("Library order") }
+    var unreadOnly by remember { mutableStateOf(false) }
+    var allResults by remember { mutableStateOf<Result<List<SuwayomiMangaCard>>?>(null) }
     var categories by remember { mutableStateOf<List<SuwayomiCategory>>(emptyList()) }
     var categoryId by remember { mutableStateOf<Int?>(null) }
     var categoryError by remember { mutableStateOf(false) }
@@ -584,12 +588,33 @@ private fun Library(client: SuwayomiClient) {
         error = false
         request { client.library(offset, 100, categoryId) }.fold({ page = it }, { error = true })
     }
+    LaunchedEffect(client,categoryId,revision,submittedSearch) {
+        allResults=null
+        if(submittedSearch.isNotBlank()){
+            val matches=linkedMapOf<Int,SuwayomiMangaCard>()
+            var next=0
+            var failure:Throwable?=null
+            while(true){
+                val fetched=request{client.library(next,100,categoryId)}
+                val batch=fetched.getOrNull()
+                if(batch==null){failure=fetched.exceptionOrNull()?:IllegalStateException("Library search failed");break}
+                batch.mangas.filter{it.title.contains(submittedSearch,true)||it.author?.contains(submittedSearch,true)==true}
+                    .forEach{matches[it.id]=it}
+                next+=batch.mangas.size
+                if(next>=batch.totalCount)break
+                if(batch.mangas.isEmpty()||next>=5000){failure=IllegalStateException("Library search limit reached");break}
+            }
+            allResults=if(failure==null)Result.success(matches.values.toList()) else Result.failure(failure)
+        }
+    }
     val card = selected
     if (card != null) Details(client, card) { selected = null }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Library", style = MaterialTheme.typography.headlineMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(search, { search = it }, label = { Text("Filter this page") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(search, { search = it.take(200);if(it.isBlank())submittedSearch="" }, label = { Text("Search library title or author") }, singleLine = true, modifier = Modifier.weight(1f))
+            Button(onClick={submittedSearch=search.trim();offset=0;revision++},enabled=search.isNotBlank()){Text("Search all")}
+            if(submittedSearch.isNotBlank())TextButton(onClick={search="";submittedSearch=""}){Text("Clear")}
             OutlinedButton(onClick = { revision++ }) { Text("Refresh") }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,6 +623,11 @@ private fun Library(client: SuwayomiClient) {
                 FilterChip(selected = categoryId == category.id, onClick = { categoryId = category.id; offset = 0 }, label = { Text(category.name) })
             }
         }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ExportChoice(sort,listOf("Library order","Title A–Z","Title Z–A","Most unread"),true){sort=it}
+            FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("Unread only")})
+            if(submittedSearch.isBlank())Text("Sort/filter current page",style=MaterialTheme.typography.labelSmall)
+        }
         if (categoryError) Text("Categories unavailable; refresh to retry.", style = MaterialTheme.typography.labelSmall)
         val current = page
         when {
@@ -605,11 +635,23 @@ private fun Library(client: SuwayomiClient) {
                 Text("Can't connect to your local Suwayomi. Start it in the existing desktop preview, then refresh.", color = MaterialTheme.colorScheme.error)
                 Button(onClick = { revision++ }) { Text("Retry") }
             }
-            current == null -> CircularProgressIndicator()
+            current == null || (submittedSearch.isNotBlank()&&allResults==null) -> CircularProgressIndicator()
+            submittedSearch.isNotBlank()&&allResults?.isFailure==true -> {
+                Text("Could not finish library search (maximum 5,000 titles). Try a category or refresh.",color=MaterialTheme.colorScheme.error)
+                Button(onClick={revision++}){Text("Retry")}
+            }
             else -> {
                 Text("${current.totalCount} library titles")
-                val cards = current.mangas.filter { it.title.contains(search, ignoreCase = true) }
-                if (cards.isEmpty()) Text("No titles on this page")
+                val sourceCards=if(submittedSearch.isNotBlank())allResults?.getOrNull().orEmpty() else current.mangas
+                val filtered=sourceCards.filter{!unreadOnly||(it.unreadCount?:0)>0}
+                val cards=when(sort){
+                    "Title A–Z"->filtered.sortedWith(compareBy<SuwayomiMangaCard>{it.title.lowercase()}.thenBy{it.id})
+                    "Title Z–A"->filtered.sortedWith(compareByDescending<SuwayomiMangaCard>{it.title.lowercase()}.thenBy{it.id})
+                    "Most unread"->filtered.sortedWith(compareByDescending<SuwayomiMangaCard>{it.unreadCount?:0}.thenBy{it.title.lowercase()})
+                    else->filtered
+                }
+                if(submittedSearch.isNotBlank())Text("${cards.size} matching titles")
+                if (cards.isEmpty()) Text("No matching titles")
                 LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(cards, key = { it.id }) { item ->
@@ -626,7 +668,7 @@ private fun Library(client: SuwayomiClient) {
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if(submittedSearch.isBlank())Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { offset = maxOf(0, offset - 100) }, enabled = offset > 0) { Text("Previous") }
                     Text("Page ${offset / 100 + 1}")
                     TextButton(onClick = { offset += 100 }, enabled = offset + 100 < current.totalCount) { Text("Next") }
