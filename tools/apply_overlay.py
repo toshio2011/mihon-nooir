@@ -18,6 +18,20 @@ for source in (root / "overlay").rglob("*.kt"):
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
 
+# Reviewed Mihon upstream backports, kept on the pinned stable checkout.
+# Synthetic integration anchor fixture does not contain the upstream source-api tree.
+if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/HttpSource.kt").is_file():
+    # https://github.com/mihonapp/mihon/commit/0cbc0f1713dd64ef542cc9f2f7dbd6c7cca86c2f
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "import androidx.compose.ui.unit.dp\nimport kotlinx.coroutines.flow.collectLatest\nimport kotlinx.coroutines.flow.distinctUntilChanged\nimport kotlinx.coroutines.flow.map\nimport kotlinx.coroutines.launch\nimport tachiyomi.presentation.core.components.material.padding\nimport tachiyomi.presentation.core.util.clearFocusOnSoftKeyboardHide\n",
+        "import androidx.compose.ui.unit.dp\nimport kotlinx.coroutines.flow.collectLatest\nimport kotlinx.coroutines.flow.distinctUntilChanged\nimport kotlinx.coroutines.flow.mapNotNull\nimport kotlinx.coroutines.launch\nimport tachiyomi.presentation.core.components.material.padding\nimport tachiyomi.presentation.core.util.clearFocusOnSoftKeyboardHide\n")
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "\n    LaunchedEffect(lazyListState, onSelectionChanged) {\n        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }\n            .map { calculateSnappedItemIndex(lazyListState) }\n            .distinctUntilChanged()\n            .collectLatest {\n                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)\n",
+        "\n    LaunchedEffect(lazyListState, onSelectionChanged) {\n        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }\n            .mapNotNull { calculateSnappedItemIndex(lazyListState) }\n            .distinctUntilChanged()\n            .collectLatest {\n                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)\n")
+    replace_once(upstream / "presentation-core/src/main/java/tachiyomi/presentation/core/components/WheelPicker.kt",
+        "    }\n}\n\nprivate fun calculateSnappedItemIndex(lazyListState: LazyListState): Int {\n    return lazyListState.layoutInfo.visibleItemsInfo\n        .maxBy { calculateAnimatedAlpha(lazyListState, it.index) }\n        .index\n}\n\nobject WheelPickerDefaults {\n",
+        "    }\n}\n\nprivate fun calculateSnappedItemIndex(lazyListState: LazyListState): Int? {\n    return lazyListState.layoutInfo.visibleItemsInfo\n        .maxByOrNull { calculateAnimatedAlpha(lazyListState, it.index) }\n        ?.index\n}\n\nobject WheelPickerDefaults {\n")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
