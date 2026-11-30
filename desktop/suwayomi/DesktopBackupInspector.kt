@@ -111,6 +111,9 @@ object DesktopBackupInspector {
         }
         // Unknown or ambiguous encodings are not silently changed.
         if(categorySpans.size!=1||zeroOrderCategories!=1||hasZeroMembership)return raw
+        // A default-only export may contain unrecognized server metadata; retain it verbatim.
+        if(original.mangas==0 && original.categories==1 && original.sources.isEmpty() &&
+            original.stores.isEmpty() && original.preferences==0 && original.sourcePreferences==0)return raw
         val (start,end)=categorySpans.single()
         val output=java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(output).use{zip->
