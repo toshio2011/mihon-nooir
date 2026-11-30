@@ -81,8 +81,9 @@ def verify(d,draft):
     assert len(d["assets"])==22 and {a["name"] for a in d["assets"]}==set(assets)
     for a in d["assets"]:
         assert all(a[k]==v for k,v in assets[a["name"]].items()),a["name"]
-draft=json.loads(gh("release","view",tag,"--repo",repo,"--json","databaseId"))
-release_id=draft["databaseId"]
+drafts=[r for page in json.loads(gh("api","--paginate","--slurp",f"repos/{repo}/releases?per_page=100")) for r in page if r["tag_name"]==tag]
+assert len(drafts)==1 and drafts[0]["draft"]
+release_id=drafts[0]["id"]
 verify(api("releases/"+str(release_id)),True)
 # Verify bytes via GitHub's authenticated SHA-256 asset digests before public visibility.
 print("PASS: all 22 draft release asset SHA-256 digests and sizes match exact accepted packages",flush=True)

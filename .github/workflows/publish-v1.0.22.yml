@@ -13,7 +13,7 @@ jobs:
   promote:
     if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release/v1.0.22-publish-20261130'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 70
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -33,5 +33,12 @@ jobs:
           git merge-base --is-ancestor 31e42072da8f4953bdb9dff7f8fe8331196eb5dd d9ac406fba339416db59b32cd8161c290bdf4181
           git diff --exit-code 31e42072da8f4953bdb9dff7f8fe8331196eb5dd d9ac406fba339416db59b32cd8161c290bdf4181 -- . ':!.github/workflows/verify-v1.0.22-updaters-signing.yml' ':!.github/scripts/verify-v1.0.22-updaters-upgrade.sh'
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 'c1100b219d862d8472334ca09d6de51387bda804'
+      - name: Wait for the exact signed Android upgrade gate
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run watch 46370667856 --repo "$GH_REPO" --exit-status --interval 20
+          test "$(gh api "repos/$GH_REPO/actions/runs/46370667856" --jq .conclusion)" = success
       - name: Promote accepted signed Android and all native desktop assets
         run: python3 .github/scripts/promote-v1.0.22.py
