@@ -193,7 +193,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                         when(mode) {
                             LocalConversionMode.MANGA, LocalConversionMode.EPUB_IMAGES ->
-                                { MangaPreferenceActions(options,!busy,defaults.warning,{mangaDefaults=it}) { options = it }; ComposeMangaSettings(options,format,!busy) { options = it }; ComposeLiveSample(device.id,format,options,!busy,localInput=source.takeIf{mode==LocalConversionMode.MANGA}) }
+                                { MangaPreferenceActions(options,!busy,defaults.warning,{mangaDefaults=it}) { options = it }; ComposeMangaSettings(options,format,!busy) { options = it }; ComposeLiveSample(device.id,format,options,!busy,localInput=source.takeIf{mode==LocalConversionMode.MANGA},allowedFormat={mode.accepts(it) && it!=ExportFormat.AUTO}){id,f,o-> if(device.id!=id||format!=f)outputText="";device=NooirDeviceProfiles.forId(id);format=f;options=o} }
                             LocalConversionMode.EPUB_TEXT -> {
                                 ComposeTypographySettings(typography,!busy) { typography = it }
                                 ComposeRenderingSettings(options,!busy) { options = it }

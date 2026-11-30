@@ -1,6 +1,12 @@
 package dev.nooir.desktop.compose
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.rememberDialogState
+import androidx.compose.ui.window.WindowPosition
+import dev.nooir.bridge.NooirDeviceProfiles
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,13 +47,61 @@ internal fun selectedChapterPreviewPage(client:SuwayomiClient, manifest:Suwayomi
 
 @Composable
 internal fun ComposeLiveSample(device:String,format:ExportFormat,options:MangaConversionOptions,enabled:Boolean,
-    localInput:File?=null,client:SuwayomiClient?=null,mangaId:Int?=null,chapters:List<SuwayomiChapter> = emptyList()) {
+    localInput:File?=null,client:SuwayomiClient?=null,mangaId:Int?=null,chapters:List<SuwayomiChapter> = emptyList(),
+    allowedFormat:(ExportFormat)->Boolean={it!=ExportFormat.AUTO},
+    apply:(String,ExportFormat,MangaConversionOptions)->Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick={open=true},enabled=enabled){Text("Live conversion preview")}
+    if(open){
+        var draftDevice by remember { mutableStateOf(NooirDeviceProfiles.forId(device)) }
+        var draftFormat by remember { mutableStateOf(format) }
+        var draftOptions by remember { mutableStateOf(options) }
+        val compatible=ExportFormat.entries.filter { allowedFormat(it) && draftDevice.accepts(it) }
+        DialogWindow(onCloseRequest={open=false},title="Live Preview & Adjust",
+            state=rememberDialogState(position=WindowPosition(Alignment.Center),width=1120.dp,height=760.dp),resizable=true) {
+            Surface(Modifier.fillMaxSize()){
+                Column(Modifier.fillMaxSize().padding(12.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("Live Preview & Adjust",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
+                        TextButton(onClick={open=false}){Text("Cancel")}
+                        Button(enabled=draftFormat in compatible,onClick={
+                            apply(draftDevice.id,draftFormat,draftOptions);open=false
+                        }){Text("Apply settings")}
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                            verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            ComposeDeviceChoice(draftDevice,true){d->
+                                draftDevice=d
+                                if(!d.accepts(draftFormat)||!allowedFormat(draftFormat))
+                                    ExportFormat.entries.firstOrNull{allowedFormat(it)&&d.accepts(it)}?.let{draftFormat=it}
+                            }
+                            Text("Output format")
+                            ExportChoice(draftFormat.name,compatible.map{it.name},compatible.isNotEmpty()){draftFormat=ExportFormat.valueOf(it)}
+                            ComposeMangaSettings(draftOptions,draftFormat,true){draftOptions=it}
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            if(draftFormat in compatible)
+                                ComposePreviewPages(draftDevice.id,draftFormat,draftOptions,true,localInput,client,mangaId,chapters)
+                            else Text("Choose a compatible output format.")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposePreviewPages(device:String,format:ExportFormat,options:MangaConversionOptions,enabled:Boolean,
+    localInput:File?,client:SuwayomiClient?,mangaId:Int?,chapters:List<SuwayomiChapter>) {
     val remote = client!=null && mangaId!=null && chapters.isNotEmpty()
     val chapterIds=chapters.map{it.id}
     var chapterIndex by remember(mangaId,chapterIds){mutableIntStateOf(0)}
     val chapter=chapters.getOrNull(chapterIndex)
     var file by remember(localInput,mangaId,chapterIds){mutableStateOf<File?>(null)}
-    var useInput by remember(localInput,mangaId,chapterIds){mutableStateOf(false)}
+    var useInput by remember(localInput,mangaId,chapterIds){mutableStateOf(localInput!=null || remote)}
     var first by remember{mutableStateOf(false)}
     var revision by remember{mutableIntStateOf(0)}
     var sourceIndex by remember(localInput,mangaId,chapter?.id){mutableIntStateOf(0)}
@@ -87,7 +141,8 @@ internal fun ComposeLiveSample(device:String,format:ExportFormat,options:MangaCo
         catch(e:Exception){readError=true}
     }
     val picked=sample
-    var result by remember(picked,device,format,options,first,automatic){mutableStateOf<NooirDesktopCli.SamplePreview?>(null)}
+    var result by remember(picked){mutableStateOf<NooirDesktopCli.SamplePreview?>(null)}
+    var rendering by remember(picked,device,format,options,first,automatic){mutableStateOf(true)}
     var error by remember(picked,device,format,options,first,automatic){mutableStateOf(false)}
     var index by remember(picked,device,format,options,first,automatic){mutableIntStateOf(0)}
     LaunchedEffect(picked,device,format,options,first,automatic,enabled) {
@@ -103,9 +158,9 @@ internal fun ComposeLiveSample(device:String,format:ExportFormat,options:MangaCo
             }
         } catch(e:CancellationException){throw e}
         catch(e:Exception){error=true}
+        finally { rendering=false }
     }
-    HorizontalDivider()
-    Text("Live conversion preview",style=MaterialTheme.typography.titleMedium)
+    Text("Preview selected manga",style=MaterialTheme.typography.titleMedium)
     if(remote || localInput!=null){
         Text("Preview pages from your selected manga. Changes to conversion settings update the rendered screens.",style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -154,23 +209,39 @@ internal fun ComposeLiveSample(device:String,format:ExportFormat,options:MangaCo
         }else if(!automatic)ConversionToggle("Treat as chapter first page",first,enabled){first=it}
         val data=result
         if(error || readError || manifestError) Text("Could not load or render this page. Check the selected input or source connection, then refresh preview.",color=MaterialTheme.colorScheme.error)
-        else if(data==null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else {
-            var bitmap by remember(data,index){mutableStateOf<ImageBitmap?>(null)}
-            LaunchedEffect(data,index){
+            if(rendering || data==null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val safeIndex=index.coerceIn(0,(data?.frames?.lastIndex ?: 0).coerceAtLeast(0))
+            var original by remember(picked){mutableStateOf<ImageBitmap?>(null)}
+            LaunchedEffect(picked){original=withContext(Dispatchers.IO){runCatching{picked?.let{decodeReaderPage(it.bytes)}}.getOrNull()}}
+            var bitmap by remember(data,safeIndex){mutableStateOf<ImageBitmap?>(null)}
+            LaunchedEffect(data,safeIndex){
                 bitmap=withContext(Dispatchers.IO){
-                    data.frames[index].inputStream().use{ImageIO.read(it)}?.let{img->
+                    data?.frames?.getOrNull(safeIndex)?.inputStream()?.use{ImageIO.read(it)}?.let{img->
                         try{img.toComposeImageBitmap()}finally{img.flush()}
                     }
                 }
             }
-            bitmap?.let{Image(it,contentDescription="Rendered sample frame",modifier=Modifier.fillMaxWidth().height(260.dp),contentScale=ContentScale.Fit)}
-            Row(verticalAlignment=Alignment.CenterVertically){
-                TextButton(onClick={index--},enabled=index>0){Text("Previous screen")}
-                Text((index+1).toString()+" / "+data.frames.size+(if(data.truncated)"+" else ""))
-                TextButton(onClick={index++},enabled=index+1<data.frames.size){Text("Next screen")}
+            Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.weight(1f).fillMaxHeight()){
+                    Text("Original page",style=MaterialTheme.typography.titleSmall)
+                    Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                        original?.let{ZoomableMangaImage(it,"Original page",Modifier.fillMaxSize())}
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()){
+                    Text("Converted screen",style=MaterialTheme.typography.titleSmall)
+                    Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                        bitmap?.let{ZoomableMangaImage(it,"Rendered conversion screen",Modifier.fillMaxSize())}
+                    }
+                }
             }
-            if(data.truncated) Text("Preview is limited to the first 12 frames or 24 MiB. Export is not subject to this preview limit.",style=MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={index=safeIndex-1},enabled=safeIndex>0&&!rendering){Text("Previous screen")}
+                Text(if(data==null)"Rendering…" else (safeIndex+1).toString()+" / "+data.frames.size+(if(data.truncated)"+" else ""))
+                TextButton(onClick={index=safeIndex+1},enabled=data!=null&&safeIndex+1<data.frames.size&&!rendering){Text("Next screen")}
+            }
+            if(data?.truncated==true) Text("Preview is limited to the first 12 frames or 24 MiB. Export is not subject to this preview limit.",style=MaterialTheme.typography.bodySmall)
         }
     }
 }

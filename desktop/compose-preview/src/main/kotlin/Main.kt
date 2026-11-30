@@ -1,6 +1,13 @@
 package dev.nooir.desktop.compose
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -96,7 +103,7 @@ private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Mod
 // publish into the next chapter or page. Do not silently mutate progress.
 private val pageSlots = Semaphore(1)
 
-private fun decodeReaderPage(bytes: ByteArray): ImageBitmap {
+internal fun decodeReaderPage(bytes: ByteArray): ImageBitmap {
     val input = ImageIO.createImageInputStream(ByteArrayInputStream(bytes))
         ?: error("Unable to read page image")
     return input.use { stream ->
@@ -187,8 +194,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                         Text("Unable to display this page.")
                         Button(onClick = { pageRevision++ }) { Text("Retry page") }
                     }
-                    else -> Image(rendered.getOrThrow(), contentDescription = "Page " + (page + 1),
-                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + (page + 1),Modifier.fillMaxSize())
                 }
             }
             Box(Modifier.fillMaxWidth()) {
@@ -770,4 +776,39 @@ fun main() = application {
         }
     }
 }
+}
+
+
+/** View-only zoom: never alters conversion output, source bytes or reading position. */
+@Composable
+internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier) {
+    var scale by remember(image){mutableStateOf(1f)}
+    var offset by remember(image){mutableStateOf(Offset.Zero)}
+    var viewport by remember{mutableStateOf(IntSize.Zero)}
+    fun clamp(p:Offset,z:Float):Offset {
+        if(z<=1f)return Offset.Zero
+        val fit=minOf(viewport.width.toFloat()/image.width,viewport.height.toFloat()/image.height)
+        val x=((image.width*fit*z-viewport.width)/2).coerceAtLeast(0f)
+        val y=((image.height*fit*z-viewport.height)/2).coerceAtLeast(0f)
+        return Offset(p.x.coerceIn(-x,x),p.y.coerceIn(-y,y))
+    }
+    fun zoom(z:Float){scale=z.coerceIn(1f,4f);offset=clamp(offset,scale)}
+    Box(modifier.clipToBounds().onSizeChanged{viewport=it;offset=clamp(offset,scale)},contentAlignment=Alignment.Center){
+        Image(image,contentDescription=description,contentScale=ContentScale.Fit,
+            modifier=Modifier.fillMaxSize()
+                .pointerInput(image){detectTapGestures(onDoubleTap={zoom(if(scale>1f)1f else 2f)})}
+                .pointerInput(image){detectDragGestures{change,amount->
+                    if(scale>1f){change.consume();offset=clamp(offset+amount,scale)}
+                }}
+                .graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
+        Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
+            Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.small){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick={zoom(scale-.25f)},enabled=scale>1f){Text("−")}
+                    TextButton(onClick={zoom(1f)}){Text(if(scale==1f)"Fit" else "${(scale*100).toInt()}%")}
+                    TextButton(onClick={zoom(scale+.25f)},enabled=scale<4f){Text("+")}
+                }
+            }
+        }
+    }
 }

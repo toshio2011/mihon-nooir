@@ -119,7 +119,10 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                         Text("Keeps resolution and layout; chooses smaller images only when quality checks pass.",style=MaterialTheme.typography.bodySmall)
                     }
                 }
-                ComposeLiveSample(device.id,format,options,!busy,client=client,mangaId=card.id,chapters=chapters)
+                ComposeLiveSample(device.id,format,options,!busy,client=client,mangaId=card.id,chapters=chapters){id,f,o->
+                    if(device.id!=id||format!=f)outputText=""
+                    device=NooirDeviceProfiles.forId(id);format=f;options=o
+                }
                 if (missing > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(allowDownload, { allowDownload = it }, enabled = !busy)
                     Text("Download selected missing chapters")
