@@ -71,6 +71,9 @@ jobs:
         run: python3 tools/apply_overlay.py upstream
       - name: Remove Android-wide installation capabilities
         run: python3 tools/secure_android_installers.py upstream
+      - name: Enable explicitly scoped self-update QA
+        if: github.head_ref == 'qa/self-update-android-20261130'
+        run: python3 tools/enable_self_update_qa.py upstream
       - name: Verify onboarding does not call package-install permission API
         shell: bash
         run: |
@@ -138,7 +141,12 @@ jobs:
               fi
             done
             perms=$("$tools_dir/aapt" dump permissions "$apk")
-            for permission in REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION; do
+            denied="REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+            if [[ "${GITHUB_HEAD_REF:-}" == 'qa/self-update-android-20261130' ]]; then
+              grep -Fq 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$perms"
+              denied="REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+            fi
+            for permission in $denied; do
               if grep -Fq "android.permission.$permission" <<< "$perms"; then
                 echo "Unexpected Android package management permission: $permission"
                 exit 1
