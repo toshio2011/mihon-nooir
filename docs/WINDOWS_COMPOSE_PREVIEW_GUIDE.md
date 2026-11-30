@@ -1,8 +1,8 @@
 # MihonNooir — Windows user guide
 
-> **Development preview:** App display version 1.0.21-preview; Windows package version 1.0.21. No official Windows release has been published. Keep your existing app and original backups.
+> **Development preview:** App display version 1.0.21-preview; Windows package version 1.0.21. Public unsigned Windows x64 portable preview. Keep your existing app and original backups.
 
-[Download the tested v1.0.21 Windows candidate and checksum](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365/artifacts/15345767239) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
+[Download Windows v1.0.21 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/MihonNooir-Compose-Windows-1.0.21-x64.zip) · [SHA-256 checksum](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS-compose-windows.txt) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
 
 The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The reviewed PNGs are embedded directly below; the archive is optional. GitHub login and artifact retention apply.
 
@@ -12,7 +12,7 @@ The screenshot ZIP contains the real application captures referenced beside each
 
 ## 1. Download and launch
 
-Extract the ZIP (and the inner ZIP if present), then open the application folder and run **MihonNooir-Compose-Preview.exe**. Keep the UI runtime and backend-java folders together. No separate Java installation is intended. This is an unsigned portable test build, not an installer or in-place upgrade.
+Extract the ZIP (and the inner ZIP if present), then open the application folder and run **MihonNooir-Compose-Preview.exe**. Keep the UI runtime and backend-java folders together. No separate Java installation is intended. This is an unsigned portable preview, not an installer or in-place upgrade.
 
 To test with a separate data folder, open PowerShell in the extracted application folder:
 
@@ -27,7 +27,7 @@ On first launch, choose **Set up MihonNooir**, then explicitly approve the pinne
 
 ### Update MihonNooir
 
-In the Windows x64 Compose updater candidate, open **More → Check for updates**. This checks newer official combined release tags for a matching Compose package and its checksum; legacy Swing packages and Android APKs are not offered.
+In the Windows x64 Compose preview, open **More → Check for updates**. This checks newer official combined release tags for a matching Compose package and its checksum; legacy Swing packages and Android APKs are not offered.
 
 1. Select **Check for updates** in the dialog.
 2. If a compatible update is found, select **Download update** and choose a folder. An existing ZIP is never overwritten.
@@ -37,7 +37,7 @@ In the Windows x64 Compose updater candidate, open **More → Check for updates*
 
 The old application folder is not replaced and no new executable is launched automatically. If verification fails, retry the download or use **Release page**. The Windows preview is unsigned; SHA-256 verifies the archive against the official release checksum but is not an Authenticode signature.
 
-No compatible official Windows release has been published yet, so a public release-to-release download cannot currently be demonstrated. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. Updater-specific UI captures and physical user-library acceptance remain pending.
+v1.0.21 is the first public Windows Compose preview; a newer compatible public release is required to demonstrate release-to-release updating. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. Updater-specific UI captures and physical user-library acceptance remain pending.
 
 ## 2. Restore your library and extensions
 

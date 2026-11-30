@@ -1,0 +1,105 @@
+name: Publish owner-approved MihonNooir v1.0.21 combined release
+on:
+  push:
+    branches: [release/v1.0.21-publish-20261130]
+    paths:
+      - '.github/workflows/publish-v1.0.21.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mihonnooir-v1.0.21-official-publish
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release/v1.0.21-publish-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RC: 3954295f8db55e30434e2048f8dea4e180925333
+      SIGNED: e8b4d7b110c3ca2b25f6cf5625984f90f5eb32fe
+      MAIN_BASE: 9b0be79fb715798fdbb07be64b363750cea2a120
+      TAG: v1.0.21
+      A_RUN: '46353290716'
+      A_ID: '15347781954'
+      A_DIGEST: '9d3035a767dc99c9e9f1131d19b2cb2a63d1b861c1ddc060411639b70dd61f0c'
+      W_RUN: '46353133877'
+      W_ID: '15347750527'
+      W_DIGEST: 'ba12ce5dba2bede2f1781cdac0b07aeb89fc96033d07dc32036933ab3cc3e358'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify source freeze and exact successful runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat config/version.txt)" = '1.0.21'
+          test "$(cat desktop/windows-version.txt)" = '1.0.21'
+          git merge-base --is-ancestor "$RC" HEAD
+          git diff --exit-code "$RC" HEAD -- . ':!README.md' ':!docs/GETTING_STARTED.md' ':!docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md' ':!docs/UPDATES.md' ':!docs/releases/v1.0.21.md' ':!.github/workflows/build-apk.yml' ':!.github/scripts/self-update-qa-smoke.sh' ':!.github/workflows/publish-v1.0.21.yml'
+          git merge-base --is-ancestor "$RC" "$SIGNED"
+          git diff --exit-code "$RC" "$SIGNED" -- . ':!.github/workflows/verify-v1.0.21-updaters-signing.yml' ':!.github/scripts/verify-v1.0.21-updaters-upgrade.sh'
+          for run in 46353133905 46353133894 "$W_RUN"; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_sha)" = "$RC"
+          done
+          test "$(gh api "repos/$GH_REPO/actions/runs/$A_RUN" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/$A_RUN" --jq .head_sha)" = "$SIGNED"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$MAIN_BASE"
+          git merge-base --is-ancestor "$MAIN_BASE" HEAD
+      - name: Download exact verified artifacts and validate every checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          retrieve() {
+            local id="$1" run="$2" sha="$3" name="$4" digest="$5" dest="$6"
+            gh api "repos/$GH_REPO/actions/artifacts/$id" | jq -e --arg sha "$sha" --arg name "$name" --arg digest "sha256:$digest" --argjson run "$run" '.expired == false and .name == $name and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$dest"
+            printf '%s  %s\n' "$digest" "$dest" | sha256sum -c -
+          }
+          retrieve "$A_ID" "$A_RUN" "$SIGNED" mihonnooir-v1.0.21-signed-updater-enabled-candidate "$A_DIGEST" "$RUNNER_TEMP/android.zip"
+          retrieve "$W_ID" "$W_RUN" "$RC" mihonnooir-compose-versioned-candidate "$W_DIGEST" "$RUNNER_TEMP/windows.zip"
+          python3 - "$RUNNER_TEMP/android.zip" "$RUNNER_TEMP/windows.zip" <<'PY'
+          import pathlib, re, sys, zipfile
+          apks = {"app-" + abi + "-foss.apk" for abi in ("arm64-v8a","armeabi-v7a","universal","x86","x86_64")}
+          windows = {"MihonNooir-Compose-Windows-1.0.21-x64.zip"}
+          for archive, files, manifest in ((sys.argv[1],apks,"SHA256SUMS.txt"),(sys.argv[2],windows,"SHA256SUMS-compose-windows.txt")):
+              names = files | {manifest}
+              with zipfile.ZipFile(archive) as z:
+                  assert len(z.namelist()) == len(names) and set(z.namelist()) == names
+                  assert z.testzip() is None
+                  z.extractall("dist")
+              lines = pathlib.Path("dist",manifest).read_text().splitlines()
+              entries = [re.fullmatch(r"[0-9a-f]{64}  (?:\./)?([\w.-]+)",line) for line in lines]
+              assert len(entries) == len(files) and all(entries) and {m.group(1) for m in entries} == files
+          PY
+          (cd dist && sha256sum --strict -c SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS-compose-windows.txt)
+      - name: Stage a new draft without overwriting any tag or release
+        shell: bash
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100")
+          test "$(jq --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | length' <<< "$releases")" = 0
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+          gh release create "$TAG" dist/* --repo "$GH_REPO" --target "$GITHUB_SHA" --title 'MihonNooir v1.0.21 — Android + Windows Preview' --notes-file docs/releases/v1.0.21.md --draft
+          release=$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft,isPrerelease,tagName,targetCommitish,assets,body)
+          jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" '.isDraft == true and .isPrerelease == false and .tagName == $tag and .targetCommitish == $sha and ([.assets[].name] | sort) == (["app-arm64-v8a-foss.apk","app-armeabi-v7a-foss.apk","app-universal-foss.apk","app-x86-foss.apk","app-x86_64-foss.apk","SHA256SUMS.txt","MihonNooir-Compose-Windows-1.0.21-x64.zip","SHA256SUMS-compose-windows.txt"] | sort)' <<< "$release"
+          test "$(jq -r .body <<< "$release")" = "$(cat docs/releases/v1.0.21.md)"
+          mkdir -p "$RUNNER_TEMP/uploaded"
+          gh release download "$TAG" --repo "$GH_REPO" --pattern '*' --dir "$RUNNER_TEMP/uploaded"
+          for file in dist/*; do cmp "$file" "$RUNNER_TEMP/uploaded/$(basename "$file")"; done
+          (cd "$RUNNER_TEMP/uploaded" && sha256sum --strict -c SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS-compose-windows.txt)
+          echo 'PASS: all eight draft assets match exact accepted build bytes'
+      - name: Publish verified draft and advance main without force
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$MAIN_BASE"
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease=false --latest
+          gh release view "$TAG" --repo "$GH_REPO" --json isDraft,isPrerelease,tagName,url,assets --jq 'select(.isDraft == false and .isPrerelease == false and .tagName == "v1.0.21" and (.assets | length) == 8) | .url' | grep -F '/releases/tag/v1.0.21'
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          git push origin "$GITHUB_SHA:refs/heads/main"
+          echo 'PASS: published exact verified artifacts; main fast-forwarded to tagged source'

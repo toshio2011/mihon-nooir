@@ -6,25 +6,34 @@
 
 Read manga on Android · Choose chapters · Convert books · Send to XTEink over Wi-Fi
 
-**[Download Android v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20)** · [Installation & first export](docs/GETTING_STARTED.md) · [Nooir Tools](docs/NOOIR_TOOLS_QUICK_START.md) · [All guides](docs/README.md) · [FAQ](docs/FAQ.md)
+**[Download Android v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21)** · [Installation & first export](docs/GETTING_STARTED.md) · [Nooir Tools](docs/NOOIR_TOOLS_QUICK_START.md) · [All guides](docs/README.md) · [FAQ](docs/FAQ.md)
 
-[ARM64 APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-arm64-v8a-foss.apk) · [Universal APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-universal-foss.apk) · [SHA-256 checksums](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/SHA256SUMS.txt)
+[ARM64 APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-arm64-v8a-foss.apk) · [Universal APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-universal-foss.apk) · [SHA-256 checksums](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS.txt)
 
 [![Android release](https://img.shields.io/github/v/release/toshio2011/mihon-nooir?label=Android)](https://github.com/toshio2011/mihon-nooir/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Android-blue)
-![Windows](https://img.shields.io/badge/Windows-in_development-orange)
+![Windows](https://img.shields.io/badge/Windows-x64_preview-orange)
 ![Base](https://img.shields.io/badge/based_on-Mihon-informational)
 
 </div>
 
 > [!IMPORTANT]
-> **MihonNooir is independent and unofficial.** The latest official Android release is **[v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20)**, published 24 November 2026, based on Mihon v0.21.3. It uses the persistent signing certificate shared with official v1.0.19, v1.0.18 and v1.0.17. Back up your library and important downloaded chapters before updating. **From v1.0.17, download the correct APK manually** because the old updater could choose the wrong CPU architecture. Install over the existing app; do not uninstall or clear storage. If Android reports a signing/package conflict, stop and report it. Windows is still in development.
+> **MihonNooir is independent and unofficial.** The latest official Android release is **[v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21)**, published 30 November 2026, based on Mihon v0.21.3. It uses the persistent signing certificate shared with official v1.0.19, v1.0.18 and v1.0.17. Back up your library and important downloaded chapters before updating. **From v1.0.17, download the correct APK manually** because the old updater could choose the wrong CPU architecture. Install over the existing app; do not uninstall or clear storage. If Android reports a signing/package conflict, stop and report it. Windows x64 is available as an unsigned Compose portable preview.
 
 ## Windows Compose preview (experimental)
 
-[**Windows user guide and download**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Portable ZIP (CI artifact)](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319847474). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Packaged Windows launch passed CI; real-world extension, backup and reader acceptance remain pending.
+[**Windows user guide and download**](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Windows portable ZIP](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/MihonNooir-Compose-Windows-1.0.21-x64.zip) · [Windows checksum](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS-compose-windows.txt). Native Android-inspired interface; separate from the stable Android release and existing Swing preview. Packaged Windows launch passed CI; real-world extension, backup and reader acceptance remain pending.
 
-## What's new in Android v1.0.20
+## What's new in v1.0.21
+
+- Android in-app verified update download and user-confirmed installation.
+- Windows x64 Compose portable preview, including a verified side-by-side updater.
+- Smart grayscale manga archive compression and expanded firmware-aware reader presets.
+- Integrated illustrated guides for both platforms.
+
+[Full v1.0.21 release notes](docs/releases/v1.0.21.md)
+
+## Retained from Android v1.0.20
 
 - **Universal Book Converter:** choose input type and compatible output; convert local EPUB to XTC/XTCH with typography controls, or convert supported CBZ/ZIP/images.
 - **Web → EPUB:** analyze and select chapters, preview text, edit book metadata, choose EPUB2/3, customize covers and reading styles. Public Wattpad story cover and synopsis are supported where available.
@@ -58,7 +67,7 @@ Read manga on Android · Choose chapters · Convert books · Send to XTEink over
 
 MihonNooir is built as a minimal Android overlay on the **full [Mihon](https://github.com/mihonapp/mihon)** app. Its aim is to keep Mihon's normal **reader, extensions, library, downloads, tracking, history, categories and backups**, while adding optional e-reader workflows.
 
-| What you want to do | Where to start in **v1.0.20** | Guide |
+| What you want to do | Where to start in **v1.0.21** | Guide |
 |---|---|---|
 | Export selected manga chapters | **Manga details → select chapters → Export** | [Choose chapters](docs/CHAPTER_SELECTION.md) |
 | Convert a manga to XTC / XTCH / EPUB / CBZ | **Manga details → Export → format / settings** | [Formats](docs/CONVERSION.md) |
@@ -72,22 +81,22 @@ MihonNooir is built as a minimal Android overlay on the **full [Mihon](https://g
 | Watch transfers and diagnose a failed book | **More → Nooir Tools → Activity Queue** | [Queue and conflicts](docs/DEVICE_FILES_AND_QUEUE.md) |
 | Browse your XTEink's SD-card files | **More → Nooir Tools → Browse XTEink files** | [Reader files](docs/DEVICE_FILES_AND_QUEUE.md) |
 
-The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls are included in v1.0.20. Mihon's native chapter Download Queue is separate.
+The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls are included in v1.0.21. Mihon's native chapter Download Queue is separate.
 
-## Download and install Android v1.0.20
+## Download and install Android v1.0.21
 
 | Device | Download |
 |---|---|
-| Most modern Android phones (ARM64) | [app-arm64-v8a-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-arm64-v8a-foss.apk) |
-| Unsure of architecture | [app-universal-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-universal-foss.apk) |
-| Other supported architectures | [All official release assets](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) |
-| Verify your download | [SHA256SUMS.txt](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/SHA256SUMS.txt) |
+| Most modern Android phones (ARM64) | [app-arm64-v8a-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-arm64-v8a-foss.apk) |
+| Unsure of architecture | [app-universal-foss.apk](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/app-universal-foss.apk) |
+| Other supported architectures | [All official release assets](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) |
+| Verify your download | [SHA256SUMS.txt](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS.txt) |
 
 1. Download the official APK directly; no ZIP extraction is necessary.
 2. For an existing MihonNooir installation, back up your library and important downloads first. If upgrading from v1.0.17, use the manual download above.
 3. Open the APK in Android's file manager and follow the installer. MihonNooir can coexist with ordinary Mihon.
 4. Install over the existing official MihonNooir app. Do not uninstall or clear storage if Android refuses the update; older test-signed builds (including v1.0.12) may use a different key.
-5. Confirm About displays **FOSS v1.0.20** and check your library, reading progress and downloads.
+5. Confirm About displays **FOSS v1.0.21** and check your library, reading progress and downloads.
 
 [Full installation / first export tutorial →](docs/GETTING_STARTED.md) · [Build/update policy](docs/UPDATES.md)
 
@@ -141,7 +150,7 @@ Windows is being developed as a separate desktop app with a local manga library/
 
 This repository contains an **integration overlay**, not an independent rewrite of Mihon. Its [GitHub Actions workflow](.github/workflows/build-apk.yml) checks out the pinned Mihon revision from `config/mihon-upstream.sha`, applies `tools/apply_overlay.py`, runs smoke tests, and assembles a FOSS Android APK. Automated CI is not the same as on-device testing.
 
-- **[Official Android v1.0.20 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20)** — latest published APKs, [verified upgrade and test evidence](docs/releases/v1.0.20.md). Real-device results depend on firmware and input.
+- **[Official Android v1.0.20 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21)** — latest published APKs, [verified upgrade and test evidence](docs/releases/v1.0.20.md). Real-device results depend on firmware and input.
 - [**Roadmap / feature requests**](https://github.com/toshio2011/mihon-nooir/issues/8) — improvements and known work.
 
 For bug reports, include the **MihonNooir build/commit, Android version, input/source type, device and Folio Nooir firmware, destination folder, and exact error**. Please don't post copyrighted manga pages, credentials or private documents.
