@@ -34,6 +34,10 @@ Download from the [official v1.0.22 release](https://github.com/toshio2011/mihon
 
 [Current release notes](releases/v1.0.22.md) · [Build/update details](UPDATES.md)
 
+## Upcoming fullscreen preview
+
+The development candidate opens a fullscreen **Live preview** with Original and Converted views. Use **Previous/Next Page** to select the source image in a CBZ/ZIP, and **Previous/Next screen** to inspect individual converted panels or splits. Back returns to the export settings; reopen the preview after changing settings. Superseded preview work cooperatively cancels during archive scanning and frame generation. Large archives above 512 MiB or 5,000 images require a smaller archive or individual page image. The published v1.0.22 Android flow is unchanged; device performance and new screenshots remain to be verified.
+
 ## Select reader and firmware
 
 In v1.0.22, choose the hardware model once. For BOOX Picco and the six additional CrossPoint-capable readers, choose **Stock** or **CrossPoint** separately. New choices default to Stock. Select CrossPoint only when the compatible firmware is already installed. See [device profiles](DEVICE_PROFILES.md) for format and transfer restrictions.

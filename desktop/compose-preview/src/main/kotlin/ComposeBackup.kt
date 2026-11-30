@@ -33,7 +33,8 @@ private fun backupFile(save: Boolean, suggested: String = ""): File? {
 private data class ReviewedBackup(
     val file: File,
     val summary: DesktopBackupInspector.Summary,
-    val validation: DesktopBackupTransport.Validation
+    val validation: DesktopBackupTransport.Validation,
+    val sha256: String
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +78,8 @@ internal fun ComposeBackup(close: () -> Unit) {
                         review = null; plan = null; selected = emptySet()
                         work {
                             review = withContext(Dispatchers.IO) {
-                                ReviewedBackup(file, DesktopBackupInspector.inspect(file), api.validate(file))
+                                val checked=api.review(file)
+                                ReviewedBackup(file,checked.summary,checked.validation,checked.sha256)
                             }
                             message = "Backup reviewed. No changes made."
                         }
@@ -95,6 +97,7 @@ internal fun ComposeBackup(close: () -> Unit) {
                     val current = review
                     if (current != null) {
                         Text(current.file.name, style = MaterialTheme.typography.titleMedium)
+                        Text("Reviewed SHA-256: ${current.sha256.take(16)}…",style=MaterialTheme.typography.labelSmall)
                         val summary = current.summary
                         Text("${summary.favorites} library titles · ${summary.categories} categories")
                         Text("${summary.chapters} chapters · ${summary.read} read · ${summary.bookmarks} bookmarks")
@@ -107,7 +110,7 @@ internal fun ComposeBackup(close: () -> Unit) {
                             OutlinedButton(onClick = {
                                 plan = null; selected = emptySet()
                                 work {
-                                    plan = withContext(Dispatchers.IO) { api.extensionPlan(current.file) }
+                                    plan = withContext(Dispatchers.IO) { api.extensionPlan(current.file,expectedSha256=current.sha256) }
                                     message = "Select compatible packages you trust. Unsupported sources are retained."
                                 }
                             }, enabled = !busy) { Text("Review extensions") }
@@ -160,11 +163,7 @@ internal fun ComposeBackup(close: () -> Unit) {
             val recovery = backupFile(true, "mihonnooir-before-restore-${System.currentTimeMillis()}.tachibk") ?: return@Button
             work {
                 val state = withContext(Dispatchers.IO) {
-                    val fresh = DesktopBackupInspector.inspect(current.file)
-                    require(fresh == current.summary && api.validate(current.file) == current.validation) {
-                        "Backup review changed"
-                    }
-                    api.await(api.beginRestore(current.file, recovery))
+                    api.await(api.beginRestore(current.file,recovery,current.sha256,current.validation))
                 }
                 plan = null; selected = emptySet()
                 message = "Server restore status: $state. Recovery backup: ${recovery.name}. Review the library before retrying; individual records may fail."
@@ -180,7 +179,7 @@ internal fun ComposeBackup(close: () -> Unit) {
             val approved = selected.toList()
             work {
                 val results = withContext(Dispatchers.IO) {
-                    DesktopBackupExtensions.recoverBatch(approved) { api.installReviewedExtension(current.file, it) }
+                    DesktopBackupExtensions.recoverBatch(approved) { api.installReviewedExtension(current.file,it,expectedSha256=current.sha256) }
                 }
                 selected = emptySet(); plan = null
                 message = buildString {

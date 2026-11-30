@@ -1,6 +1,15 @@
 package dev.nooir.desktop.compose
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -16,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -32,16 +42,48 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
 import dev.nooir.desktop.suwayomi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.awt.image.BufferedImage
+import dev.nooir.desktop.storage.DesktopDataHome
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import javax.imageio.ImageIO
 
+// One reader owns the immersive state. Restore the original window placement
+// on exit or if navigation disposes the reader.
+private class ReaderFullscreen(private val window:WindowState){
+    var active by mutableStateOf(false)
+        private set
+    private var previous=WindowPlacement.Floating
+    fun enter(){
+        if(active)return
+        previous=window.placement
+        active=true
+        window.placement=WindowPlacement.Fullscreen
+        if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_ENTER")
+    }
+    fun exit(){
+        if(!active)return
+        window.placement=previous
+        active=false
+        if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_EXIT")
+    }
+    fun toggle(){if(active)exit() else enter()}
+}
+private val LocalReaderFullscreen=staticCompositionLocalOf<ReaderFullscreen>{error("Reader window unavailable")}
 private val coverSlots = Semaphore(3)
 
 private fun desktopPreviewLabel():String {
@@ -96,7 +138,7 @@ private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Mod
 // publish into the next chapter or page. Do not silently mutate progress.
 private val pageSlots = Semaphore(1)
 
-private fun decodeReaderPage(bytes: ByteArray): ImageBitmap {
+private fun decodeReaderBufferedPage(bytes: ByteArray): BufferedImage {
     val input = ImageIO.createImageInputStream(ByteArrayInputStream(bytes))
         ?: error("Unable to read page image")
     return input.use { stream ->
@@ -111,8 +153,96 @@ private fun decodeReaderPage(bytes: ByteArray): ImageBitmap {
             val factor = maxOf(1, (maxOf(w, h) + 4095) / 4096)
             val param = reader.defaultReadParam
             param.setSourceSubsampling(factor, factor, 0, 0)
-            reader.read(0, param).toComposeImageBitmap()
+            reader.read(0, param)
         } finally { reader.dispose() }
+    }
+}
+
+internal fun decodeReaderPage(bytes: ByteArray): ImageBitmap = decodeReaderBufferedPage(bytes).toComposeImageBitmap()
+
+// Cover stays alone; subsequent pages form stable pairs. Odd tails stay alone.
+internal fun readerSpreadStart(page:Int, doublePage:Boolean):Int =
+    if(!doublePage || page<=0) page else 1 + ((page-1)/2)*2
+
+internal fun readerSpreadEnd(page:Int, count:Int, doublePage:Boolean):Int =
+    if(doublePage && page>0) minOf(page+1,count-1) else page
+
+internal fun readerStep(page:Int,count:Int,doublePage:Boolean,delta:Int):Int =
+    if(delta>0) readerSpreadStart(minOf(readerSpreadEnd(page,count,doublePage)+1,count-1),doublePage)
+    else readerSpreadStart((page-1).coerceAtLeast(0),doublePage)
+
+private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,start:Int,end:Int,rtl:Boolean):ImageBitmap {
+    if(start==end)return decodeReaderPage(client.onlinePage(manifest,start))
+    val first=decodeReaderBufferedPage(client.onlinePage(manifest,start))
+    val second=decodeReaderBufferedPage(client.onlinePage(manifest,end))
+    val left=if(rtl)second else first
+    val right=if(rtl)first else second
+    // Both images are bounded by the existing decoder. Compose the spread into
+    // one viewport so wheel/pinch/pan apply consistently to both pages.
+    val height=minOf(left.height,right.height)
+    val lw=maxOf(1,(left.width.toLong()*height/left.height).toInt())
+    val rw=maxOf(1,(right.width.toLong()*height/right.height).toInt())
+    val spread=BufferedImage(lw+rw,height,BufferedImage.TYPE_INT_RGB)
+    val g=spread.createGraphics()
+    try {
+        g.color=java.awt.Color.WHITE;g.fillRect(0,0,spread.width,spread.height)
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(left,0,0,lw,height,null);g.drawImage(right,lw,0,rw,height,null)
+    } finally {g.dispose();first.flush();second.flush()}
+    return spread.toComposeImageBitmap()
+}
+
+internal data class ReaderPreferences(val fit:MangaFit=MangaFit.PAGE,val rtl:Boolean=false,val mode:String="Single page",val continuousZoom:Int=100) {
+    init {require(mode in setOf("Single page","Double page","Continuous")&&continuousZoom in 50..200)}
+}
+
+internal class ReaderPreferenceStore(private val root:Path=DesktopDataHome.root()){
+    private val file=root.resolve("reader-preferences-v1.txt")
+    fun load():ReaderPreferences{
+        if(Files.notExists(file,NOFOLLOW_LINKS))return ReaderPreferences()
+        require(Files.isRegularFile(file,NOFOLLOW_LINKS))
+        val bytes=Files.newInputStream(file).use{it.readNBytes(1025)}
+        require(bytes.size in 1..1024)
+        val lines=bytes.toString(Charsets.UTF_8).trimEnd('\r','\n').lines()
+        require(lines.size==5&&lines[0]=="MIHONNOOIR_READER_V1")
+        return ReaderPreferences(MangaFit.valueOf(lines[1]),lines[2].toBooleanStrict(),lines[3],lines[4].toInt())
+    }
+    fun save(p:ReaderPreferences){
+        load() // Do not replace corrupt or unknown metadata.
+        Files.createDirectories(root)
+        val temp=Files.createTempFile(root,".reader-preferences-",".tmp")
+        try{
+            Files.writeString(temp,listOf("MIHONNOOIR_READER_V1",p.fit.name,p.rtl.toString(),p.mode,p.continuousZoom.toString()).joinToString("\n",postfix="\n"))
+            try{Files.move(temp,file,ATOMIC_MOVE,REPLACE_EXISTING)}
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
+        }finally{Files.deleteIfExists(temp)}
+    }
+}
+
+@Composable
+private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,index:Int,displayWidth:androidx.compose.ui.unit.Dp,onReady:(Int,Boolean)->Unit) {
+    var revision by remember(manifest,index){mutableStateOf(0)}
+    var result by remember(manifest,index,revision){mutableStateOf<Result<ImageBitmap>?>(null)}
+    val readyCallback by rememberUpdatedState(onReady)
+    LaunchedEffect(client,manifest,index,revision) {
+        readyCallback(index,false)
+        result=pageSlots.withPermit { request { decodeReaderPage(client.onlinePage(manifest,index)) } }
+        readyCallback(index,result?.isSuccess==true)
+    }
+    DisposableEffect(manifest,index){onDispose{readyCallback(index,false)}}
+    val bitmap=result?.getOrNull()
+    Box(Modifier.fillMaxWidth().padding(vertical=2.dp),contentAlignment=Alignment.Center) {
+        if(bitmap!=null) {
+            Image(bitmap,contentDescription="Page ${index+1}",
+                modifier=Modifier.width(displayWidth).aspectRatio(bitmap.width.toFloat()/bitmap.height),
+                contentScale=ContentScale.Fit)
+        } else {
+            Column(Modifier.fillMaxWidth().height(560.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+                Text("Page ${index+1}")
+                if(result==null) CircularProgressIndicator()
+                else {Text("Unable to display this page.");TextButton(onClick={revision++}){Text("Retry page")}}
+            }
+        }
     }
 }
 
@@ -126,44 +256,125 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var saving by remember(card.id, chapter.id) { mutableStateOf(false) }
     var savedPage by remember(card.id, chapter.id) { mutableStateOf<Int?>(null) }
     var saveStatus by remember(card.id, chapter.id) { mutableStateOf("") }
+    val fullscreen=LocalReaderFullscreen.current
+    var initialPreferences by remember{mutableStateOf<Result<ReaderPreferences>?>(null)}
+    val prefsStore=remember{ReaderPreferenceStore()}
+    LaunchedEffect(Unit){initialPreferences=request{prefsStore.load()}}
+    val loadedPreferences=initialPreferences
+    if(loadedPreferences==null){
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+        return
+    }
+    val defaults=loadedPreferences.getOrDefault(ReaderPreferences())
+    var fitMode by remember(card.id,chapter.id){mutableStateOf(defaults.fit)}
+    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(defaults.rtl)}
+    var doublePage by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Double page")}
+    var continuous by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Continuous")}
+    var continuousZoom by remember(card.id,chapter.id){mutableStateOf(defaults.continuousZoom)}
+    var preferencesStatus by remember{mutableStateOf(if(loadedPreferences.isFailure)"Saved reader preferences invalid; using defaults. Original retained." else "")}
+    var savingPreferences by remember{mutableStateOf(false)}
+    var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
+    var controls by remember(fullscreen.active){mutableStateOf(!fullscreen.active)}
+    val showControls=!fullscreen.active||controls
+    DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, chapter.id, openRevision) {
         manifestResult = null
         val result = request { client.openOnlineChapter(card.id, chapter.id) }
-        result.getOrNull()?.let { page = it.lastPageRead.coerceIn(0, it.pageCount - 1); savedPage = it.lastPageRead }
+        result.getOrNull()?.let { page = readerSpreadStart(it.lastPageRead.coerceIn(0, it.pageCount - 1),doublePage); savedPage = it.lastPageRead }
         manifestResult = result
     }
     val result = manifestResult
     val manifest = result?.getOrNull()
     val readerFocus=remember{FocusRequester()}
-    var pageReady by remember(manifest,page,pageRevision){mutableStateOf(false)}
-    var pageDecoded by remember(manifest,page,pageRevision){mutableStateOf(false)}
-    LaunchedEffect(card.id,chapter.id,saveOpen,saving) {
+    val scrollState=rememberLazyListState()
+    val decodedPages=remember(manifest){mutableStateMapOf<Int,Boolean>()}
+    LaunchedEffect(continuous,manifest) {
+        if(continuous && manifest!=null) {
+            scrollState.scrollToItem(page.coerceIn(0,manifest.pageCount-1))
+            snapshotFlow { scrollState.firstVisibleItemIndex }.collect { page=it }
+        }
+    }
+    fun goTo(target:Int){
+        if(continuous)scope.launch{scrollState.scrollToItem(target)}
+        else page=target
+    }
+    val lastPage=manifest?.let{readerSpreadEnd(page,it.pageCount,doublePage&&!continuous)}?:page
+    val positionLabel=if(page==lastPage) "${page+1}" else "${page+1}–${lastPage+1}"
+    var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
+    var pageDecoded by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
+    val canNavigate=continuous||pageReady
+    val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
+    LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
     }
     Column(Modifier.fillMaxSize().focusRequester(readerFocus).onPreviewKeyEvent { event ->
         if(event.type!=KeyEventType.KeyUp || saving || saveOpen || operations.active) false
-        else if(event.key==Key.Escape && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){back();true}
+        else if(event.key==Key.Escape && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            if(fullscreen.active)fullscreen.exit() else back()
+            true
+        } else if(event.key==Key.F11 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            fullscreen.toggle();true
+        } else if(event.key==Key.H && fullscreen.active && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            controls=!controls;true
+        }
         else if(event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && event.key==Key.S &&
-            manifest!=null && pageDecoded && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
-            saveOpen=true;true
-        } else if(manifest!=null && pageReady && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
+            manifest!=null && canSave && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
+            saveTarget=page;saveOpen=true;true
+        } else if(manifest!=null && canNavigate && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
             val target=when(event.key){
-                Key.DirectionRight,Key.PageDown->(page+1).coerceAtMost(manifest.pageCount-1)
-                Key.DirectionLeft,Key.PageUp->(page-1).coerceAtLeast(0)
+                Key.DirectionRight->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1)
+                Key.DirectionLeft->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1)
+                Key.PageDown->readerStep(page,manifest.pageCount,doublePage,1)
+                Key.PageUp->readerStep(page,manifest.pageCount,doublePage,-1)
+                Key.DirectionDown->if(continuous)readerStep(page,manifest.pageCount,false,1) else null
+                Key.DirectionUp->if(continuous)readerStep(page,manifest.pageCount,false,-1) else null
                 Key.MoveHome->0
-                Key.MoveEnd->manifest.pageCount-1
-                Key.Spacebar->if(event.isShiftPressed)(page-1).coerceAtLeast(0) else (page+1).coerceAtMost(manifest.pageCount-1)
+                Key.MoveEnd->readerSpreadStart(manifest.pageCount-1,doublePage)
+                Key.Spacebar->readerStep(page,manifest.pageCount,doublePage,if(event.isShiftPressed)-1 else 1)
                 else->null
             }
-            if(target!=null){page=target;true}else false
+            if(target!=null){goTo(target);true}else false
         } else false
-    }.focusable().padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back, enabled = !saving) { Text("‹ Chapters") }
+    }.focusable().padding(if(fullscreen.active)0.dp else 16.dp)) {
+        if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {fullscreen.exit();back()}, enabled = !saving) { Text("‹ Chapters") }
             Text(card.title + " · " + chapter.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ExportChoice(fitMode.label,MangaFit.entries.map{it.label},!saving&&!continuous){label->
+                fitMode=MangaFit.entries.first{it.label==label}
+            }
+            TextButton(onClick={rightToLeft=!rightToLeft},enabled=!saving){Text(if(rightToLeft)"RTL" else "LTR")}
+            ExportChoice(if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",listOf("Single page","Double page","Continuous"),!saving&&!saveOpen){mode->
+                continuous=mode=="Continuous"
+                doublePage=mode=="Double page"
+                page=readerSpreadStart(page,doublePage)
+            }
+            TextButton(onClick={fullscreen.toggle()},enabled=!saving&&!saveOpen&&!operations.active){
+                Text(if(fullscreen.active)"Exit fullscreen" else "Fullscreen (F11)")
+            }
             if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
+        }
+        if(showControls) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            if(continuous){
+                TextButton(onClick={continuousZoom=(continuousZoom-10).coerceAtLeast(50)},enabled=continuousZoom>50&&!saving){Text("−")}
+                TextButton(onClick={continuousZoom=100},enabled=!saving){Text("$continuousZoom%")}
+                TextButton(onClick={continuousZoom=(continuousZoom+10).coerceAtMost(200)},enabled=continuousZoom<200&&!saving){Text("+")}
+            }
+            TextButton(enabled=!saving&&!savingPreferences,onClick={
+                val p=ReaderPreferences(fitMode,rightToLeft,if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",continuousZoom)
+                savingPreferences=true
+                scope.launchProtected(operations){
+                    try{
+                        withContext(Dispatchers.IO){prefsStore.save(p)}
+                        preferencesStatus="Reader defaults saved."
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){preferencesStatus="Unable to save reader defaults; existing file retained."}
+                    finally{savingPreferences=false}
+                }
+            }){Text("Save reader defaults")}
+            if(preferencesStatus.isNotBlank())Text(preferencesStatus,style=MaterialTheme.typography.labelSmall)
+
         }
         if (result == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -171,42 +382,87 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             Text("Unable to open chapter. Check the installed source and server connection.", color = MaterialTheme.colorScheme.error)
             Button(onClick = { openRevision++ }) { Text("Retry chapter") }
         } else {
-            var imageResult by remember(manifest, page, pageRevision) { mutableStateOf<Result<ImageBitmap>?>(null) }
-            LaunchedEffect(client, manifest, page, pageRevision) {
+            var imageResult by remember(manifest, page, pageRevision,doublePage,rightToLeft,continuous) { mutableStateOf<Result<ImageBitmap>?>(null) }
+            LaunchedEffect(client, manifest, page, pageRevision,doublePage,rightToLeft,continuous) {
+                if(continuous)return@LaunchedEffect
                 val index = page
-                imageResult = pageSlots.withPermit { request { decodeReaderPage(client.onlinePage(manifest, index)) } }
+                imageResult = pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
                 pageReady=true
                 pageDecoded=imageResult?.isSuccess==true
             }
             if (manifest.syncConflict != null) Text("Reading-position conflict reported by server. No position is being written.")
             val rendered = imageResult
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                when {
+                if(continuous) {
+                    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(manifest){
+                        awaitPointerEventScope{
+                            while(true){
+                                val event=awaitPointerEvent()
+                                if(event.type==PointerEventType.Scroll&&event.keyboardModifiers.isCtrlPressed){
+                                    val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
+                                    if(delta!=0f){
+                                        continuousZoom=(continuousZoom+if(delta<0)10 else -10).coerceIn(50,200)
+                                        event.changes.forEach{it.consume()}
+                                    }
+                                }
+                            }
+                        }
+                    }){
+                        val viewWidth=maxWidth
+                        val imageWidth=minOf(viewWidth,1100.dp)*(continuousZoom/100f)
+                        val contentWidth=maxOf(viewWidth,imageWidth)
+                        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())){
+                            LazyColumn(Modifier.width(contentWidth).fillMaxHeight(),state=scrollState,userScrollEnabled=!saving&&!saveOpen,horizontalAlignment=Alignment.CenterHorizontally) {
+                                items(manifest.pageCount,key={it}){index->
+                                    ContinuousMangaPage(client,manifest,index,imageWidth){i,ready->if(ready)decodedPages[i]=true else decodedPages.remove(i)}
+                                }
+                            }
+                        }
+                    }
+                } else when {
                     rendered == null -> CircularProgressIndicator()
                     rendered.isFailure -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Unable to display this page.")
                         Button(onClick = { pageRevision++ }) { Text("Retry page") }
                     }
-                    else -> Image(rendered.getOrThrow(), contentDescription = "Page " + (page + 1),
-                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + positionLabel,Modifier.fillMaxSize(),showControls,fitMode)
+                }
+                if(fullscreen.active&&!showControls){
+                    Surface(Modifier.align(Alignment.TopEnd).padding(6.dp),shape=MaterialTheme.shapes.small,
+                        color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={controls=true},enabled=!saving){Text("Controls")}
+                            TextButton(onClick={fullscreen.exit()},enabled=!saving){Text("Exit · Esc")}
+                        }
+                    }
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
+                        shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1))},enabled=!saving&&canNavigate&&
+                                (if(rightToLeft)lastPage+1<manifest.pageCount else page>0)){Text("‹")}
+                            Text("$positionLabel / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
+                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1))},enabled=!saving&&canNavigate&&
+                                (if(rightToLeft)page>0 else lastPage+1<manifest.pageCount)){Text("›")}
+                        }
+                    }
                 }
             }
-            Box(Modifier.fillMaxWidth()) {
+            if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { page-- }, enabled = !saving && page > 0 && rendered != null) { Text("Previous") }
-                    Text("${page + 1} / ${manifest.pageCount}")
-                    TextButton(onClick = { page++ }, enabled = !saving && page + 1 < manifest.pageCount && rendered != null) { Text("Next") }
+                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,-1)) }, enabled = !saving && page > 0 && canNavigate) { Text("Previous") }
+                    Text("$positionLabel / ${manifest.pageCount}")
+                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,1)) }, enabled = !saving && lastPage + 1 < manifest.pageCount && canNavigate) { Text("Next") }
                 }
-                TextButton(onClick = { saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
-                    enabled = !saving && rendered?.isSuccess == true &&
+                TextButton(onClick = { saveTarget=page;saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
+                    enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
-            Text(saveStatus.ifBlank { "←/→ or PgUp/PgDn · Space/Shift+Space · Home/End · Ctrl+S save · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
-                text = { Text("Save page " + (page + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
+                text = { Text("Save page " + (saveTarget + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
                 confirmButton = { Button(onClick = {
-                    val target = page
+                    val target = saveTarget
                     saveOpen = false; saving = true; saveStatus = "Checking position…"
                     scope.launchProtected(operations) {
                         try {
@@ -331,7 +587,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     TextButton(onClick = { exportOpen = true }, enabled = selectedIds.isNotEmpty() && !downloading) { Text("Export") }
                 }
             }
-            if (exportOpen) ComposeExport(card, visible.filter { it.id in selectedIds }) { exportOpen = false }
+            if (exportOpen) ComposeExport(client, card, visible.filter { it.id in selectedIds }) { exportOpen = false }
             val action=flagAction
             if(action!=null) AlertDialog(onDismissRequest={flagAction=null},title={Text(action+"?")},
                 text={Text("Apply to "+selectedIds.size+" selected chapters? Existing page positions and downloaded files are retained. Marking read may sync to connected readers.")},
@@ -400,6 +656,10 @@ private fun Library(client: SuwayomiClient) {
     var offset by remember { mutableStateOf(0) }
     var revision by remember { mutableStateOf(0) }
     var search by remember { mutableStateOf("") }
+    var submittedSearch by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("Library order") }
+    var unreadOnly by remember { mutableStateOf(false) }
+    var allResults by remember { mutableStateOf<Result<List<SuwayomiMangaCard>>?>(null) }
     var categories by remember { mutableStateOf<List<SuwayomiCategory>>(emptyList()) }
     var categoryId by remember { mutableStateOf<Int?>(null) }
     var categoryError by remember { mutableStateOf(false) }
@@ -414,12 +674,33 @@ private fun Library(client: SuwayomiClient) {
         error = false
         request { client.library(offset, 100, categoryId) }.fold({ page = it }, { error = true })
     }
+    LaunchedEffect(client,categoryId,revision,submittedSearch) {
+        allResults=null
+        if(submittedSearch.isNotBlank()){
+            val matches=linkedMapOf<Int,SuwayomiMangaCard>()
+            var next=0
+            var failure:Throwable?=null
+            while(true){
+                val fetched=request{client.library(next,100,categoryId)}
+                val batch=fetched.getOrNull()
+                if(batch==null){failure=fetched.exceptionOrNull()?:IllegalStateException("Library search failed");break}
+                batch.mangas.filter{it.title.contains(submittedSearch,true)||it.author?.contains(submittedSearch,true)==true}
+                    .forEach{matches[it.id]=it}
+                next+=batch.mangas.size
+                if(next>=batch.totalCount)break
+                if(batch.mangas.isEmpty()||next>=5000){failure=IllegalStateException("Library search limit reached");break}
+            }
+            allResults=if(failure==null)Result.success(matches.values.toList()) else Result.failure(failure)
+        }
+    }
     val card = selected
     if (card != null) Details(client, card) { selected = null }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Library", style = MaterialTheme.typography.headlineMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(search, { search = it }, label = { Text("Filter this page") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(search, { search = it.take(200);if(it.isBlank())submittedSearch="" }, label = { Text("Search library title or author") }, singleLine = true, modifier = Modifier.weight(1f))
+            Button(onClick={submittedSearch=search.trim();offset=0;revision++},enabled=search.isNotBlank()){Text("Search all")}
+            if(submittedSearch.isNotBlank())TextButton(onClick={search="";submittedSearch=""}){Text("Clear")}
             OutlinedButton(onClick = { revision++ }) { Text("Refresh") }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,6 +709,11 @@ private fun Library(client: SuwayomiClient) {
                 FilterChip(selected = categoryId == category.id, onClick = { categoryId = category.id; offset = 0 }, label = { Text(category.name) })
             }
         }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ExportChoice(sort,listOf("Library order","Title A–Z","Title Z–A","Most unread"),true){sort=it}
+            FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("Unread only")})
+            if(submittedSearch.isBlank())Text("Sort/filter current page",style=MaterialTheme.typography.labelSmall)
+        }
         if (categoryError) Text("Categories unavailable; refresh to retry.", style = MaterialTheme.typography.labelSmall)
         val current = page
         when {
@@ -435,11 +721,23 @@ private fun Library(client: SuwayomiClient) {
                 Text("Can't connect to your local Suwayomi. Start it in the existing desktop preview, then refresh.", color = MaterialTheme.colorScheme.error)
                 Button(onClick = { revision++ }) { Text("Retry") }
             }
-            current == null -> CircularProgressIndicator()
+            current == null || (submittedSearch.isNotBlank()&&allResults==null) -> CircularProgressIndicator()
+            submittedSearch.isNotBlank()&&allResults?.isFailure==true -> {
+                Text("Could not finish library search (maximum 5,000 titles). Try a category or refresh.",color=MaterialTheme.colorScheme.error)
+                Button(onClick={revision++}){Text("Retry")}
+            }
             else -> {
                 Text("${current.totalCount} library titles")
-                val cards = current.mangas.filter { it.title.contains(search, ignoreCase = true) }
-                if (cards.isEmpty()) Text("No titles on this page")
+                val sourceCards=if(submittedSearch.isNotBlank())allResults?.getOrNull().orEmpty() else current.mangas
+                val filtered=sourceCards.filter{!unreadOnly||(it.unreadCount?:0)>0}
+                val cards=when(sort){
+                    "Title A–Z"->filtered.sortedWith(compareBy<SuwayomiMangaCard>{it.title.lowercase()}.thenBy{it.id})
+                    "Title Z–A"->filtered.sortedWith(compareByDescending<SuwayomiMangaCard>{it.title.lowercase()}.thenBy{it.id})
+                    "Most unread"->filtered.sortedWith(compareByDescending<SuwayomiMangaCard>{it.unreadCount?:0}.thenBy{it.title.lowercase()})
+                    else->filtered
+                }
+                if(submittedSearch.isNotBlank())Text("${cards.size} matching titles")
+                if (cards.isEmpty()) Text("No matching titles")
                 LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(cards, key = { it.id }) { item ->
@@ -456,7 +754,7 @@ private fun Library(client: SuwayomiClient) {
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if(submittedSearch.isBlank())Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { offset = maxOf(0, offset - 100) }, enabled = offset > 0) { Text("Previous") }
                     Text("Page ${offset / 100 + 1}")
                     TextButton(onClick = { offset += 100 }, enabled = offset + 100 < current.totalCount) { Text("Next") }
@@ -661,6 +959,8 @@ fun main() = application {
     val lifecycle = rememberCoroutineScope()
     val sessionConversions = remember { SessionConversions(lifecycle) }
     var closing by remember { mutableStateOf(false) }
+    val windowState=rememberWindowState(width=1040.dp,height=720.dp)
+    val readerFullscreen=remember(windowState){ReaderFullscreen(windowState)}
     Window(onCloseRequest = {
         if (operations.active || sessionConversions.active) {
             closeBlocked = true
@@ -672,7 +972,7 @@ fun main() = application {
             }
         }
     }, title = "MihonNooir · "+desktopPreviewLabel()+" · Compose experiment",
-        state = rememberWindowState(width = 1040.dp, height = 720.dp)) {
+        state = windowState) {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
         var batchOpen by remember { mutableStateOf(false) }
@@ -686,7 +986,7 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions) {
+        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen) {
         MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
@@ -698,6 +998,7 @@ fun main() = application {
                 } else if (backendState !is BackendState.Ready) {
                     ComposeBackendSetup(backend, backendState, { backendState = it }) { setupRevision++ }
                 } else Row(Modifier.fillMaxSize()) {
+                    if(!readerFullscreen.active) {
                     NavigationRail {
                         Spacer(Modifier.height(16.dp))
                         Text("Nooir", style = MaterialTheme.typography.titleMedium)
@@ -708,6 +1009,7 @@ fun main() = application {
                         }
                     }
                     VerticalDivider()
+                    }
                     if(activityOpen) SessionActivity({activityOpen=false},{activityOpen=false;batchOpen=true})
                     if(batchOpen) ComposeQueue { batchOpen=false }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -770,4 +1072,72 @@ fun main() = application {
         }
     }
 }
+}
+
+
+internal enum class MangaFit(val label:String,val contentScale:ContentScale){
+    PAGE("Fit page",ContentScale.Fit),WIDTH("Fit width",ContentScale.FillWidth),HEIGHT("Fit height",ContentScale.FillHeight)
+}
+/** View-only zoom: never alters conversion output, source bytes or reading position. */
+@Composable
+internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier,showControls:Boolean=true,fitMode:MangaFit=MangaFit.PAGE) {
+    var scale by remember(image,fitMode){mutableStateOf(1f)}
+    var offset by remember(image,fitMode){mutableStateOf(Offset.Zero)}
+    var viewport by remember{mutableStateOf(IntSize.Zero)}
+    fun clamp(p:Offset,z:Float):Offset {
+        if(viewport.width<=0||viewport.height<=0)return Offset.Zero
+        val w=viewport.width.toFloat()/image.width
+        val h=viewport.height.toFloat()/image.height
+        val fit=when(fitMode){MangaFit.PAGE->minOf(w,h);MangaFit.WIDTH->w;MangaFit.HEIGHT->h}
+        val x=((image.width*fit*z-viewport.width)/2).coerceAtLeast(0f)
+        val y=((image.height*fit*z-viewport.height)/2).coerceAtLeast(0f)
+        return Offset(p.x.coerceIn(-x,x),p.y.coerceIn(-y,y))
+    }
+    fun zoom(z:Float,anchor:Offset=Offset(viewport.width/2f,viewport.height/2f),pan:Offset=Offset.Zero){
+        val next=z.coerceIn(1f,4f)
+        val center=Offset(viewport.width/2f,viewport.height/2f)
+        val relative=anchor-center
+        // Keep the image point beneath the cursor/gesture centroid stable.
+        val moved=relative-(relative-offset)*(next/scale)+pan
+        scale=next
+        offset=clamp(moved,next)
+    }
+    Box(modifier.clipToBounds().onSizeChanged{viewport=it;offset=clamp(offset,scale)}
+        .pointerInput(image,fitMode){
+            awaitPointerEventScope {
+                while(true){
+                    val event=awaitPointerEvent()
+                    // Windows precision touchpads commonly deliver pinch as Ctrl+wheel.
+                    // Unmodified wheel events are intentionally left alone.
+                    if(event.type==PointerEventType.Scroll && event.keyboardModifiers.isCtrlPressed){
+                        val change=event.changes.firstOrNull()
+                        if(change!=null && change.scrollDelta.y!=0f){
+                            val factor=kotlin.math.exp((-change.scrollDelta.y*.12f).coerceIn(-.7f,.7f).toDouble()).toFloat()
+                            zoom(scale*factor,change.position)
+                            event.changes.forEach{it.consume()}
+                        }
+                    }
+                }
+            }
+        },contentAlignment=Alignment.Center){
+        // Gesture coordinates stay in the unscaled viewport. Native pinch is
+        // accepted when the platform delivers multiple pointers to Compose.
+        Box(Modifier.fillMaxSize()
+            .pointerInput(image,fitMode){detectTapGestures(onDoubleTap={point->zoom(if(scale>1f)1f else 2f,point)})}
+            .pointerInput(image,fitMode){detectTransformGestures { centroid,pan,gestureZoom,_ ->
+                if(gestureZoom!=1f||scale>1f||fitMode!=MangaFit.PAGE)zoom(scale*gestureZoom,centroid,pan)
+            }}){
+            Image(image,contentDescription=description,contentScale=fitMode.contentScale,
+                modifier=Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
+        }
+        if(showControls) Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
+            Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.small){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick={zoom(scale-.25f)},enabled=scale>1f){Text("−")}
+                    TextButton(onClick={scale=1f;offset=Offset.Zero}){Text(if(scale==1f)"Fit" else "${(scale*100).toInt()}%")}
+                    TextButton(onClick={zoom(scale+.25f)},enabled=scale<4f){Text("+")}
+                }
+            }
+        }
+    }
 }

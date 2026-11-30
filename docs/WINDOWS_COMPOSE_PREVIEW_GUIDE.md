@@ -71,12 +71,15 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 <a href="screenshots/windows-preview/compose-reader-page1.png"><img src="screenshots/windows-preview/compose-reader-page1.png" alt="Reader displaying the synthetic QA chapter" width="760"></a>
 
+**Upcoming library improvements (development):** Search all titles in the selected category by title or author (up to 5,000 entries), sort by title or unread count, and filter unread titles. Without an all-library search, sorting and filtering apply to the current 100-title page. Existing category and pagination behavior remains available.
+
 ## 4. Export manga for an e-reader
 
 1. Open manga details, choose **Select chapters**, tick the desired chapters and select **Export**.
 2. Choose your device, supported firmware and output format. For a typical XTEink manga export, start with Apply manga settings, XTC, Panel by Panel and Auto Fit; review the actual values. XTCH provides four grayscale levels where supported.
 3. Choose a new output filename. Export does not replace existing files; a missing downloaded chapter may require approval.
-4. Export or queue the task. Preview the actual saved XTC/XTCH pages and inspect the artwork before transferring.
+4. In the upcoming selected-manga preview improvement, open **Live conversion preview** to launch a separate resizable adjustment window with Original and Converted views, page and split-screen navigation, device and conversion settings, and Apply settings or Cancel. Rendering refreshes after changes. Reader pages and preview images offer zoom controls, double-click, drag-to-pan and Ctrl + mouse wheel. Touchpad pinch is handled when Windows delivers Ctrl+wheel or native multi-pointer gestures; physical touchpad compatibility is pending. The current v1.0.22 release still uses **Choose sample page** for chapter export and **Preview selected book** for local comics.
+5. Export or queue the task. Preview the actual saved XTC/XTCH pages and inspect the artwork before transferring.
 
 **Select chapters**
 
@@ -94,6 +97,10 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 <a href="screenshots/windows-preview/compose-export-complete.png"><img src="screenshots/windows-preview/compose-export-complete.png" alt="Completed export" width="760"></a>
 
+**Upcoming immersive manga reader (development)**
+
+In the development candidate, **F11** or the Fullscreen button enters true fullscreen, hiding the navigation rail and ordinary reader chrome. **H** or Controls reveals the reader toolbar; Escape exits fullscreen before going back to chapter details. Previous/next, zoom, and explicit Save position remain available. Fullscreen preserves the current chapter and page and restores the previous window placement when leaving. Fit page, Fit width and Fit height change only the viewing scale; LTR/RTL changes left/right navigation without changing the logical chapter order. PageUp/PageDown still move backward/forward. Drag to pan oversized artwork. Choose **Single page**, **Double page** or **Continuous** in the reader toolbar. Double page keeps the first page separate, pairs subsequent pages, and follows the selected left-to-right or right-to-left order. Continuous mode uses a vertically scrolling, fit-width list with lazy page loading, retry on individual failures, and the current visible page as the explicit save target. Arrow Up/Down, PageUp/PageDown and the mouse wheel navigate the continuous view. Paged modes retain fit and zoom controls. Continuous mode also supports 50–200% width zoom using the − / + controls or Ctrl + mouse wheel, with horizontal scrolling for wider artwork. Choose **Save reader defaults** to reuse fit, direction, reading mode and continuous zoom when opening chapters later. Preferences are stored separately from the library, conversion settings and reading positions. Physical gesture testing is pending. No reading position is written without confirmation. These changes are not part of the published v1.0.22 yet.
+
 **Actual saved XTC preview**
 
 <a href="screenshots/windows-preview/compose-converted-book-preview.png"><img src="screenshots/windows-preview/compose-converted-book-preview.png" alt="Actual saved XTC preview" width="760"></a>
@@ -103,6 +110,8 @@ These captures show a synthetic XTC export, not the compression dropdown.
 ## 5. Universal Converter: local manga, PDF and EPUB
 
 Open **More → Universal Converter**. Choose Local files, PDF files, Web link, Web novels or the finished-book inspector. Pick the input type before browsing. Select a compatible output and reader profile, review conversion settings, and choose a new destination file. For image manga, use panel and orientation options; for text EPUB, review typography. PDFs can use original-page rendering or supported reflow/companion EPUB options. Inspect actual saved XTC/XTCH when available.
+
+Development candidate: drag a supported local file or image folder from Windows Explorer onto the converter drop target. The input type is detected automatically; review conversion settings and choose the output before starting. Multiple files can be dropped in Activity Queue after choosing the matching batch input type. Repeated drops append unique canonical paths; output names are retained for existing selections. Search and status filters in Activity Queue change the displayed records only, not conversion order or state.
 
 **Universal converter source menu**
 

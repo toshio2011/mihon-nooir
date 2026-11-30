@@ -7,6 +7,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -16,6 +25,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import dev.nooir.bridge.QuantizedPage
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,6 +94,7 @@ fun NooirExportDialog(
         }
     }
     val activePreviewUri = chosenPreviewUri ?: previewSourceUri
+    var previewSourceIndex by remember(activePreviewUri){mutableStateOf(0)}
     var options by remember { mutableStateOf(MangaConversionOptions.load(prefs)) }
     var compression by remember {
         mutableStateOf(SmartArchiveCompression.Mode.values().firstOrNull {
@@ -218,61 +231,117 @@ fun NooirExportDialog(
                 TextButton(onClick = { showActualBinaryPreview = true }) {
                     Text("Inspect an exported XTC / XTCH file")
                 }
-                Text("The existing live preview shows the intended first-page conversion. Inspect exported file verifies the actual saved 1-bit/2-bit page data.")
+                Text("Live preview shows the selected source page and its converted screens. Inspect exported file verifies the actual saved 1-bit/2-bit page data.")
                 TextButton(onClick = { previewPicker.launch(arrayOf("image/*", "application/zip", "application/x-cbz", "application/vnd.comicbook+zip")) }) {
                     Text("Choose manga image or CBZ for preview")
                 }
                 if (activePreviewUri != null) {
                     TextButton(onClick = { showPreview = !showPreview; previewIndex = 0 }) {
-                        Text(if (showPreview) "Hide first-page preview" else "Preview first page")
+                        Text("Live preview")
                     }
-                    if (showPreview) {
-                        Text("Live preview: changing conversion settings automatically renders the updated result.")
+                    if (showPreview) Dialog(onDismissRequest={showPreview=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
+                        Surface(modifier=Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        var originalView by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={showPreview=false}){Text("‹ Back")}
+                            Text("Live preview",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){
+                            TextButton(onClick={originalView=true},enabled=!originalView){Text("Original")}
+                            TextButton(onClick={originalView=false},enabled=originalView){Text("Converted")}
+                        }
+                        val sourceCount by produceState<Result<Int>?>(null,activePreviewUri,previewRefresh){
+                            value=null
+                            value=withContext(Dispatchers.IO){
+                                try { Result.success(AndroidPageSource(context).previewSourceCount(activePreviewUri){ensureActive()}) }
+                                catch(e:CancellationException){throw e}
+                                catch(e:Exception){Result.failure(e)}
+                            }
+                        }
+                        val count=sourceCount?.getOrNull()
+                        LaunchedEffect(count){
+                            if(count!=null)previewSourceIndex=previewSourceIndex.coerceIn(0,count-1)
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+                            TextButton(enabled=count!=null&&previewSourceIndex>0,onClick={previewSourceIndex--;previewIndex=0;previewFrameLimit=24}){Text("‹ Page")}
+                            Text(if(count!=null)"Page ${previewSourceIndex+1} / $count" else if(sourceCount==null)"Counting pages…" else "Page count unavailable")
+                            TextButton(enabled=count!=null&&previewSourceIndex<count-1,onClick={previewSourceIndex++;previewIndex=0;previewFrameLimit=24}){Text("Page ›")}
+                        }
+                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewSourceIndex,previewRefresh,originalView){
+                            value=null
+                            if(originalView){
+                                value=withContext(Dispatchers.IO){
+                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri,previewSourceIndex){ensureActive()}) }
+                                    catch(e:CancellationException){throw e}
+                                    catch(e:Exception){Result.failure(e)}
+                                }
+                            }
+                        }
+                        val originalBitmap=original?.getOrNull()
+                        DisposableEffect(originalBitmap){onDispose{originalBitmap?.recycle()}}
+                        Text("Back to conversion settings to adjust; reopen preview to see the updated result.")
                         TextButton(onClick = { previewRefresh++; previewIndex = 0 }) {
                             Text("Refresh preview")
                         }
                         val actualFormat = selectedFormat.resolved(device)
                         val depth = if (actualFormat == ExportFormat.XTC) 1 else 2
                         val fixed = actualFormat == ExportFormat.XTC || actualFormat == ExportFormat.XTCH
-                        val preview by produceState<Result<List<Bitmap>>?>(initialValue = null,
-                            activePreviewUri, device, actualFormat, options, previewFrameLimit, previewRefresh) {
+                        val preview by produceState<Result<List<QuantizedPage>>?>(initialValue = null,
+                            activePreviewUri, device, actualFormat, options, previewFrameLimit, previewRefresh, previewSourceIndex, originalView) {
                             value = null
-                            value = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    AndroidPageSource(context).previewFirstPage(
+                            if(!originalView)value = withContext(Dispatchers.IO) {
+                                try {
+                                    Result.success(AndroidPageSource(context).previewFirstPage(
                                         activePreviewUri, profile.width, profile.height,
-                                        depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit,
-                                    ).map { page ->
-                                        val pixels = IntArray(page.width * page.height) { i ->
-                                            val level = page.levels[i].toInt() and 255
-                                            val lum = if (page.depth == 1) level * 255 else level * 85
-                                            Color.rgb(lum, lum, lum)
-                                        }
-                                        Bitmap.createBitmap(pixels, page.width, page.height, Bitmap.Config.ARGB_8888)
-                                    }
-                                }
+                                        depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit, sourceIndex = previewSourceIndex,
+                                        checkCancelled = { ensureActive() },
+                                    ))
+                                }catch(e:CancellationException){throw e}
+                                catch(e:Exception){Result.failure(e)}
                             }
                         }
-                        LaunchedEffect(activePreviewUri, device, actualFormat, options, previewRefresh) {
+                        LaunchedEffect(activePreviewUri, device, actualFormat, options, previewRefresh, previewSourceIndex) {
                             previewIndex = 0
                         }
                         val frames = preview?.getOrNull()
-                        DisposableEffect(frames) {
-                            onDispose { frames?.forEach { it.recycle() } }
+                        val selectedFrame=if(originalView)null else frames?.let{it.getOrNull(previewIndex.coerceIn(0,(it.size-1).coerceAtLeast(0)))}
+                        // Only materialize the currently visible screen as a display bitmap.
+                        val displayBitmap by produceState<Bitmap?>(null,selectedFrame){
+                            value=null
+                            if(selectedFrame!=null){
+                                value=withContext(Dispatchers.Default){
+                                    val pixels=IntArray(selectedFrame.width*selectedFrame.height){i->
+                                        val level=selectedFrame.levels[i].toInt() and 255
+                                        val lum=if(selectedFrame.depth==1)level*255 else level*85
+                                        Color.rgb(lum,lum,lum)
+                                    }
+                                    Bitmap.createBitmap(pixels,selectedFrame.width,selectedFrame.height,Bitmap.Config.ARGB_8888)
+                                }
+                            }
                         }
-                        when {
+                        DisposableEffect(displayBitmap){onDispose{displayBitmap?.recycle()}}
+                        if(originalView){
+                            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                                if(originalBitmap!=null)Image(originalBitmap.asImageBitmap(),"Original manga page",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                else Text(if(original==null)"Loading original…" else "Unable to load original page.")
+                            }
+                        }else when {
                             preview == null -> Text("Rendering preview…")
                             preview?.isFailure == true -> Text("Preview failed: " +
-                                (preview?.exceptionOrNull()?.message ?: "Unable to decode first page"))
+                                (preview?.exceptionOrNull()?.message ?: "Unable to decode selected page"))
                             frames.isNullOrEmpty() -> Text("No readable preview frames.")
                             else -> {
                                 val current = previewIndex.coerceIn(0, frames.lastIndex)
-                                Image(
-                                    bitmap = frames[current].asImageBitmap(),
-                                    contentDescription = "Converted first page, screen ${current + 1}",
-                                    modifier = Modifier.fillMaxWidth().height(290.dp),
-                                    contentScale = ContentScale.Fit,
-                                )
+                                Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
+                                    val bitmap=displayBitmap
+                                    if(bitmap!=null)Image(
+                                        bitmap=bitmap.asImageBitmap(),
+                                        contentDescription="Converted selected page, screen ${current+1}",
+                                        modifier=Modifier.fillMaxSize(),
+                                        contentScale=ContentScale.Fit,
+                                    )else Text("Loading screen…")
+                                }
                                 if (frames.size == previewFrameLimit && previewFrameLimit < 64) {
                                     TextButton(onClick = { previewFrameLimit = minOf(64, previewFrameLimit + 8) }) {
                                         Text("Show more preview screens")
@@ -280,16 +349,18 @@ fun NooirExportDialog(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     TextButton(enabled = current > 0, onClick = { previewIndex = current - 1 }) {
-                                        Text("Previous")
+                                        Text("Previous screen")
                                     }
                                     Text("Screen ${current + 1} of ${frames.size}" +
                                         if (frames.size == previewFrameLimit) " (first $previewFrameLimit)" else "")
                                     TextButton(enabled = current < frames.lastIndex,
                                         onClick = { previewIndex = current + 1 }) {
-                                        Text("Next")
+                                        Text("Next screen")
                                     }
                                 }
                             }
+                        }
+                        }
                         }
                     }
                 } else {
