@@ -1,0 +1,79 @@
+name: Import reviewed Windows guide captures (one-time docs QA)
+on:
+  push:
+    branches: [docs/public-guide-cleanup-20261130]
+    paths: ['.github/workflows/docs-import-reviewed-windows-captures.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/docs/public-guide-cleanup-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Import only the 14 previously reviewed synthetic QA screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          gh run download 46284412615 -R toshio2011/mihon-nooir -n mihonnooir-compose-library-visual -D "$tmp"
+          grep -Fx 'Actual Compose application window; synthetic original cover art and library data; commit eb4711f5c65c3c64b92eb9c2de1b2088fa4e178c' "$tmp/provenance.txt"
+          cat > "$tmp/REVIEWED.sha256" <<'HASHES'
+          06b941f94e6a10415ac2b003f28c4b4201c279b1207d56facdc0fd51cc98bc2e  compose-backup.png
+          a9bd44dab8a75168be052325bf7de3ec84def14df2f2cba5abc735090f3d18ad  compose-library.png
+          baa671145dbe3d4df3c54ee39132bafb86eaea36798e0bb3aadbef9218bff986  compose-manga-details.png
+          a63d5fb62bac6b9bd55b6879fe064e27356a759e236f9b776fa6435657708e41  compose-reader-page1.png
+          87ef1b55f7f720a9981592f044acc4490239682c963dec6438995fef0e6a18a3  compose-chapter-selection.png
+          6b88b2f53abc30177048a399ebb2f3f9ed481e71ffee1f02aa93f1101d30565c  compose-export-dialog.png
+          45f9ff49c0c9f817734aff5aa3d3bc385429b03a743dc1da855596f3fcfaf990  compose-export-ready.png
+          c3da9c1f40ce77d3e25926d228aa8694256286f7a225b8540c9effb9ba307e77  compose-export-complete.png
+          aa907ac9e5eba6d402dd93c97b6f0c560b2ca27620bc9c2118714c956bb5f2a1  compose-converted-book-preview.png
+          8580f11f4434430595de279964df0ae22844e1d443854564634e97be69bda977  compose-universal-hub.png
+          91036b63a35b8596a13798ac0dd398c315bea046f7b8324ea63f11269e349e64  compose-universal-converter.png
+          13399c13ef55b649c1bb6398f9671d59dd939e195fd95c31bb1fda61729e2d47  compose-web-editor.png
+          cc1558ace69161ad36ab01dd685cc5bc7f0e48e7f9f00a4b0279bd16da7a596d  compose-activity-queue.png
+          8fa91f6fc763efd7a5dd6f23ee19a19fc64264c8242bba4c95f7fed9169b790f  compose-send-to-device.png
+          HASHES
+          (cd "$tmp" && sha256sum -c REVIEWED.sha256)
+          dest=docs/screenshots/windows-preview
+          mkdir -p "$dest"
+          while read -r hash filename; do
+            cp "$tmp/$filename" "$dest/$filename"
+          done < "$tmp/REVIEWED.sha256"
+          cp "$tmp/REVIEWED.sha256" "$dest/SHA256SUMS"
+          printf '%s\n' 'Real Compose captures, synthetic test library, CI run 46284412615 artifact 15319777055, merge checkout eb4711f5c65c3c64b92eb9c2de1b2088fa4e178c. Captured on Linux virtual desktop; Windows packaged EXE tested separately in same run.' > "$dest/PROVENANCE.txt"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md")
+          s=p.read_text()
+          old="The PNGs are currently in the downloadable archive, not embedded in this Markdown file."
+          assert s.count(old)==1
+          s=s.replace(old,"The reviewed PNGs are embedded directly below; the archive is optional.")
+          groups={
+          '**Screenshot:** `compose-backup.png` (initial dialog, not a completed restore).':[("compose-backup.png","Backup and restore — initial dialog")],
+          '**Screenshots:** `compose-library.png`, `compose-manga-details.png`, `compose-reader-page1.png`, `compose-reader-page2.png`, `compose-updates.png`, `compose-history.png`.':[("compose-library.png","Library"),("compose-manga-details.png","Manga details and chapters"),("compose-reader-page1.png","Reader displaying the synthetic QA chapter")],
+          '**Screenshots:** `compose-chapter-selection.png`, `compose-export-dialog.png`, `compose-export-ready.png`, `compose-export-complete.png`, `compose-converted-book-preview.png`.':[("compose-chapter-selection.png","Select chapters"),("compose-export-dialog.png","Export dialog"),("compose-export-ready.png","Output path and export confirmation"),("compose-export-complete.png","Completed export"),("compose-converted-book-preview.png","Actual saved XTC preview")],
+          '**Screenshots:** `compose-more.png`, `compose-universal-hub.png`, `compose-universal-converter.png`.':[("compose-universal-hub.png","Universal converter source menu"),("compose-universal-converter.png","Local converter")],
+          '**Screenshot:** `compose-web-editor.png` (initial editor before adding a source).':[("compose-web-editor.png","Web to EPUB — initial editor")],
+          '**Screenshot:** `compose-activity-queue.png` (empty session).':[("compose-activity-queue.png","Activity queue — empty session")],
+          '**Screenshot:** `compose-send-to-device.png`.':[("compose-send-to-device.png","Send to Device")]
+          }
+          for old,items in groups.items():
+              assert s.count(old)==1, old
+              text="\n\n".join("**"+caption+"**\n\n![ "+caption+"](screenshots/windows-preview/"+name+")" for name,caption in items)
+              s=s.replace(old,text)
+          assert s.count("](screenshots/windows-preview/")==14
+          anchor="## 1. Download and launch"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"**On this page:** [Install](#1-download-and-launch) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)\n\n"+anchor)
+          p.write_text(s)
+          PY
+          git add -- docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md "$dest"
+          git diff --cached --stat
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Embed 14 reviewed Windows screenshots in the user guide'
+          git push origin HEAD:refs/heads/docs/public-guide-cleanup-20261130
