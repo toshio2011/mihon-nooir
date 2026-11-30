@@ -1,14 +1,14 @@
 # MihonNooir — Windows user guide
 
-> **Development preview:** App display version 1.0.20-preview; internal Windows package version 0.1.0. No official Windows release has been published. Keep your existing app and original backups.
+> **Development preview:** App display version 1.0.21-preview; Windows package version 1.0.21. No official Windows release has been published. Keep your existing app and original backups.
 
-[Download the latest tested Windows portable package](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319847474) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
+[Download the tested v1.0.21 Windows candidate and checksum](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365/artifacts/15345767239) · [Download actual screenshots and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615/artifacts/15319777055)
 
 The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The reviewed PNGs are embedded directly below; the archive is optional. GitHub login and artifact retention apply.
 
 *Screenshots are displayed at a comfortable size. Click or tap any image to open the original full-resolution capture.*
 
-**On this page:** [Install](#1-download-and-launch) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)
+**On this page:** [Install](#1-download-and-launch) · [Update](#update-mihonnooir) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)
 
 ## 1. Download and launch
 
@@ -24,6 +24,20 @@ $env:MIHONNOOIR_DATA_DIR = 'D:\MihonNooirComposeTest'
 Choose an available drive and a dedicated new folder. If a compatible local Suwayomi service already occupies port 4567, the app connects to it regardless of the data-folder override. Close your own existing service first if you intend an isolated test; never terminate unrelated processes.
 
 On first launch, choose **Set up MihonNooir**, then explicitly approve the pinned official Suwayomi download. Later launches can start the verified cached service automatically. If setup fails, report the error without deleting existing data.
+
+### Update MihonNooir
+
+In the Windows x64 Compose updater candidate, open **More → Check for updates**. This checks newer official combined release tags for a matching Compose package and its checksum; legacy Swing packages and Android APKs are not offered.
+
+1. Select **Check for updates** in the dialog.
+2. If a compatible update is found, select **Download update** and choose a folder. An existing ZIP is never overwritten.
+3. Wait for checksum and archive verification to finish. Select **Install side by side**, then choose a parent folder for the new application.
+4. When preparation succeeds, choose **Open new app folder**. Close the old application normally before launching **MihonNooir-Compose-Preview.exe** from the new folder.
+5. Keep the same data-directory configuration, including any custom `MIHONNOIR_DATA_DIR` value, and confirm your library and settings before removing the old application. Retain a separate backup of important data.
+
+The old application folder is not replaced and no new executable is launched automatically. If verification fails, retry the download or use **Release page**. The Windows preview is unsigned; SHA-256 verifies the archive against the official release checksum but is not an Authenticode signature.
+
+No compatible official Windows release has been published yet, so a public release-to-release download cannot currently be demonstrated. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. Updater-specific UI captures and physical user-library acceptance remain pending.
 
 ## 2. Restore your library and extensions
 

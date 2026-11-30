@@ -71,6 +71,9 @@ jobs:
         run: python3 tools/apply_overlay.py upstream
       - name: Remove Android-wide installation capabilities
         run: python3 tools/secure_android_installers.py upstream
+      - name: Enable explicitly scoped self-update QA
+        if: github.head_ref == 'release-candidate/combined-v1.0.21-updaters-20261130'
+        run: python3 tools/enable_self_update_qa.py upstream
       - name: Verify onboarding does not call package-install permission API
         shell: bash
         run: |
@@ -138,7 +141,12 @@ jobs:
               fi
             done
             perms=$("$tools_dir/aapt" dump permissions "$apk")
-            for permission in REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION; do
+            denied="REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+            if [[ "${GITHUB_HEAD_REF:-}" == 'release-candidate/combined-v1.0.21-updaters-20261130' ]]; then
+              grep -Fq 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$perms"
+              denied="REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+            fi
+            for permission in $denied; do
               if grep -Fq "android.permission.$permission" <<< "$perms"; then
                 echo "Unexpected Android package management permission: $permission"
                 exit 1
@@ -198,7 +206,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           # The runner invokes each script line in a distinct shell. Keep all
           # variables, pipes and failure checks inside one tracked Bash file.
-          script: bash .github/scripts/panel-diagnostic-smoke.sh && (bash .github/scripts/web-epub-ui-screenshots.sh || echo "Web editor screenshot navigation was incomplete")
+          script: bash .github/scripts/panel-diagnostic-smoke.sh && (bash .github/scripts/web-epub-ui-screenshots.sh || echo "Web editor screenshot navigation was incomplete") && bash .github/scripts/self-update-qa-smoke.sh
       - name: Upload experimental Web to EPUB emulator screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -224,6 +232,7 @@ jobs:
             android-panel-diagnostic-inspection.json
             android-panel-diagnostic-logcat.txt
             android-panel-instrumentation-packages.txt
+            self-update-instrumentation.txt
           if-no-files-found: warn
 
   android-pdf-long-smoke:
