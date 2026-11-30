@@ -34,6 +34,20 @@ Download from the [official v1.0.20 release](https://github.com/toshio2011/mihon
 
 [Current release notes](releases/v1.0.20.md) · [Build/update details](UPDATES.md)
 
+## Updating MihonNooir
+
+The combined v1.0.21 **development candidate** introduces in-app verified self-updates on Android 9 and later. The currently published v1.0.20 still uses the browser download flow.
+
+When the new updater is available in an official build:
+
+1. Open the app's update notification or update check. Review the release notes.
+2. Tap **Download update** and wait for the official APK download and verification.
+3. Tap **Install**. If Android asks to allow MihonNooir as an installation source, approve only if you wish to install the official update, return to the app and tap **Install** again.
+4. Confirm the system installation dialog. Do not uninstall the existing application or clear its data.
+5. If verification or installation fails, use the official release page and retain your backup.
+
+The updater checks the official download address, architecture, checksum, package identity, version and installed signing certificate. It does not silently install or restore the privileged extension installer. The normal Android installation permission is broader than self-updates; the app's code restricts this path. A public release-to-release update through the new UI and physical library migration remain unverified. Updater screenshots are pending.
+
 ## First launch and local book conversion
 
 ### A. Finish first-run setup

@@ -14,6 +14,12 @@ Since v1.0.18, the app directs the in-app update checker to this repository, sel
 
 See [installation](GETTING_STARTED.md) and [v1.0.20 release verification](releases/v1.0.20.md).
 
+### v1.0.21 combined candidate (not yet published)
+
+The Android self-update candidate restores in-app download and user-confirmed Android installation with checks for official release URL, ABI, SHA-256, exact package, newer version and existing signing identity. Only the normal install-source permission is restored in the explicit QA build; privileged or silent installation remains disabled. The separate Windows Compose updater accepts only newer stable combined tags containing the dedicated Compose portable ZIP and checksum. It prepares a new app folder without overwriting the running version; users close the old app and launch the new version themselves.
+
+See [Android update instructions](GETTING_STARTED.md#updating-mihonnooir) and [Windows update instructions](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#update-mihonnooir). Both require final integration acceptance. Public release-to-release updater behavior and physical user-library preservation have not been demonstrated. Windows packages are unsigned.
+
 ### Contributor policy
 
 Keep the independent numeric version in `config/version.txt`. Publish official Android `vX.Y.Z` release tags with the five FOSS APKs and SHA-256 checksums, using the established persistent key. Repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` must never be committed. Verify signing and in-place upgrade before owner-approved publication. For v1.0.20, [signed verification](https://github.com/toshio2011/mihon-nooir/actions/runs/45363123609) and [artifact promotion](https://github.com/toshio2011/mihon-nooir/actions/runs/45402302298) are separate; publish only the verified artifact and check all uploaded assets before making the release public. Never automatically publish just because upstream Mihon changes. Windows uses a separate release track and remains unreleased.
