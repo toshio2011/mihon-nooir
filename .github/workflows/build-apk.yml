@@ -71,9 +71,9 @@ jobs:
         run: python3 tools/apply_overlay.py upstream
       - name: Remove Android-wide installation capabilities
         run: python3 tools/secure_android_installers.py upstream
-      - name: Enable verified self-update for v1.0.21
+      - name: Enable verified self-update for v1.0.21 and v1.0.22
         run: |
-          if [[ "$(cat config/version.txt)" == '1.0.21' ]]; then
+          if [[ "$(cat config/version.txt)" =~ ^1\.0\.(21|22)$ ]]; then
             python3 tools/enable_self_update_qa.py upstream
           fi
       - name: Verify onboarding does not call package-install permission API
@@ -144,7 +144,7 @@ jobs:
             done
             perms=$("$tools_dir/aapt" dump permissions "$apk")
             denied="REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
-            if [[ "$version" == '1.0.21' ]]; then
+            if [[ "$version" =~ ^1\.0\.(21|22)$ ]]; then
               grep -Fq 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$perms"
               denied="REQUEST_DELETE_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION"
             fi

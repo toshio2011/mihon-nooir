@@ -47,6 +47,10 @@ These are the released preset values, not a new hardware certification. Picco of
 
 The reordered candidate passed [Android CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227300991) and [Compose CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227301006). Real screenshots of this updated picker and physical-device acceptance are pending. The previously distributed MihonNooirTest APK still uses its earlier ordering.
 
+### v1.0.22 firmware-picker patch (candidate)
+
+Select the hardware model once, then select **Stock** or **CrossPoint** for Picco, X4 Classic, Sticky, PaperMono, Metalio E-Ink 4, EEGOREAD A4 and OnePage. New hardware choices default to Stock. Existing saved CrossPoint IDs retain their firmware choice and existing output dimensions, formats and compatible Wi-Fi behavior. For the six previously CrossPoint-only devices, Stock offers generic local EPUB 2/3 export without claiming stock playback compatibility, and does not enable direct Wi-Fi. The stock Picco retains its existing EPUB/Tiles route. Other device profiles are unchanged.
+
 ### Firmware and Send to Device (experimental preview)
 
 Select the hardware first. For BOOX Picco only, the preview offers Stock or CrossPoint under Reader firmware. Leave Stock selected unless compatible CrossPoint firmware is already installed. MihonNooir does not install or flash firmware.

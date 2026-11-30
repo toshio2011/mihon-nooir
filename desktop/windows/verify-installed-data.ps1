@@ -9,6 +9,7 @@ $version=(Get-Content desktop/windows-version.txt -Raw).Trim()
 $previousVersion = switch ($version) {
   '0.1.0' { '0.0.9' }
   '1.0.21' { '0.1.0' }
+  '1.0.22' { '1.0.21' }
   default { throw "No reviewed synthetic predecessor for $version" }
 }
 if ([version]$previousVersion -ge [version]$version) { throw 'Synthetic predecessor must be older' }

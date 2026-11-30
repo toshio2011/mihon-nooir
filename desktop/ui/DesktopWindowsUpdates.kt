@@ -27,7 +27,7 @@ internal data class DesktopWindowsRelease(
 )
 
 internal object DesktopWindowsUpdates {
-    const val CURRENT_VERSION = "1.0.21"
+    const val CURRENT_VERSION = "1.0.22"
     private const val PREFIX = "windows-v"
     private const val GITHUB = "https://github.com/toshio2011/mihon-nooir"
     private const val API = "https://api.github.com/repos/toshio2011/mihon-nooir/releases?per_page=100"
