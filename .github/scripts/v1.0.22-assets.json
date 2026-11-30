@@ -73,5 +73,10 @@
         "MihonNooir-Desktop-1.0.22-linux-arm64.tar.gz"
       ]
     ]
+  ],
+  "signedArtifact": [
+    15354358603,
+    "mihonnooir-v1.0.22-signed-updater-enabled-candidate",
+    "5623c8fdc2e9dd57e77de49b2d5913918cc3745dfa026c487e4ca62c2f887516"
   ]
 }

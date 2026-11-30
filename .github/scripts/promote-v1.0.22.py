@@ -49,15 +49,9 @@ def extract(path,packages,manifests,extra=(),retain=()):
         for m in retain:
             (dist/m).write_bytes(z.read(m))
     path.unlink()
-# Authenticated exact run, expected name, unique live artifact, and digest.
-# Never use an arbitrary latest artifact or sign/rebuild during publication.
-signed_name="mihonnooir-v1.0.22-signed-updater-enabled-candidate"
-found=[a for a in api("actions/runs/"+str(spec["signedRun"])+"/artifacts?per_page=100")["artifacts"] if a["name"]==signed_name and not a["expired"]]
-assert len(found)==1
-a=found[0]
-assert re.fullmatch(r"sha256:[0-9a-f]{64}",a["digest"])
+# Exact signed artifact ID and digest from the reviewed successful signing job.
 apk=["app-"+abi+"-foss.apk" for abi in ("arm64-v8a","armeabi-v7a","universal","x86","x86_64")]
-extract(download("android",a["id"],signed_name,a["digest"][7:],spec["signedRun"],spec["signedCandidate"]),apk,["SHA256SUMS.txt"],retain=["SHA256SUMS.txt"])
+extract(download("android",*spec["signedArtifact"],spec["signedRun"],spec["signedCandidate"]),apk,["SHA256SUMS.txt"],retain=["SHA256SUMS.txt"])
 extract(download("compose",*spec["compose"],spec["composeRun"],spec["candidate"]),["MihonNooir-Compose-Windows-1.0.22-x64.zip"],["SHA256SUMS-compose-windows.txt"],retain=["SHA256SUMS-compose-windows.txt"])
 native=[]
 for platform,aid,name,digest,packages in spec["native"]:
