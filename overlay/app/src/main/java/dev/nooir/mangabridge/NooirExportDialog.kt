@@ -7,6 +7,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -224,10 +233,28 @@ fun NooirExportDialog(
                 }
                 if (activePreviewUri != null) {
                     TextButton(onClick = { showPreview = !showPreview; previewIndex = 0 }) {
-                        Text(if (showPreview) "Hide first-page preview" else "Preview first page")
+                        Text("Live preview")
                     }
-                    if (showPreview) {
-                        Text("Live preview: changing conversion settings automatically renders the updated result.")
+                    if (showPreview) Dialog(onDismissRequest={showPreview=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
+                        Surface(modifier=Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        var originalView by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={showPreview=false}){Text("‹ Back")}
+                            Text("Live preview",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){
+                            TextButton(onClick={originalView=true},enabled=!originalView){Text("Original")}
+                            TextButton(onClick={originalView=false},enabled=originalView){Text("Converted")}
+                        }
+                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewRefresh){
+                            value=withContext(Dispatchers.IO){
+                                runCatching{AndroidPageSource(context).previewOriginal(activePreviewUri)}
+                            }
+                        }
+                        val originalBitmap=original?.getOrNull()
+                        DisposableEffect(originalBitmap){onDispose{originalBitmap?.recycle()}}
+                        Text("Back to conversion settings to adjust; reopen preview to see the updated result.")
                         TextButton(onClick = { previewRefresh++; previewIndex = 0 }) {
                             Text("Refresh preview")
                         }
@@ -260,7 +287,12 @@ fun NooirExportDialog(
                         DisposableEffect(frames) {
                             onDispose { frames?.forEach { it.recycle() } }
                         }
-                        when {
+                        if(originalView){
+                            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                                if(originalBitmap!=null)Image(originalBitmap.asImageBitmap(),"Original manga page",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                else Text(if(original==null)"Loading original…" else "Unable to load original page.")
+                            }
+                        }else when {
                             preview == null -> Text("Rendering preview…")
                             preview?.isFailure == true -> Text("Preview failed: " +
                                 (preview?.exceptionOrNull()?.message ?: "Unable to decode first page"))
@@ -270,7 +302,7 @@ fun NooirExportDialog(
                                 Image(
                                     bitmap = frames[current].asImageBitmap(),
                                     contentDescription = "Converted first page, screen ${current + 1}",
-                                    modifier = Modifier.fillMaxWidth().height(290.dp),
+                                    modifier = Modifier.fillMaxWidth().weight(1f),
                                     contentScale = ContentScale.Fit,
                                 )
                                 if (frames.size == previewFrameLimit && previewFrameLimit < 64) {
@@ -290,6 +322,8 @@ fun NooirExportDialog(
                                     }
                                 }
                             }
+                        }
+                        }
                         }
                     }
                 } else {

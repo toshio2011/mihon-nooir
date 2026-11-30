@@ -160,6 +160,7 @@ private fun ComposePreviewPages(device:String,format:ExportFormat,options:MangaC
         catch(e:Exception){error=true}
         finally { rendering=false }
     }
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
     Text("Preview selected manga",style=MaterialTheme.typography.titleMedium)
     if(remote || localInput!=null){
         Text("Preview pages from your selected manga. Changes to conversion settings update the rendered screens.",style=MaterialTheme.typography.bodySmall)
@@ -244,4 +245,5 @@ private fun ComposePreviewPages(device:String,format:ExportFormat,options:MangaC
             if(data?.truncated==true) Text("Preview is limited to the first 12 frames or 24 MiB. Export is not subject to this preview limit.",style=MaterialTheme.typography.bodySmall)
         }
     }
+}
 }

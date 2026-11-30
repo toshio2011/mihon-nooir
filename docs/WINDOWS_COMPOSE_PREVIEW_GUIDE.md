@@ -76,7 +76,7 @@ Updates shows recently fetched local chapter records; History shows saved readin
 1. Open manga details, choose **Select chapters**, tick the desired chapters and select **Export**.
 2. Choose your device, supported firmware and output format. For a typical XTEink manga export, start with Apply manga settings, XTC, Panel by Panel and Auto Fit; review the actual values. XTCH provides four grayscale levels where supported.
 3. Choose a new output filename. Export does not replace existing files; a missing downloaded chapter may require approval.
-4. In the upcoming selected-manga preview improvement, open **Live conversion preview → Preview first page** to preview the selected chapter directly. Navigate **Previous/Next page** and **Previous/Next screen** to inspect split frames. Changing conversion settings rerenders the current page. The current v1.0.22 release still uses **Choose sample page** for chapter export and **Preview selected book** for local comics.
+4. In the upcoming selected-manga preview improvement, open **Live conversion preview** to launch a separate resizable adjustment window with Original and Converted views, page and split-screen navigation, device and conversion settings, and Apply settings or Cancel. Rendering refreshes after changes. Reader pages and preview images offer zoom controls, double-click and drag-to-pan. The current v1.0.22 release still uses **Choose sample page** for chapter export and **Preview selected book** for local comics.
 5. Export or queue the task. Preview the actual saved XTC/XTCH pages and inspect the artwork before transferring.
 
 **Select chapters**
