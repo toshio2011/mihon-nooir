@@ -16,6 +16,9 @@ import javax.swing.JFileChooser
 
 @Composable
 internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
+    LaunchedEffect(Unit) {
+        if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_WINDOWS_UPDATE_DIALOG_OPEN")
+    }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Check for a newer official Windows Compose release.") }

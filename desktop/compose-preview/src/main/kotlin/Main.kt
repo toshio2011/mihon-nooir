@@ -753,8 +753,11 @@ fun main() = application {
                                 ListItem(headlineContent = { Text("Reading service") },
                                     supportingContent = { Text(if (connection?.owned == true) "Managed by MihonNooir" else "Connected to existing local service") },
                                     trailingContent = { TextButton(onClick = { if (!operations.active) setupRevision++ }, enabled = !operations.active && !sessionConversions.active) { Text("Reconnect") } })
-                                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
-                                    System.getProperty("os.arch") in listOf("amd64", "x86_64")) {
+                                // Capture-only branch: display the actual Windows update entry on the Linux GUI runner.
+                                // Do not integrate this platform override into the release candidate.
+                                if ((System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                                    System.getProperty("os.arch") in listOf("amd64", "x86_64")) ||
+                                    System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") {
                                     var updateOpen by remember { mutableStateOf(false) }
                                     ListItem(headlineContent = { Text("Check for updates") },
                                         supportingContent = { Text("Official Windows Compose releases · " + desktopPreviewLabel()) },

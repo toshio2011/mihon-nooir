@@ -227,6 +227,21 @@ import -window root "$out/compose-send-to-device.png"
 test -s "$out/compose-send-to-device.png"
 xdotool key Escape
 sleep 2
+# Capture the genuine idle updater dialog. No GitHub request, download, or install.
+# The capture-only branch exposes the Windows entry on Linux; production remains Windows x64.
+xdotool mousemove --window "$window" 970 648 click 1
+for i in {1..20}; do
+  if grep -Fxq 'QA_WINDOWS_UPDATE_DIALOG_OPEN' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_WINDOWS_UPDATE_DIALOG_OPEN' "$out/application.log"
+sleep 2
+import -window root "$out/compose-app-update.png"
+test -s "$out/compose-app-update.png"
+identify "$out/compose-app-update.png" >> "$out/window.txt"
+printf '%s\n' 'Updater dialog captured from actual Compose app with capture-only Linux visibility override; no release check or installation executed.' >> "$out/provenance.txt"
+xdotool key Escape
+sleep 2
 # Open the source hub and capture its actual window, then click Local files.
 xdotool mousemove --window "$window" 970 148 click 1
 for i in {1..20}; do
