@@ -99,7 +99,8 @@ class AndroidPageSource(private val context: Context) {
      */
     // Resolve the same selected image for Original and Converted; no chapter export,
     // network write, or persistent copy is performed. Bound temporary archive copies.
-    private fun <T> withPreviewImage(uri:Uri, sourceIndex:Int, use:(String,Int,()->InputStream)->T):T {
+    private fun <T> withPreviewImage(uri:Uri, sourceIndex:Int, checkCancelled:()->Unit, use:(String,Int,()->InputStream)->T):T {
+        checkCancelled()
         require(sourceIndex>=0)
         val filename=name(uri)
         if(!filename.endsWith(".cbz",true)&&!filename.endsWith(".zip",true)) {
@@ -113,6 +114,7 @@ class AndroidPageSource(private val context: Context) {
                     val buffer=ByteArray(64*1024)
                     var total=0L
                     while(true){
+                        checkCancelled()
                         val n=input.read(buffer)
                         if(n<0)break
                         total+=n
@@ -121,20 +123,22 @@ class AndroidPageSource(private val context: Context) {
                     }
                 }
             }?:error("Cannot open preview archive")
+            checkCancelled()
             return ZipFile(temp).use { zip ->
-                val entries=zip.entries().asSequence().filter{!it.isDirectory&&imageExtension(it.name)}.take(5001).toList()
+                val entries=zip.entries().asSequence().onEach{checkCancelled()}.filter{!it.isDirectory&&imageExtension(it.name)}.take(5001).toList()
                 require(entries.isNotEmpty()&&entries.size<=5000){"Unsupported preview archive page count"}
                 val sorted=entries.sortedWith{a,b->NaturalPageOrder.compare(a.name,b.name)}
                 require(sourceIndex in sorted.indices){"No such source page"}
                 val entry=sorted[sourceIndex]
+                checkCancelled()
                 use(entry.name,sorted.size){zip.getInputStream(entry)}
             }
         } finally {temp.delete()}
     }
 
-    fun previewSourceCount(sourceUri:Uri):Int = withPreviewImage(sourceUri,0){_,count,_->count}
+    fun previewSourceCount(sourceUri:Uri,checkCancelled:()->Unit={}):Int = withPreviewImage(sourceUri,0,checkCancelled){_,count,_->count}
 
-    fun previewOriginal(sourceUri:Uri,sourceIndex:Int=0):Bitmap = withPreviewImage(sourceUri,sourceIndex){_,_,stream->
+    fun previewOriginal(sourceUri:Uri,sourceIndex:Int=0,checkCancelled:()->Unit={}):Bitmap = withPreviewImage(sourceUri,sourceIndex,checkCancelled){_,_,stream->
         val original=decode(stream)
         val factor=minOf(1f,1800f/maxOf(original.width,original.height))
         if(factor>=1f)original else try {
@@ -149,9 +153,10 @@ class AndroidPageSource(private val context: Context) {
         fixedFramebuffer: Boolean = true,
         maxFrames: Int = 24,
         sourceIndex: Int = 0,
+        checkCancelled: () -> Unit = {},
     ): List<QuantizedPage> {
         require(maxFrames in 1..64) { "Preview frame limit must be 1..64" }
-        return withPreviewImage(sourceUri,sourceIndex){filename,_,stream->
+        return withPreviewImage(sourceUri,sourceIndex,checkCancelled){filename,_,stream->
             val image=decode(stream)
             val pageOptions=optionsForFile(filename,options).let{
                 if(sourceIndex==0&&options.keepChapterFirstPageWhole)it.copy(panelMode="OFF",splitSpreads=false,
@@ -159,7 +164,7 @@ class AndroidPageSource(private val context: Context) {
             }
             try{
                 render(image,width,height,depth,pageOptions,fixedFramebuffer,rawInput=stream)
-                    .take(maxFrames).toList()
+                                    .onEach{checkCancelled()}.take(maxFrames).toList()
             }finally{image.recycle()}
         }
     }
