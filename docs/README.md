@@ -2,16 +2,16 @@
 
 Everything you need to install, read, convert and transfer your books.
 
-[Home](../README.md) · [Official Android downloads](https://github.com/toshio2011/mihon-nooir/releases) · [Report an issue](https://github.com/toshio2011/mihon-nooir/issues)
+[Home](../README.md) · [Official Android and Windows downloads](https://github.com/toshio2011/mihon-nooir/releases) · [Report an issue](https://github.com/toshio2011/mihon-nooir/issues)
 
 ## Start here
 
 | Platform | Guide |
 |---|---|
-| Android (stable v1.0.20) | [Android user guide (with screenshots)](GETTING_STARTED.md) |
-| Windows (development preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
+| Android (stable v1.0.21) | [Android user guide (with screenshots)](GETTING_STARTED.md) |
+| Windows x64 (v1.0.21 portable preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
 
-Windows is not yet an official release. The upcoming firmware-aware Android and Windows features described in development guides are not all included in v1.0.20.
+Both platforms share version 1.0.21. Android is officially signed; Windows is an unsigned portable preview. Firmware-aware transfer requires compatible reader firmware.
 
 ## Read and convert
 
@@ -31,7 +31,7 @@ Windows is not yet an official release. The upcoming firmware-aware Android and 
 | Task | Guide |
 |---|---|
 | Find your reader | [Device compatibility](DEVICE_PROFILES.md) |
-| Choose a transfer method | [Send to Device (upcoming)](SEND_TO_DEVICE.md) |
+| Choose a transfer method | [Send to Device](SEND_TO_DEVICE.md) |
 | Connect via Wi-Fi on stable Android | [Wi-Fi transfer](WIFI_TRANSFER.md) |
 | Manage transfers and activity | [Device files and queue](DEVICE_FILES_AND_QUEUE.md) |
 | Covers and book information | [XTC/XTCH metadata](XTC_METADATA.md) |

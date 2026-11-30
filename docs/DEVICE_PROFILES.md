@@ -2,7 +2,7 @@
 
 > **Screenshot guide:** Device-profile screenshots are pending. See [actual saved-book viewer captures](ANDROID_VISUAL_GUIDE.md#d-inspect-a-finished-xtcxtch) for the separate output-inspection workflow.
 
-> **Current Android release:** [MihonNooir v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) (24 November 2026). This guide describes shipped features; see [release notes](releases/v1.0.20.md). Individual inputs, sources and reader firmware may behave differently. Windows is not publicly released.
+> **Current release:** [MihonNooir v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) (30 November 2026). Android is officially signed; Windows x64 is an unsigned Compose portable preview. See [release notes](releases/v1.0.21.md). Individual inputs, sources and reader firmware may behave differently.
 
 MihonNooir now separates **export output profiles** from **network-transfer capabilities**. Presets choose the image canvas size and `Auto` format; they **do not** make all formats compatible with all reader firmware.
 
@@ -27,11 +27,11 @@ In a manga's **Export** dialog, or in **More → Nooir Tools → Universal Book 
 
 For custom profiles, enter width and height in pixels. Each edge must be **64–4096 px**, with **3,000,000 pixels maximum** total. Unknown device IDs are rejected rather than silently using the X4 size.
 
-### Upcoming Android and Windows preview device order
+### Android and Windows v1.0.21 device order
 
-The development candidate groups the shared picker as **XTEink → BOOX → Kindle → Kobo → PocketBook → Custom**. Existing saved device IDs, dimensions and output formats have not changed. The stable v1.0.20 table above remains separate.
+The v1.0.21 release groups the shared picker as **XTEink → BOOX → Kindle → Kobo → PocketBook → Custom**. Existing saved device IDs, dimensions and output formats have not changed. The table above lists legacy baseline presets; the expanded catalog below adds new options.
 
-| BOOX preview preset (picker order) | Canvas | Auto format |
+| BOOX preset (picker order) | Canvas | Auto format |
 |---|---:|---|
 | Go 6 | 1072×1448 | CBZ |
 | Palma | 824×1648 | CBZ |
@@ -43,7 +43,7 @@ The development candidate groups the shared picker as **XTEink → BOOX → Kind
 | Go Color 7 (Gen II) | 1264×1680 | CBZ |
 | Picco | 480×800 | EPUB |
 
-These are the existing development preset values, not a new hardware certification. Picco offers EPUB 2 and EPUB 3 only. Other listed BOOX presets offer EPUB 2, EPUB 3 and CBZ. Color devices use the native monochrome canvas; color display resolution can differ. BOOX transfer is external via supported methods (Tiles for Picco, BOOXDrop where supported, or USB), not the XTEink Wi-Fi protocol. Larger BOOX profiles are still being qualified and are not selectable here.
+These are the released preset values, not a new hardware certification. Picco offers EPUB 2 and EPUB 3 only. Other listed BOOX presets offer EPUB 2, EPUB 3 and CBZ. Color devices use the native monochrome canvas; color display resolution can differ. BOOX transfer is external via supported methods (Tiles for Picco, BOOXDrop where supported, or USB), not the XTEink Wi-Fi protocol. Larger BOOX profiles are still being qualified and are not selectable here.
 
 The reordered candidate passed [Android CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227300991) and [Compose CI](https://github.com/toshio2011/mihon-nooir/actions/runs/46227301006). Real screenshots of this updated picker and physical-device acceptance are pending. The previously distributed MihonNooirTest APK still uses its earlier ordering.
 
@@ -96,4 +96,4 @@ XTCH custom dimensions require a **height divisible by 8 pixels** (for example 8
 
 The larger non-XTEink EPUB/CBZ pages consume more Android memory during conversion. Try a short volume first. Device dimensions and basic format guidance were crosschecked with [MangaPoint's public device profiles](https://github.com/W1seGit/MangaPoint/blob/main/crates/device-profiles/src/lib.rs), but this UI is independently implemented and real-device validation is still required.
 
-**Status:** These profiles are included in Android v1.0.20. Windows development remains separate; profiles describe output dimensions, not firmware support.
+**Status:** These profiles are included in v1.0.21 Android and Windows Compose preview; profiles describe output dimensions, not firmware support.

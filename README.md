@@ -58,7 +58,7 @@ Read manga on Android · Choose chapters · Convert books · Send to XTEink over
 - **EPUB 3 Modern**: existing modern fixed-image EPUB export remains a separate choice.
 - **XTC Fast**: portable XTC 1-bit row-major bitmap pages and chapter records.
 - **XTCH High Quality**: portable 2-bit, four-level grayscale with correct first-page cover and chapter indexing.
-- **Reader presets**: X3, X4, X4 Pro, select Kindle, Kobo, Boox and PocketBook models, or a safe custom resolution. XTEink-only Wi-Fi delivery is disabled for other readers.
+- **Reader presets**: X3, X4, X4 Pro, select Kindle, Kobo, Boox and PocketBook models, or a safe custom resolution. Direct Wi-Fi requires a compatible firmware server; see [Send to Device](docs/SEND_TO_DEVICE.md).
 - **Cover choice**: include a real series cover, or start directly with the first selected chapter page. Portable XTC/XTCH exports omit the private JSON trailer by default; optional extended metadata is experimental.
 
 [**Detailed compatibility, image encoding, synopsis, cover and reconversion guide →**](docs/EXPORT_FORMATS_EPUB2.md)
@@ -122,11 +122,11 @@ The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls 
 
 These features are available in the current Android release. Individual source, input and firmware compatibility can vary. The XTEink Wi-Fi upload path has a conservative **180 MiB per-file** safety limit; it does not impose that limit on local PDF conversion. JavaScript-only website extraction and universal firmware metadata compatibility remain incomplete.
 
-## Windows desktop — in development
+## Windows desktop — public preview
 
-Windows is being developed as a separate desktop app with a local manga library/reader, optional Suwayomi integration, conversion and saved-book inspection, a job queue and compatible XTEink transfer. The portable and installer builds are unsigned development previews; there is **no official public Windows release yet**. Android includes the reviewed oversized-split and panel-detection improvements; further Windows-only development remains separate.
+The v1.0.21 x64 Compose portable preview includes the Android-inspired library and reader, optional Suwayomi backend, conversion, backup review, activity queue and firmware-aware transfer. This package is unsigned, not a stable Windows installer. Keep original backups and report real-device issues.
 
-[Windows development documentation](desktop/README.md) · [Open development pull requests](https://github.com/toshio2011/mihon-nooir/pulls)
+[Windows user guide](docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Windows ZIP](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/MihonNooir-Compose-Windows-1.0.21-x64.zip) · [Windows checksum](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/SHA256SUMS-compose-windows.txt)
 
 ## All user guides
 
@@ -150,7 +150,7 @@ Windows is being developed as a separate desktop app with a local manga library/
 
 This repository contains an **integration overlay**, not an independent rewrite of Mihon. Its [GitHub Actions workflow](.github/workflows/build-apk.yml) checks out the pinned Mihon revision from `config/mihon-upstream.sha`, applies `tools/apply_overlay.py`, runs smoke tests, and assembles a FOSS Android APK. Automated CI is not the same as on-device testing.
 
-- **[Official Android v1.0.20 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21)** — latest published APKs, [verified upgrade and test evidence](docs/releases/v1.0.20.md). Real-device results depend on firmware and input.
+- **[Official Android v1.0.21 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21)** — latest published APKs, [verified upgrade and test evidence](docs/releases/v1.0.21.md). Real-device results depend on firmware and input.
 - [**Roadmap / feature requests**](https://github.com/toshio2011/mihon-nooir/issues/8) — improvements and known work.
 
 For bug reports, include the **MihonNooir build/commit, Android version, input/source type, device and Folio Nooir firmware, destination folder, and exact error**. Please don't post copyrighted manga pages, credentials or private documents.

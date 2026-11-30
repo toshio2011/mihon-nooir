@@ -37,7 +37,7 @@ In the Windows x64 Compose preview, open **More → Check for updates**. This ch
 
 The old application folder is not replaced and no new executable is launched automatically. If verification fails, retry the download or use **Release page**. The Windows preview is unsigned; SHA-256 verifies the archive against the official release checksum but is not an Authenticode signature.
 
-v1.0.21 is the first public Windows Compose preview; a newer compatible public release is required to demonstrate release-to-release updating. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. Updater-specific UI captures and physical user-library acceptance remain pending.
+v1.0.21 is the first public Windows Compose preview; a newer compatible public release is required to demonstrate release-to-release updating. The [Windows candidate QA run](https://github.com/toshio2011/mihon-nooir/actions/runs/46349042365) exercised actual package preparation by the updater, a native launcher, fixture library loading and normal closure. [Actual updater dialog capture and test logs](https://github.com/toshio2011/mihon-nooir/actions/runs/46354294361/artifacts/15347731582) are available as separate visual QA evidence. The capture has not yet been embedded; physical user-library acceptance remains pending.
 
 ## 2. Restore your library and extensions
 
@@ -154,4 +154,4 @@ Keep original backups. Test your own extension sources, restore/export a backup 
 
 ## Screenshot provenance and verification
 
-The [latest combined Compose run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615) passed all five jobs, including actual Windows EXE startup, synthetic library and covers, and normal close. The [full desktop acceptance run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412627) passed all nine jobs including real Suwayomi and live web acceptance. Real extension sources, physical backup migration, reader compatibility, and remaining screenshot coverage are not certified by CI. No official Windows release has been published.
+The [combined release Compose run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133877) passed all five jobs, including actual Windows EXE startup, synthetic library and covers, and normal close. The [full desktop acceptance run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133894) passed all nine jobs including real Suwayomi and live web acceptance. Real extension sources, physical backup migration, reader compatibility, and remaining screenshot coverage are not certified by CI. The public v1.0.21 Windows x64 package is an unsigned preview.

@@ -1,6 +1,6 @@
-# Send to Device — Android and Windows development preview
+# Send to Device — Android and Windows v1.0.21
 
-> Experimental workflow for the upcoming MihonNooir release. The public v1.0.20 guide remains unchanged. UI screenshots and physical Picco acceptance are pending; the instructions below describe the new source implementation, not a signed release.
+> Included in v1.0.21 Android and Windows x64 Compose preview. Physical Picco acceptance remains pending; direct Wi-Fi requires compatible installed firmware. See the [Windows visual guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#8-send-to-device).
 
 ## 1. Choose your reader and firmware
 
