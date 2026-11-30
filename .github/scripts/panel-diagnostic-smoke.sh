@@ -51,6 +51,16 @@ test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0$' diagnostic-instrumentation.tx
 grep -Fxq 'OK (7 tests)' diagnostic-instrumentation.txt
 grep -Fxq 'INSTRUMENTATION_CODE: -1' diagnostic-instrumentation.txt
 
+adb shell am instrument -w -r \
+  -e class dev.nooir.mangabridge.NooirSelectedPreviewInstrumentedTest \
+  dev.nooir.mihontrial.foss.test/androidx.test.runner.AndroidJUnitRunner \
+  | tee android-selected-preview-instrumentation.txt
+grep -Fq 'INSTRUMENTATION_STATUS: test=selectedPageMatchesExportAndOriginalOrder' android-selected-preview-instrumentation.txt
+grep -Fq 'INSTRUMENTATION_STATUS: test=cancellationCleansTemporaryArchiveAndKeepsInput' android-selected-preview-instrumentation.txt
+grep -Fxq 'OK (2 tests)' android-selected-preview-instrumentation.txt
+grep -Fxq 'INSTRUMENTATION_CODE: -1' android-selected-preview-instrumentation.txt
+
+
 echo "Rendering public synthetic EPUB novels and images into XTC/XTCH on Android"
 adb shell am instrument -w -r \
   -e class dev.nooir.mangabridge.NooirEpubXtcInstrumentedTest \
