@@ -111,8 +111,18 @@ jobs:
           $logs = (Resolve-Path compose-windows-evidence).Path
           $fixture = $null
           try {
-            Expand-Archive -LiteralPath MihonNooir-Compose-Windows-Preview.zip -DestinationPath $qa
-            $exe = Join-Path $qa 'MihonNooir-Compose-Preview/MihonNooir-Compose-Preview.exe'
+            $archive = (Resolve-Path MihonNooir-Compose-Windows-Preview.zip).Path
+            $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $previous = Join-Path $qa 'old-app'
+            New-Item -ItemType Directory -Path $previous | Out-Null
+            $marker = Join-Path $previous 'old-app.marker'
+            'retain previous installation' | Set-Content -LiteralPath $marker
+            $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+            $dest = Join-Path $qa 'new-app'
+            gradle -p desktop/compose-preview qaPackagedUpdate "-PqaArchive=$archive" "-PqaSha=$sha" "-PqaDestination=$dest" "-PqaOldMarker=$marker" --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Actual portable update preparation failed' }
+            if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Old app marker changed' }
+            $exe = Join-Path $dest 'MihonNooir-Compose-Preview.exe'
             if (!(Test-Path -LiteralPath $exe)) { throw 'Extracted package launcher missing' }
             $fixtureScript = (Resolve-Path desktop/compose-preview/qa/preview_fixture.py).Path
             $fixtureLog = Join-Path $logs 'fixture.log'
@@ -132,7 +142,7 @@ jobs:
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -FixtureLog $fixtureLog 2>&1 | Tee-Object -FilePath (Join-Path $logs 'launcher.log')
             if (@(Get-Content -LiteralPath $fixtureLog) -contains 'REJECTED_OPERATION') { throw 'Unexpected fixture operation' }
             if ($fixture.HasExited) { throw 'App incorrectly terminated the externally owned fixture' }
-            'PASS: extracted portable Windows package, native window, library and normal close' | Set-Content (Join-Path $logs 'result.txt')
+            'PASS: production updater prepared actual portable Windows package; native window, library and normal close' | Set-Content (Join-Path $logs 'result.txt')
           } finally {
             if ($fixture) {
               $fixture.Refresh()

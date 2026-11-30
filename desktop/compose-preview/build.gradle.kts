@@ -129,3 +129,11 @@ tasks.register<JavaExec>("qaUpdateSelection") {
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("dev.nooir.desktop.compose.ComposeUpdateSmokeKt")
 }
+
+
+tasks.register<JavaExec>("qaPackagedUpdate") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposePackagedUpdateSmokeKt")
+    args(listOf("qaArchive", "qaSha", "qaDestination", "qaOldMarker").map { providers.gradleProperty(it).orElse("").get() })
+}
