@@ -71,6 +71,8 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 <a href="screenshots/windows-preview/compose-reader-page1.png"><img src="screenshots/windows-preview/compose-reader-page1.png" alt="Reader displaying the synthetic QA chapter" width="760"></a>
 
+**Upcoming library improvements (development):** Search all titles in the selected category by title or author (up to 5,000 entries), sort by title or unread count, and filter unread titles. Without an all-library search, sorting and filtering apply to the current 100-title page. Existing category and pagination behavior remains available.
+
 ## 4. Export manga for an e-reader
 
 1. Open manga details, choose **Select chapters**, tick the desired chapters and select **Export**.
@@ -108,6 +110,8 @@ These captures show a synthetic XTC export, not the compression dropdown.
 ## 5. Universal Converter: local manga, PDF and EPUB
 
 Open **More → Universal Converter**. Choose Local files, PDF files, Web link, Web novels or the finished-book inspector. Pick the input type before browsing. Select a compatible output and reader profile, review conversion settings, and choose a new destination file. For image manga, use panel and orientation options; for text EPUB, review typography. PDFs can use original-page rendering or supported reflow/companion EPUB options. Inspect actual saved XTC/XTCH when available.
+
+Development candidate: drag a supported local file or image folder from Windows Explorer onto the converter drop target. The input type is detected automatically; review conversion settings and choose the output before starting. Multiple files can be dropped in Activity Queue after choosing the matching batch input type. Repeated drops append unique canonical paths; output names are retained for existing selections. Search and status filters in Activity Queue change the displayed records only, not conversion order or state.
 
 **Universal converter source menu**
 
