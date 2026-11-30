@@ -753,6 +753,14 @@ fun main() = application {
                                 ListItem(headlineContent = { Text("Reading service") },
                                     supportingContent = { Text(if (connection?.owned == true) "Managed by MihonNooir" else "Connected to existing local service") },
                                     trailingContent = { TextButton(onClick = { if (!operations.active) setupRevision++ }, enabled = !operations.active && !sessionConversions.active) { Text("Reconnect") } })
+                                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+                                    System.getProperty("os.arch") in listOf("amd64", "x86_64")) {
+                                    var updateOpen by remember { mutableStateOf(false) }
+                                    ListItem(headlineContent = { Text("Check for updates") },
+                                        supportingContent = { Text("Official Windows Compose releases · " + desktopPreviewLabel()) },
+                                        trailingContent = { TextButton(onClick = { updateOpen = true }) { Text("Open") } })
+                                    if (updateOpen) ComposeUpdateDialog(desktopPreviewLabel().removeSuffix("-preview")) { updateOpen = false }
+                                }
                                 Text("Experimental desktop interface. Conversion jobs and chapter downloads are separate.")
                             }
                         }
