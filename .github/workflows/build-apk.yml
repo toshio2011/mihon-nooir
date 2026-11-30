@@ -232,6 +232,7 @@ jobs:
             android-panel-diagnostic-inspection.json
             android-panel-diagnostic-logcat.txt
             android-panel-instrumentation-packages.txt
+            self-update-instrumentation.txt
           if-no-files-found: warn
 
   android-pdf-long-smoke:

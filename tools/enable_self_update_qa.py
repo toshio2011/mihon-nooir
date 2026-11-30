@@ -67,6 +67,12 @@ def enable(root):
         s=s.replace("import "+unused+"\n","")
     model.write_text(s,encoding="utf-8")
     (ui/"NooirSelfUpdate.kt").write_text((Path(__file__).parent/"self_update/NooirSelfUpdate.kt").read_text(encoding="utf-8"),encoding="utf-8")
+    # Keep this exact Kotlin object only in the explicitly enabled QA build.
+    # Separate instrumentation APKs reference INSTANCE and its callable methods.
+    rules=root/"app/proguard-rules.pro"
+    if not rules.is_file(): raise RuntimeError("Missing upstream R8 rules")
+    with rules.open("a",encoding="utf-8") as out:
+        out.write("\n-keep class eu.kanade.tachiyomi.ui.more.NooirSelfUpdate { *; }\n")
     tests=root/"app/src/androidTest/java/eu/kanade/tachiyomi/ui/more"
     tests.mkdir(parents=True,exist_ok=True)
     (tests/"NooirSelfUpdateInstrumentedTest.kt").write_text((Path(__file__).parent/"self_update/NooirSelfUpdateInstrumentedTest.kt").read_text(encoding="utf-8"),encoding="utf-8")
