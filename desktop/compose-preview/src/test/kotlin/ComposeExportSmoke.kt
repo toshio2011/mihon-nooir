@@ -30,6 +30,21 @@ fun main(args: Array<String>) {
     check(readerSpreadStart(2,true)==1)
     check(readerSpreadEnd(3,4,true)==3)
     println("PASS: reader spreads cover all pages with reversible navigation")
+    val preferenceDir=java.nio.file.Files.createTempDirectory("nooir-reader-prefs")
+    try{
+        val store=ReaderPreferenceStore(preferenceDir)
+        check(store.load()==ReaderPreferences())
+        val saved=ReaderPreferences(MangaFit.WIDTH,true,"Continuous",170)
+        store.save(saved)
+        check(ReaderPreferenceStore(preferenceDir).load()==saved)
+        val metadata=preferenceDir.resolve("reader-preferences-v1.txt")
+        java.nio.file.Files.writeString(metadata,"invalid")
+        check(runCatching{store.load()}.isFailure)
+        check(runCatching{store.save(saved)}.isFailure)
+        check(java.nio.file.Files.readString(metadata)=="invalid")
+        check(runCatching{ReaderPreferences(continuousZoom=201)}.isFailure)
+    }finally{preferenceDir.toFile().deleteRecursively()}
+    println("PASS: reader defaults persist and invalid settings are preserved")
     require(args.size == 1 && args[0].isNotBlank())
     val folder = File(args[0]).canonicalFile
     require(folder.isDirectory)
