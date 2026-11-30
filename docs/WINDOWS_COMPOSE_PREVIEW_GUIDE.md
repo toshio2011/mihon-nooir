@@ -97,7 +97,7 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 **Upcoming immersive manga reader (development)**
 
-In the development candidate, **F11** or the Fullscreen button enters true fullscreen, hiding the navigation rail and ordinary reader chrome. **H** or Controls reveals the reader toolbar; Escape exits fullscreen before going back to chapter details. Previous/next, zoom, and explicit Save position remain available. Fullscreen preserves the current chapter and page and restores the previous window placement when leaving. These changes are not part of the published v1.0.22 yet.
+In the development candidate, **F11** or the Fullscreen button enters true fullscreen, hiding the navigation rail and ordinary reader chrome. **H** or Controls reveals the reader toolbar; Escape exits fullscreen before going back to chapter details. Previous/next, zoom, and explicit Save position remain available. Fullscreen preserves the current chapter and page and restores the previous window placement when leaving. Fit page, Fit width and Fit height change only the viewing scale; LTR/RTL changes left/right navigation without changing the logical chapter order. PageUp/PageDown still move backward/forward. Drag to pan oversized artwork. These changes are not part of the published v1.0.22 yet.
 
 **Actual saved XTC preview**
 

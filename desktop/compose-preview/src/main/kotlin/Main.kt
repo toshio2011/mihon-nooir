@@ -160,6 +160,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var savedPage by remember(card.id, chapter.id) { mutableStateOf<Int?>(null) }
     var saveStatus by remember(card.id, chapter.id) { mutableStateOf("") }
     val fullscreen=LocalReaderFullscreen.current
+    var fitMode by remember(card.id,chapter.id){mutableStateOf(MangaFit.PAGE)}
+    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(false)}
     var controls by remember(fullscreen.active){mutableStateOf(!fullscreen.active)}
     val showControls=!fullscreen.active||controls
     DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
@@ -194,8 +196,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             saveOpen=true;true
         } else if(manifest!=null && pageReady && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
             val target=when(event.key){
-                Key.DirectionRight,Key.PageDown->(page+1).coerceAtMost(manifest.pageCount-1)
-                Key.DirectionLeft,Key.PageUp->(page-1).coerceAtLeast(0)
+                Key.DirectionRight->(page+if(rightToLeft)-1 else 1).coerceIn(0,manifest.pageCount-1)
+                Key.DirectionLeft->(page+if(rightToLeft)1 else -1).coerceIn(0,manifest.pageCount-1)
+                Key.PageDown->(page+1).coerceAtMost(manifest.pageCount-1)
+                Key.PageUp->(page-1).coerceAtLeast(0)
                 Key.MoveHome->0
                 Key.MoveEnd->manifest.pageCount-1
                 Key.Spacebar->if(event.isShiftPressed)(page-1).coerceAtLeast(0) else (page+1).coerceAtMost(manifest.pageCount-1)
@@ -207,6 +211,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
         if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {fullscreen.exit();back()}, enabled = !saving) { Text("‹ Chapters") }
             Text(card.title + " · " + chapter.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ExportChoice(fitMode.label,MangaFit.entries.map{it.label},!saving){label->
+                fitMode=MangaFit.entries.first{it.label==label}
+            }
+            TextButton(onClick={rightToLeft=!rightToLeft},enabled=!saving){Text(if(rightToLeft)"RTL" else "LTR")}
             TextButton(onClick={fullscreen.toggle()},enabled=!saving&&!saveOpen&&!operations.active){
                 Text(if(fullscreen.active)"Exit fullscreen" else "Fullscreen (F11)")
             }
@@ -234,7 +242,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                         Text("Unable to display this page.")
                         Button(onClick = { pageRevision++ }) { Text("Retry page") }
                     }
-                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + (page + 1),Modifier.fillMaxSize(),showControls)
+                    else -> ZoomableMangaImage(rendered.getOrThrow(),"Page " + (page + 1),Modifier.fillMaxSize(),showControls,fitMode)
                 }
                 if(fullscreen.active&&!showControls){
                     Surface(Modifier.align(Alignment.TopEnd).padding(6.dp),shape=MaterialTheme.shapes.small,
@@ -247,9 +255,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
                         shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={page--},enabled=!saving&&pageReady&&page>0){Text("‹")}
+                            TextButton(onClick={page+=if(rightToLeft)1 else -1},enabled=!saving&&pageReady&&
+                                (if(rightToLeft)page+1<manifest.pageCount else page>0)){Text("‹")}
                             Text("${page+1} / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
-                            TextButton(onClick={page++},enabled=!saving&&pageReady&&page+1<manifest.pageCount){Text("›")}
+                            TextButton(onClick={page+=if(rightToLeft)-1 else 1},enabled=!saving&&pageReady&&
+                                (if(rightToLeft)page>0 else page+1<manifest.pageCount)){Text("›")}
                         }
                     }
                 }
@@ -840,15 +850,20 @@ fun main() = application {
 }
 
 
+internal enum class MangaFit(val label:String,val contentScale:ContentScale){
+    PAGE("Fit page",ContentScale.Fit),WIDTH("Fit width",ContentScale.FillWidth),HEIGHT("Fit height",ContentScale.FillHeight)
+}
 /** View-only zoom: never alters conversion output, source bytes or reading position. */
 @Composable
-internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier,showControls:Boolean=true) {
-    var scale by remember(image){mutableStateOf(1f)}
-    var offset by remember(image){mutableStateOf(Offset.Zero)}
+internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Modifier=Modifier,showControls:Boolean=true,fitMode:MangaFit=MangaFit.PAGE) {
+    var scale by remember(image,fitMode){mutableStateOf(1f)}
+    var offset by remember(image,fitMode){mutableStateOf(Offset.Zero)}
     var viewport by remember{mutableStateOf(IntSize.Zero)}
     fun clamp(p:Offset,z:Float):Offset {
-        if(z<=1f)return Offset.Zero
-        val fit=minOf(viewport.width.toFloat()/image.width,viewport.height.toFloat()/image.height)
+        if(viewport.width<=0||viewport.height<=0)return Offset.Zero
+        val w=viewport.width.toFloat()/image.width
+        val h=viewport.height.toFloat()/image.height
+        val fit=when(fitMode){MangaFit.PAGE->minOf(w,h);MangaFit.WIDTH->w;MangaFit.HEIGHT->h}
         val x=((image.width*fit*z-viewport.width)/2).coerceAtLeast(0f)
         val y=((image.height*fit*z-viewport.height)/2).coerceAtLeast(0f)
         return Offset(p.x.coerceIn(-x,x),p.y.coerceIn(-y,y))
@@ -863,7 +878,7 @@ internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Mo
         offset=clamp(moved,next)
     }
     Box(modifier.clipToBounds().onSizeChanged{viewport=it;offset=clamp(offset,scale)}
-        .pointerInput(image){
+        .pointerInput(image,fitMode){
             awaitPointerEventScope {
                 while(true){
                     val event=awaitPointerEvent()
@@ -883,18 +898,18 @@ internal fun ZoomableMangaImage(image:ImageBitmap,description:String,modifier:Mo
         // Gesture coordinates stay in the unscaled viewport. Native pinch is
         // accepted when the platform delivers multiple pointers to Compose.
         Box(Modifier.fillMaxSize()
-            .pointerInput(image){detectTapGestures(onDoubleTap={point->zoom(if(scale>1f)1f else 2f,point)})}
-            .pointerInput(image){detectTransformGestures { centroid,pan,gestureZoom,_ ->
-                if(gestureZoom!=1f||scale>1f)zoom(scale*gestureZoom,centroid,pan)
+            .pointerInput(image,fitMode){detectTapGestures(onDoubleTap={point->zoom(if(scale>1f)1f else 2f,point)})}
+            .pointerInput(image,fitMode){detectTransformGestures { centroid,pan,gestureZoom,_ ->
+                if(gestureZoom!=1f||scale>1f||fitMode!=MangaFit.PAGE)zoom(scale*gestureZoom,centroid,pan)
             }}){
-            Image(image,contentDescription=description,contentScale=ContentScale.Fit,
+            Image(image,contentDescription=description,contentScale=fitMode.contentScale,
                 modifier=Modifier.fillMaxSize().graphicsLayer{scaleX=scale;scaleY=scale;translationX=offset.x;translationY=offset.y})
         }
         if(showControls) Row(Modifier.align(Alignment.TopEnd).padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             Surface(tonalElevation=4.dp,shape=MaterialTheme.shapes.small){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={zoom(scale-.25f)},enabled=scale>1f){Text("−")}
-                    TextButton(onClick={zoom(1f)}){Text(if(scale==1f)"Fit" else "${(scale*100).toInt()}%")}
+                    TextButton(onClick={scale=1f;offset=Offset.Zero}){Text(if(scale==1f)"Fit" else "${(scale*100).toInt()}%")}
                     TextButton(onClick={zoom(scale+.25f)},enabled=scale<4f){Text("+")}
                 }
             }
