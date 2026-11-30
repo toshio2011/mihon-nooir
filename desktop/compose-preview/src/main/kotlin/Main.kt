@@ -331,7 +331,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     TextButton(onClick = { exportOpen = true }, enabled = selectedIds.isNotEmpty() && !downloading) { Text("Export") }
                 }
             }
-            if (exportOpen) ComposeExport(card, visible.filter { it.id in selectedIds }) { exportOpen = false }
+            if (exportOpen) ComposeExport(client, card, visible.filter { it.id in selectedIds }) { exportOpen = false }
             val action=flagAction
             if(action!=null) AlertDialog(onDismissRequest={flagAction=null},title={Text(action+"?")},
                 text={Text("Apply to "+selectedIds.size+" selected chapters? Existing page positions and downloaded files are retained. Marking read may sync to connected readers.")},

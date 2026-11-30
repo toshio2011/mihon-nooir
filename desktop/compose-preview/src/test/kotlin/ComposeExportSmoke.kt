@@ -1,6 +1,9 @@
 package dev.nooir.desktop.compose
 
 import dev.nooir.bridge.GrayscalePng
+import dev.nooir.bridge.ExportFormat
+import dev.nooir.desktop.NooirDesktopCli
+import dev.nooir.desktop.suwayomi.SuwayomiClient
 import dev.nooir.bridge.XtcBookPreview
 import dev.nooir.bridge.XtcFormat
 import dev.nooir.mangabridge.MangaConversionOptions
@@ -14,6 +17,18 @@ fun main(args: Array<String>) {
         includeCover = false, panelMode = "PANEL_BY_PANEL", orientation = "AUTO_FIT",
         keepChapterFirstPageWhole = false,
     )
+    val client=SuwayomiClient()
+    val manifest=client.openOnlineChapter(1,101)
+    check(manifest.pageCount==3)
+    val opening=selectedChapterPreviewPage(client,manifest,0)
+    val content=selectedChapterPreviewPage(client,manifest,1)
+    check(opening.firstChapterPage && !content.firstChapterPage)
+    check(opening.index==0 && content.index==1 && content.count==3 && !content.cover)
+    check(runCatching { selectedChapterPreviewPage(client,manifest,3) }.isFailure)
+    val frames=NooirDesktopCli.previewImage(content.bytes,"X4",ExportFormat.XTC,options,content.firstChapterPage)
+    check(frames.frames.isNotEmpty())
+    File(folder,"selected-chapter-live-preview.png").writeBytes(frames.frames.first())
+    println("PASS: selected chapter preview uses actual source pages and shared renderer")
     for (format in listOf(XtcFormat.XTC, XtcFormat.XTCH)) {
         val target = File(folder, "compose-export-test.${format.extension}")
         val request = arrayOf("--mode", "export", "--base-url", "http://127.0.0.1:4567",

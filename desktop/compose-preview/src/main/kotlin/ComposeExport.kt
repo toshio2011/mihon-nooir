@@ -26,6 +26,7 @@ import dev.nooir.bridge.SmartArchiveCompression
 import dev.nooir.bridge.NooirDeviceProfiles
 import dev.nooir.desktop.suwayomi.SuwayomiMangaCard
 import dev.nooir.desktop.suwayomi.SuwayomiChapter
+import dev.nooir.desktop.suwayomi.SuwayomiClient
 import dev.nooir.desktop.suwayomi.SuwayomiToNooir
 import dev.nooir.mangabridge.MangaConversionOptions
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +39,7 @@ import javax.swing.JFileChooser
 /** Initial native export slice. Shares the exact existing converter and options token. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapter>, close: () -> Unit) {
+internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapters: List<SuwayomiChapter>, close: () -> Unit) {
     var device by remember { mutableStateOf(NooirDeviceProfiles.builtins.first()) }
     var format by remember { mutableStateOf(ExportFormat.XTC) }
     val defaults=rememberMangaDefaults() ?: return
@@ -118,7 +119,7 @@ internal fun ComposeExport(card: SuwayomiMangaCard, chapters: List<SuwayomiChapt
                         Text("Keeps resolution and layout; chooses smaller images only when quality checks pass.",style=MaterialTheme.typography.bodySmall)
                     }
                 }
-                ComposeLiveSample(device.id,format,options,!busy)
+                ComposeLiveSample(device.id,format,options,!busy,client=client,mangaId=card.id,chapters=chapters)
                 if (missing > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(allowDownload, { allowDownload = it }, enabled = !busy)
                     Text("Download selected missing chapters")

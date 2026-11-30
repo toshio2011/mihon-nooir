@@ -251,6 +251,8 @@ kill -- "-$app_pid" 2>/dev/null || true
 wait "$app_pid" || true
 app_pid=""
 gradle -p desktop/compose-preview qaExport --no-daemon --stacktrace -PqaOutput="$out" > "$out/export-test.log" 2>&1
+grep -Fxq 'PASS: selected chapter preview uses actual source pages and shared renderer' "$out/export-test.log"
+test -s "$out/selected-chapter-live-preview.png"
 grep -Fxq 'PASS: Compose export XTC and XTCH decoded successfully' "$out/export-test.log"
 test "$(grep -Fxc 'CBZ_OK 101' "$out/fixture.log" || true)" -eq 3
 if grep -Fxq 'REJECTED_OPERATION' "$out/fixture.log"; then
