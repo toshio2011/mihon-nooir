@@ -6,6 +6,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.time.Duration
 import java.util.UUID
 
@@ -41,10 +42,13 @@ class DesktopBackupTransport(endpoint: String) {
     }
     private fun json(query:String)=data(builder("/api/graphql").header("Content-Type","application/json")
         .POST(HttpRequest.BodyPublishers.ofString("{\"query\":"+MiniJson.quote(query)+"}")).build())
-    private fun input(file:File):ByteArray {
+    private fun digest(bytes:ByteArray):String=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
+    data class Review(val summary:DesktopBackupInspector.Summary,val validation:Validation,val sha256:String)
+    private fun input(file:File,expectedSha256:String?=null):ByteArray {
         require(file.isFile && file.length() in 1L..maxBackup.toLong()) { "Invalid backup file size" }
         return file.inputStream().use{it.readNBytes(maxBackup+1)}.also{
             require(it.size<=maxBackup)
+            require(expectedSha256==null||digest(it)==expectedSha256){"Backup changed since review; choose it again"}
             DesktopBackupInspector.inspect(it.inputStream())
         }
     }
@@ -64,7 +68,11 @@ class DesktopBackupTransport(endpoint: String) {
         return Validation(v.list("missingSources").map { val s=it.asObject(); DesktopBackupInspector.Source(s.long("id"),s.str("name")) },
             v.list("missingTrackers").map { it.asObject().str("name") })
     }
-    fun validate(file:File):Validation=validateBytes(input(file))
+    fun validate(file:File,expectedSha256:String?=null):Validation=validateBytes(input(file,expectedSha256))
+    fun review(file:File):Review {
+        val bytes=input(file)
+        return Review(DesktopBackupInspector.inspect(bytes.inputStream()),validateBytes(bytes),digest(bytes))
+    }
     /** Read only the configured stores and cached extension catalog. Never refresh repositories here. */
     fun extensionStores():List<DesktopBackupExtensions.Store> {
         val stores=mutableListOf<DesktopBackupExtensions.Store>()
@@ -108,9 +116,10 @@ class DesktopBackupTransport(endpoint: String) {
         require(all.map{it.pkgName}.toSet().size==all.size) { "Duplicate extension package" }
         return all
     }
-    fun extensionPlan(file:File,evidence:DesktopLegacyRepoIndex.Evidence?=null):DesktopBackupExtensions.Plan {
-        val summary=DesktopBackupInspector.inspect(file)
-        val missing=validate(file).missingSources.map{it.id}.toSet()
+    fun extensionPlan(file:File,evidence:DesktopLegacyRepoIndex.Evidence?=null,expectedSha256:String?=null):DesktopBackupExtensions.Plan {
+        val bytes=input(file,expectedSha256)
+        val summary=DesktopBackupInspector.inspect(bytes.inputStream())
+        val missing=validateBytes(bytes).missingSources.map{it.id}.toSet()
         val stores=extensionStores()
         val raw=extensionCatalog()
         val catalog=if(evidence==null)raw else DesktopLegacyRepoIndex.enrich(summary,stores,raw,evidence)
@@ -120,8 +129,8 @@ class DesktopBackupTransport(endpoint: String) {
      * Suwayomi performs the install; its package execution is a trust decision, not a sandbox.
      * A lost response may mean a partial install. No retries or automatic rollback.
      */
-    fun installReviewedExtension(file:File, approved:DesktopBackupExtensions.Recovery,evidence:DesktopLegacyRepoIndex.Evidence?=null):Set<Long> {
-        val fresh=DesktopBackupExtensions.recoverable(extensionPlan(file,evidence))
+    fun installReviewedExtension(file:File, approved:DesktopBackupExtensions.Recovery,evidence:DesktopLegacyRepoIndex.Evidence?=null,expectedSha256:String?=null):Set<Long> {
+        val fresh=DesktopBackupExtensions.recoverable(extensionPlan(file,evidence,expectedSha256))
         require(fresh.any{it==approved}) { "Extension plan changed; review again before installing" }
         val result=json("mutation NooirRecoverExtension { updateExtension(input: { id: "+
             MiniJson.quote(approved.pkgName)+", patch: { install: true } }) { extension { pkgName storeIndexUrl isInstalled source { nodes { id } } } } }")
@@ -134,7 +143,7 @@ class DesktopBackupTransport(endpoint: String) {
             installed.versionCode==approved.versionCode && installed.versionName==approved.versionName) { "Installed package not confirmed" }
         val store=extensionStores().singleOrNull{it.indexUrl==approved.indexUrl}
         require(store?.signingKey==approved.signingKey) { "Repository identity changed; inspect WebUI" }
-        val missing=validate(file).missingSources.map{it.id}.toSet()
+        val missing=validate(file,expectedSha256).missingSources.map{it.id}.toSet()
         val restored=approved.sourceIds.intersect(exposed).intersect(installed.sources)-missing
         require(restored==approved.sourceIds) { "Package installed, but some requested sources remain unavailable; inspect WebUI" }
         return restored
@@ -236,10 +245,11 @@ class DesktopBackupTransport(endpoint: String) {
         } finally { Files.deleteIfExists(temp) }
     }
     /** Save a separate recovery snapshot first; never automatically retry an ambiguous restore. */
-    fun beginRestore(file:File,recovery:File):RestoreTicket {
+    fun beginRestore(file:File,recovery:File,expectedSha256:String?=null,expectedValidation:Validation?=null):RestoreTicket {
         require(file.canonicalFile!=recovery.canonicalFile) { "Recovery backup must be separate" }
-        val bytes=input(file)
-        validateBytes(bytes)
+        val bytes=input(file,expectedSha256)
+        val validation=validateBytes(bytes)
+        require(expectedValidation==null||validation==expectedValidation){"Backup validation changed; review again"}
         export(recovery)
         val query="mutation NooirRestore(\$file: Upload!) { restoreBackup(input: { backup: \$file, flags: { $flags } }) { id status { state } } }"
         val result=upload(query,bytes).obj("restoreBackup")
