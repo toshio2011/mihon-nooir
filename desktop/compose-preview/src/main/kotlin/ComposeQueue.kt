@@ -54,6 +54,18 @@ internal fun ComposeQueue(close: () -> Unit) {
     var addOpen by remember { mutableStateOf(false) }
     var clearConfirm by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<File?>(null) }
+    var filter by remember { mutableStateOf("All") }
+    var search by remember { mutableStateOf("") }
+    val visibleJobs=jobs.filter{job->
+        val stateMatches=when(filter){
+            "Pending"->job.state==ConversionJobState.PENDING
+            "Running"->job.state==ConversionJobState.RUNNING
+            "Completed"->job.state==ConversionJobState.COMPLETED
+            "Needs review"->job.state in setOf(ConversionJobState.FAILED,ConversionJobState.INTERRUPTED)
+            else->true
+        }
+        stateMatches && (search.isBlank() || File(job.input).name.contains(search,true) || File(job.output).name.contains(search,true))
+    }
     suspend fun reload() {
         jobs = withContext(Dispatchers.IO) { queue.list() }
     }
@@ -105,9 +117,14 @@ internal fun ComposeQueue(close: () -> Unit) {
                     }
                     Text("${jobs.count { it.state == ConversionJobState.PENDING }} pending · ${jobs.count { it.state == ConversionJobState.COMPLETED }} completed · ${jobs.count { it.state in setOf(ConversionJobState.FAILED,ConversionJobState.INTERRUPTED) }} need review")
                     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        OutlinedTextField(search,{search=it},modifier=Modifier.weight(1f),singleLine=true,label={Text("Find a job")})
+                        ExportChoice(filter,listOf("All","Pending","Running","Completed","Needs review"),true){filter=it}
+                    }
                     LazyColumn(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 350.dp)) {
                         if (jobs.isEmpty()) item { Text("No local jobs yet. Add books to begin.", modifier = Modifier.padding(16.dp)) }
-                        items(jobs, key = { it.id }) { job ->
+                        if(jobs.isNotEmpty()&&visibleJobs.isEmpty())item{Text("No jobs match this filter.",modifier=Modifier.padding(16.dp))}
+                        items(visibleJobs, key = { it.id }) { job ->
                             ListItem(headlineContent = { Text(File(job.input).name) }, supportingContent = {
                                 Column {
                                     Text("${job.format.name} · ${job.device} · ${job.state.name.lowercase().replaceFirstChar { it.uppercase() }}")
@@ -181,6 +198,15 @@ private fun ComposeBatchOptions(close: () -> Unit,
     var selectionError by remember { mutableStateOf("") }
     val formats = ExportFormat.entries.filter { kind.accepts(it) && device.accepts(it) }
     fun adjust() { if (format !in formats && formats.isNotEmpty()) format = formats.first() }
+    fun selectBooks(picked:List<File>,append:Boolean=false){
+        val accepted=picked.filter{(kind.folders&&it.isDirectory)||(it.isFile&&it.extension.lowercase() in kind.extensions)}
+        if(picked.isEmpty()||accepted.size!=picked.size){selectionError="Some selected files are unsupported for this input type.";return}
+        val unique=runCatching{(if(append)files+accepted else accepted).map{it.canonicalFile}.distinct()}.getOrElse{
+            selectionError="Cannot resolve one or more input paths.";return
+        }
+        val oldNames=if(append)files.zip(names).toMap() else emptyMap()
+        files=unique;names=unique.map{oldNames[it].orEmpty()};selectionError=""
+    }
     LaunchedEffect(kind,device) { adjust() }
     AlertDialog(onDismissRequest = close, title = { Text("Add local conversion jobs") },
         text = { Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,12 +224,15 @@ private fun ComposeBatchOptions(close: () -> Unit,
                 }
                 if (picker.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                     val picked = picker.selectedFiles.toList().ifEmpty { listOfNotNull(picker.selectedFile) }
-                    val accepted = picked.filter { kind.folders && it.isDirectory || it.isFile && it.extension.lowercase() in kind.extensions }
-                    if(accepted.size!=picked.size){files=emptyList();names=emptyList();selectionError="Some selected files are unsupported. Choose again."} else {files=accepted;names=accepted.map{""};selectionError=""}
+                    selectBooks(picked)
                 }
             }) { Text("Choose books (${files.size})") }
+            FileDropTarget("Drop multiple books here (selected input type)"){selectBooks(it,true)}
             if(files.isNotEmpty()){
-                TextButton(onClick={rename=!rename}){Text(if(rename)"Hide output names" else "Rename output books")}
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    TextButton(onClick={rename=!rename}){Text(if(rename)"Hide output names" else "Rename output books")}
+                    TextButton(onClick={files=emptyList();names=emptyList();selectionError=""}){Text("Clear selection")}
+                }
                 if(rename) files.forEachIndexed{index,file->
                     OutlinedTextField(names.getOrElse(index){""},{v->names=names.mapIndexed{i,n->if(i==index)v.take(80) else n}},
                         label={Text(file.name+" · output name")},placeholder={Text(file.nameWithoutExtension)},singleLine=true,modifier=Modifier.fillMaxWidth())
