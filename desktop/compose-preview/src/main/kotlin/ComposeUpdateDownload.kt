@@ -92,7 +92,9 @@ internal object ComposeUpdateDownload {
         } finally { Files.deleteIfExists(temp) }
     }
 
-    fun download(update: ComposeUpdate, destination: Path, progress: (Int) -> Unit): Path {
+    data class VerifiedArchive(val path: Path, val sha256: String)
+
+    fun download(update: ComposeUpdate, destination: Path, progress: (Int) -> Unit): VerifiedArchive {
         val root = ROOT + "v" + update.version + "/"
         val name = filename(update)
         require(destination.fileName.toString() == name) { "Keep the official archive filename" }
@@ -103,7 +105,7 @@ internal object ComposeUpdateDownload {
         }
         val expected = expectedHash(manifest,name)
         return request(root+name) { c ->
-            c.inputStream.use { stage(it,c.contentLengthLong,expected,destination,progress) }
+            c.inputStream.use { VerifiedArchive(stage(it,c.contentLengthLong,expected,destination,progress),expected) }
         }
     }
 }

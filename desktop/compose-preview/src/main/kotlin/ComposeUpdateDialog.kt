@@ -20,7 +20,8 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Check for a newer official Windows Compose release.") }
     var found by remember { mutableStateOf<ComposeUpdate?>(null) }
-    var saved by remember { mutableStateOf<Path?>(null) }
+    var saved by remember { mutableStateOf<ComposeUpdateDownload.VerifiedArchive?>(null) }
+    var installed by remember { mutableStateOf<Path?>(null) }
     var progress by remember { mutableStateOf<Int?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
@@ -34,7 +35,8 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
                     if (value == null) LinearProgressIndicator()
                     else { LinearProgressIndicator(progress = { value / 100f }); Text("$value%") }
                 }
-                if (saved != null) Text("Close MihonNooir when ready, extract the verified archive into a new folder, and launch it. Keep the existing app and data folder until verified. No files were replaced or executed.")
+                if (installed != null) Text("The new portable app is ready in its own folder. Close this version before launching the new one. Keep the original app and the same data-folder setting. Nothing has been overwritten or executed.")
+                else if (saved != null) Text("Install side by side to a new folder. Your existing app and library will not be changed.")
                 else if (found != null) Text("Download the official portable ZIP, check its SHA-256, and save it to a folder you choose. The current app and library stay untouched.")
             }
         },
@@ -42,11 +44,35 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
             TextButton(enabled = !busy, onClick = {
                 val update = found
                 val file = saved
-                if (file != null) {
+                val ready = installed
+                if (ready != null) {
                     try {
                         require(Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
-                        Desktop.getDesktop().open(file.parent.toFile())
-                    } catch (_: Exception) { status = "Saved at: $file" }
+                        Desktop.getDesktop().open(ready.toFile())
+                    } catch (_: Exception) { status = "New app folder: $ready" }
+                } else if (file != null && update != null) {
+                    val chooser = JFileChooser().apply {
+                        dialogTitle = "Choose parent folder for the new portable application"
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                    }
+                    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        val dest = chooser.selectedFile.toPath().resolve("MihonNooir-Compose-Windows-" + update.version)
+                        busy = true; progress = 0; status = "Preparing verified portable update…"
+                        scope.launch {
+                            try {
+                                installed = withContext(Dispatchers.IO) {
+                                    val job = kotlinx.coroutines.currentCoroutineContext()
+                                    ComposePortableInstall.prepare(file.path,file.sha256,dest) {
+                                        job.ensureActive()
+                                        progress = it
+                                    }
+                                }
+                                status = "New app prepared: " + installed
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { status = "Could not prepare update. Existing app and data were not replaced." }
+                            finally { busy = false; progress = null }
+                        }
+                    }
                 } else if (update != null) {
                     val chooser = JFileChooser().apply {
                         dialogTitle = "Choose update download folder"
@@ -64,7 +90,7 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
                                         progress = it
                                     }
                                 }
-                                status = "Verified download saved: " + saved
+                                status = "Verified download saved: " + saved?.path
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { status = "Download or verification failed. No existing file was replaced. Retry or open the official release." }
                             finally { busy = false; progress = null }
@@ -83,7 +109,7 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
                         finally { busy = false }
                     }
                 }
-            }) { Text(if (saved != null) "Open folder" else if (found != null) "Download update" else "Check for updates") }
+            }) { Text(if (installed != null) "Open new app folder" else if (saved != null) "Install side by side" else if (found != null) "Download update" else "Check for updates") }
         },
         dismissButton = {
             Row {
