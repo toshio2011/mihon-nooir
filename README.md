@@ -122,6 +122,10 @@ The **Nooir Tools** hub, web/PDF converters, shared queue and advanced controls 
 
 These features are available in the current Android release. Individual source, input and firmware compatibility can vary. The XTEink Wi-Fi upload path has a conservative **180 MiB per-file** safety limit; it does not impose that limit on local PDF conversion. JavaScript-only website extraction and universal firmware metadata compatibility remain incomplete.
 
+## Alternative native desktop previews
+
+[Windows ARM64, macOS (Intel and Apple Silicon), Linux (x64 and ARM64), and legacy Windows x64 packages](docs/NATIVE_DESKTOP_GUIDE.md) are available under v1.0.21. These use the earlier Swing interface and are unsigned previews. Choose the Compose ZIP for the newer Windows x64 experience.
+
 ## Windows desktop — public preview
 
 The v1.0.21 x64 Compose portable preview includes the Android-inspired library and reader, optional Suwayomi backend, conversion, backup review, activity queue and firmware-aware transfer. This package is unsigned, not a stable Windows installer. Keep original backups and report real-device issues.

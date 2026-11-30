@@ -1,0 +1,116 @@
+{
+  "releaseId": 462982810,
+  "original": [
+    {
+      "id": 811404802,
+      "name": "app-arm64-v8a-foss.apk",
+      "digest": "sha256:14ed9a5ccd6bffa74d4b3f643bad7b46c550e3d0de4133e5a722ac843aca2899",
+      "size": 33289363
+    },
+    {
+      "id": 811404793,
+      "name": "app-armeabi-v7a-foss.apk",
+      "digest": "sha256:060fd6c899144c23e775254c6a889e58b998c41f9c84a65d8760da50df7990fa",
+      "size": 30126229
+    },
+    {
+      "id": 811404816,
+      "name": "app-universal-foss.apk",
+      "digest": "sha256:896a62db1bd6e79de80ed59fdbe28b704c8bbd7192da85a837837e04369d5740",
+      "size": 73680282
+    },
+    {
+      "id": 811404815,
+      "name": "app-x86-foss.apk",
+      "digest": "sha256:8d2cc795c26cc0a20648143d512bdf42c68a61940fd752f62e7f382a228aa947",
+      "size": 34758717
+    },
+    {
+      "id": 811404897,
+      "name": "app-x86_64-foss.apk",
+      "digest": "sha256:98fffaddb718274b9813eaa2e5f51825b2f53fa995e8213e3c7e279b58bddc60",
+      "size": 35798870
+    },
+    {
+      "id": 811404794,
+      "name": "MihonNooir-Compose-Windows-1.0.21-x64.zip",
+      "digest": "sha256:1dbf54904c7f72a87afb850849d3484833df8d51eacbf88a451ec3129f85dc29",
+      "size": 307998980
+    },
+    {
+      "id": 811404798,
+      "name": "SHA256SUMS-compose-windows.txt",
+      "digest": "sha256:5f83814e70773012f00b5f79e6bf87a5a72c0ff984f55bbcd1c5b51da49f239a",
+      "size": 109
+    },
+    {
+      "id": 811404799,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:9e399d3b3650c7bf4116aecadf87b76ee7e3aa859d6bdbd64690e81c446f9e4e",
+      "size": 448
+    }
+  ],
+  "artifacts": [
+    [
+      "windows-x64",
+      15348550356,
+      "mihonnooir-windows-preview-unsigned",
+      "51031a257eb92066aa233bc7efd7ce414031e8fdde2a0622be993d083056347b",
+      [
+        "MihonNooir-Windows-1.0.21-x64.msi",
+        "MihonNooir-Windows-1.0.21-x64.zip"
+      ]
+    ],
+    [
+      "windows-arm64",
+      15347716966,
+      "native-desktop-preview-windows-arm64",
+      "dab8672d5545887516a3504d39e22a437bc1137f5f658b5305f2a170986206fd",
+      [
+        "MihonNooir-Desktop-1.0.21-windows-arm64.zip"
+      ]
+    ],
+    [
+      "macos-x64",
+      15348400505,
+      "native-desktop-preview-macos-x64",
+      "4b038255b219dc0e9ec145da0a1ae1813d94b292fcf1da76d584f6a87e736666",
+      [
+        "MihonNooir-Desktop-1.0.21-macos-x64.dmg",
+        "MihonNooir-Desktop-1.0.21-macos-x64.tar.gz"
+      ]
+    ],
+    [
+      "macos-arm64",
+      15347472372,
+      "native-desktop-preview-macos-arm64",
+      "e99f2814d7b1aa0bf6aa00922d5c391b2f55362086f4ba39bcc7b7f5a00742b9",
+      [
+        "MihonNooir-Desktop-1.0.21-macos-arm64.dmg",
+        "MihonNooir-Desktop-1.0.21-macos-arm64.tar.gz"
+      ]
+    ],
+    [
+      "linux-x64",
+      15348335526,
+      "native-desktop-preview-linux-x64",
+      "3dfd3123976babaaae068d378ad75f12f21007c177a3e0686010e0021820ef94",
+      [
+        "MihonNooir-Desktop-1.0.21-linux-x64.deb",
+        "MihonNooir-Desktop-1.0.21-linux-x64.rpm",
+        "MihonNooir-Desktop-1.0.21-linux-x64.tar.gz"
+      ]
+    ],
+    [
+      "linux-arm64",
+      15347926401,
+      "native-desktop-preview-linux-arm64",
+      "54bd1733d45399a98d6e4a497cb7beaeae59b7c04c130e6b3f53217ead3314ec",
+      [
+        "MihonNooir-Desktop-1.0.21-linux-arm64.deb",
+        "MihonNooir-Desktop-1.0.21-linux-arm64.rpm",
+        "MihonNooir-Desktop-1.0.21-linux-arm64.tar.gz"
+      ]
+    ]
+  ]
+}

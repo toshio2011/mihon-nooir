@@ -1,0 +1,37 @@
+name: Publish verified v1.0.21 alternative native desktop packages
+on:
+  push:
+    branches: [release/v1.0.21-native-desktop-assets-20261130]
+    paths: ['.github/workflows/publish-v1.0.21-native.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mihonnooir-v1.0.21-native-publish
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release/v1.0.21-native-desktop-assets-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm original release and docs-only source extension
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor be598fb20d84fceb3fe8357a5d80ff15ecfd49f5 HEAD
+          git diff --exit-code be598fb20d84fceb3fe8357a5d80ff15ecfd49f5 HEAD -- . ':!README.md' ':!docs/README.md' ':!docs/NATIVE_DESKTOP_GUIDE.md' ':!docs/releases/v1.0.21.md' ':!.github/workflows/publish-v1.0.21-native.yml' ':!.github/scripts/promote-v1.0.21-native.py' ':!.github/scripts/v1.0.21-native-assets.json'
+          test "$(git rev-parse v1.0.21^{commit})" = '232ac1c1f7dc78af0566c0684181a7c91049c443'
+      - name: Promote exact checked native packages without clobber
+        run: python3 .github/scripts/promote-v1.0.21-native.py
+      - name: Update published notes and guides
+        run: |
+          set -euo pipefail
+          gh release edit v1.0.21 --repo "$GH_REPO" --notes-file docs/releases/v1.0.21.md
+          test "$(gh release view v1.0.21 --repo "$GH_REPO" --json body --jq .body)" = "$(cat docs/releases/v1.0.21.md)"
+          git push origin "$GITHUB_SHA:refs/heads/main"
