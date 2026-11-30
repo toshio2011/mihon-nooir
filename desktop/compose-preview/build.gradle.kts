@@ -40,7 +40,10 @@ compose.desktop {
         mainClass = "dev.nooir.desktop.compose.MainKt"
         nativeDistributions {
             packageName = "MihonNooir-Compose-Preview"
-            packageVersion = "0.1.0"
+            packageVersion = rootProject.file("../windows-version.txt").readText().trim().also { version ->
+                require(version.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))) { "Invalid Windows package version" }
+                require(version == rootProject.file("../../config/version.txt").readText().trim()) { "Android and Windows release versions must match" }
+            }
             description = "Experimental MihonNooir desktop preview"
             vendor = "MihonNooir"
             includeAllModules = true
