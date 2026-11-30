@@ -25,6 +25,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import dev.nooir.bridge.QuantizedPage
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -247,9 +249,14 @@ fun NooirExportDialog(
                             TextButton(onClick={originalView=true},enabled=!originalView){Text("Original")}
                             TextButton(onClick={originalView=false},enabled=originalView){Text("Converted")}
                         }
-                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewRefresh){
-                            value=withContext(Dispatchers.IO){
-                                runCatching{AndroidPageSource(context).previewOriginal(activePreviewUri)}
+                        val original by produceState<Result<Bitmap>?>(null,activePreviewUri,previewRefresh,originalView){
+                            value=null
+                            if(originalView){
+                                value=withContext(Dispatchers.IO){
+                                    try { Result.success(AndroidPageSource(context).previewOriginal(activePreviewUri)) }
+                                    catch(e:CancellationException){throw e}
+                                    catch(e:Exception){Result.failure(e)}
+                                }
                             }
                         }
                         val originalBitmap=original?.getOrNull()
@@ -261,32 +268,39 @@ fun NooirExportDialog(
                         val actualFormat = selectedFormat.resolved(device)
                         val depth = if (actualFormat == ExportFormat.XTC) 1 else 2
                         val fixed = actualFormat == ExportFormat.XTC || actualFormat == ExportFormat.XTCH
-                        val preview by produceState<Result<List<Bitmap>>?>(initialValue = null,
+                        val preview by produceState<Result<List<QuantizedPage>>?>(initialValue = null,
                             activePreviewUri, device, actualFormat, options, previewFrameLimit, previewRefresh) {
                             value = null
                             value = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    AndroidPageSource(context).previewFirstPage(
+                                try {
+                                    Result.success(AndroidPageSource(context).previewFirstPage(
                                         activePreviewUri, profile.width, profile.height,
                                         depth, options.copy(epubColor = false), fixed, maxFrames = previewFrameLimit,
-                                    ).map { page ->
-                                        val pixels = IntArray(page.width * page.height) { i ->
-                                            val level = page.levels[i].toInt() and 255
-                                            val lum = if (page.depth == 1) level * 255 else level * 85
-                                            Color.rgb(lum, lum, lum)
-                                        }
-                                        Bitmap.createBitmap(pixels, page.width, page.height, Bitmap.Config.ARGB_8888)
-                                    }
-                                }
+                                    ))
+                                }catch(e:CancellationException){throw e}
+                                catch(e:Exception){Result.failure(e)}
                             }
                         }
                         LaunchedEffect(activePreviewUri, device, actualFormat, options, previewRefresh) {
                             previewIndex = 0
                         }
                         val frames = preview?.getOrNull()
-                        DisposableEffect(frames) {
-                            onDispose { frames?.forEach { it.recycle() } }
+                        val selectedFrame=if(originalView)null else frames?.let{it.getOrNull(previewIndex.coerceIn(0,(it.size-1).coerceAtLeast(0)))}
+                        // Only materialize the currently visible screen as a display bitmap.
+                        val displayBitmap by produceState<Bitmap?>(null,selectedFrame){
+                            value=null
+                            if(selectedFrame!=null){
+                                value=withContext(Dispatchers.Default){
+                                    val pixels=IntArray(selectedFrame.width*selectedFrame.height){i->
+                                        val level=selectedFrame.levels[i].toInt() and 255
+                                        val lum=if(selectedFrame.depth==1)level*255 else level*85
+                                        Color.rgb(lum,lum,lum)
+                                    }
+                                    Bitmap.createBitmap(pixels,selectedFrame.width,selectedFrame.height,Bitmap.Config.ARGB_8888)
+                                }
+                            }
                         }
+                        DisposableEffect(displayBitmap){onDispose{displayBitmap?.recycle()}}
                         if(originalView){
                             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                                 if(originalBitmap!=null)Image(originalBitmap.asImageBitmap(),"Original manga page",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
@@ -299,12 +313,15 @@ fun NooirExportDialog(
                             frames.isNullOrEmpty() -> Text("No readable preview frames.")
                             else -> {
                                 val current = previewIndex.coerceIn(0, frames.lastIndex)
-                                Image(
-                                    bitmap = frames[current].asImageBitmap(),
-                                    contentDescription = "Converted first page, screen ${current + 1}",
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
-                                    contentScale = ContentScale.Fit,
-                                )
+                                Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
+                                    val bitmap=displayBitmap
+                                    if(bitmap!=null)Image(
+                                        bitmap=bitmap.asImageBitmap(),
+                                        contentDescription="Converted first page, screen ${current+1}",
+                                        modifier=Modifier.fillMaxSize(),
+                                        contentScale=ContentScale.Fit,
+                                    )else Text("Loading screen…")
+                                }
                                 if (frames.size == previewFrameLimit && previewFrameLimit < 64) {
                                     TextButton(onClick = { previewFrameLimit = minOf(64, previewFrameLimit + 8) }) {
                                         Text("Show more preview screens")
