@@ -18,8 +18,12 @@ internal object NooirSelfUpdate {
         "objects.githubusercontent.com", "github-releases.githubusercontent.com")
     private val pattern = Regex("^" + Regex.escape(ROOT) +
         "v([0-9]+\\.[0-9]+\\.[0-9]+)/app-(arm64-v8a|armeabi-v7a|x86_64|x86|universal)-foss\\.apk$")
-    private fun release(link: String): Pair<String, String> {
+    internal fun release(link: String): Pair<String, String> {
         val match = requireNotNull(pattern.matchEntire(link)) { "Not an official MihonNooir APK URL" }
+        val version = match.groupValues[1]
+        val parts = version.split('.').map(String::toLong)
+        require(parts[0] in 0L..20L && parts[1] in 0L..99L && parts[2] in 0L..9999L)
+        require(parts.joinToString(".") == version) { "Invalid release version" }
         val abi = match.groupValues[2]
         require(abi == "universal" || abi in Build.SUPPORTED_ABIS) { "APK architecture mismatch" }
         return match.groupValues[1] to link.substringAfterLast('/')
@@ -60,6 +64,10 @@ internal object NooirSelfUpdate {
                 out.toString("UTF-8")
             }
         }
+        return checksumFor(manifest, name)
+    }
+    internal fun checksumFor(manifest: String, name: String): String {
+        require(manifest.length <= 16384)
         val entries = manifest.lineSequence().mapNotNull {
             Regex("^([a-fA-F0-9]{64})[ \\t]+(?:\\./)?" + Regex.escape(name) + "$")
                 .matchEntire(it.trim())?.groupValues?.get(1)
@@ -76,7 +84,7 @@ internal object NooirSelfUpdate {
         return d.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
     @Suppress("DEPRECATION")
-    private fun checkIdentity(context: Context, link: String, file: File) {
+    internal fun checkIdentity(context: Context, link: String, file: File) {
         require(Build.VERSION.SDK_INT >= 28) { "Use the official release page on older Android" }
         val (version, _) = release(link)
         require(context.packageName == PKG && file.isFile && file.length() in 1L..MAX_APK)
@@ -84,7 +92,8 @@ internal object NooirSelfUpdate {
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val installed = pm.getPackageInfo(PKG, flags)
         val candidate = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags))
-        require(candidate.packageName == PKG && candidate.versionName == version)
+        require(candidate.packageName == PKG) { "APK package identity mismatch" }
+        require(candidate.versionName == version) { "APK release version mismatch" }
         val parts = version.split('.').map(String::toLong)
         require(parts[0] in 0L..20L && parts[1] in 0L..99L && parts[2] in 0L..9999L)
         require(candidate.longVersionCode == parts[0]*1000000 + parts[1]*10000 + parts[2])

@@ -67,6 +67,9 @@ def enable(root):
         s=s.replace("import "+unused+"\n","")
     model.write_text(s,encoding="utf-8")
     (ui/"NooirSelfUpdate.kt").write_text((Path(__file__).parent/"self_update/NooirSelfUpdate.kt").read_text(encoding="utf-8"),encoding="utf-8")
+    tests=root/"app/src/androidTest/java/eu/kanade/tachiyomi/ui/more"
+    tests.mkdir(parents=True,exist_ok=True)
+    (tests/"NooirSelfUpdateInstrumentedTest.kt").write_text((Path(__file__).parent/"self_update/NooirSelfUpdateInstrumentedTest.kt").read_text(encoding="utf-8"),encoding="utf-8")
     presentation=app/"java/eu/kanade/presentation/more/NewUpdateScreen.kt"
     replace(presentation,'"Download official APK in browser"','"Download update"')
     replace(presentation,'''                text = "Your browser will download the verified release APK. " +

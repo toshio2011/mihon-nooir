@@ -206,7 +206,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           # The runner invokes each script line in a distinct shell. Keep all
           # variables, pipes and failure checks inside one tracked Bash file.
-          script: bash .github/scripts/panel-diagnostic-smoke.sh && (bash .github/scripts/web-epub-ui-screenshots.sh || echo "Web editor screenshot navigation was incomplete")
+          script: bash .github/scripts/panel-diagnostic-smoke.sh && (bash .github/scripts/web-epub-ui-screenshots.sh || echo "Web editor screenshot navigation was incomplete") && bash .github/scripts/self-update-qa-smoke.sh
       - name: Upload experimental Web to EPUB emulator screenshots
         if: always()
         uses: actions/upload-artifact@v4
