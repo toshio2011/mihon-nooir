@@ -7,7 +7,9 @@
 MihonNooir is an **independent, unofficial Android app based on the full Mihon reader**. Browse, organize and read manga as usual; MihonNooir adds ways to prepare and send books to e-ink readers.
 
 
-[Jump to illustrated walkthroughs](#first-launch-and-local-book-conversion) for the actual Android screens.
+**On this page:** [Install](#step-1--choose-the-correct-apk) · [Manga export](#step-3--export-your-first-manga) · [Wi-Fi](#step-4--connect-your-xteink-over-wi-fi) · [Local conversion](#c-local-epub-cbzzip-or-images) · [PDF](#e-convert-a-pdf) · [Web novels](#2-create-one-epub-per-public-story) · [Help](#step-6--read-progress-and-handle-errors)
+
+The 18 images are actual v1.0.20 release-source Android emulator captures from [CI run 45352687891](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891), not screenshots of the signed APK or a personal device. All use synthetic test data. Unpictured steps remain described in text.
 
 ## Step 1 — Choose the correct APK
 
@@ -30,7 +32,13 @@ Download from the [official v1.0.20 release](https://github.com/toshio2011/mihon
 
 [Current release notes](releases/v1.0.20.md) · [Build/update details](UPDATES.md)
 
-[View the real Android screenshots for this workflow](#first-launch-and-local-book-conversion) (v1.0.20 release-source emulator).
+## First launch and local book conversion
+
+### A. Finish first-run setup
+
+Install the official APK using [installation instructions](#step-1--choose-the-correct-apk). Choose your theme and tap **Next**. When asked for a storage folder, choose or create a dedicated app folder rather than the entire Downloads root, grant access, complete onboarding and tap **Get started**. This screenshot shows the theme step; folder creation and later onboarding screens are not pictured.
+
+![First launch theme selection and Next button](screenshots/android-v1.0.20/universal/00-launch-state.png)
 
 ## Step 2 — Locate the features
 
@@ -47,7 +55,13 @@ In v1.0.20 open **More → Nooir Tools**:
 
 **Where is manga export?** The **Export** icon is on the **manga details screen**, not under Nooir Tools. In the older **v1.0.1 APK**, the Nooir Tools hub **won't be there**. This is the fastest way to tell the builds apart.
 
-[Open the full illustrated-by-steps Nooir Tools guide](NOOIR_TOOLS_QUICK_START.md)
+### B. Choose a converter
+
+Open **More → Nooir Tools → Universal Book Converter**. Choose **Local files**, **Preview finished XTC / XTCH book**, or the dedicated **PDF files** converter; scroll for web options. The available routes depend on the selected source type.
+
+![Actual Universal Book Converter source menu](screenshots/android-v1.0.20/universal/01-universal-source-menu.png)
+
+[Nooir Tools task reference](NOOIR_TOOLS_QUICK_START.md)
 
 ## Step 3 — Export your first manga
 
@@ -62,6 +76,18 @@ In v1.0.20 open **More → Nooir Tools**:
 **Quick Export (experimental):** Select one or more chapters first, then enable **Quick Export · fetch missing pages**. It temporarily retrieves missing page images through the installed online source; it does not add those images to your permanent Mihon downloads.
 
 See [chapter selection examples](CHAPTER_SELECTION.md), [formats](CONVERSION.md) and [landscape/overlap settings](ORIENTATION_OVERLAP.md).
+
+### D. Inspect a finished XTC/XTCH
+
+Choose **Preview finished XTC / XTCH book → Choose finished XTC / XTCH book**. Pick your actual saved file in Android's file picker. Use First, Prev, Next or Last to inspect decoded output. This does not reconvert the file or send it to the reader. The synthetic fixture deliberately has a black square on page one and reflowed prose on page two.
+
+![Finished book preview entry](screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png)
+
+![Android document picker with synthetic XTCH fixture](screenshots/android-v1.0.20/universal/01b-android-file-picker.png)
+
+![Decoded synthetic XTCH page one](screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png)
+
+![Decoded synthetic XTCH page two](screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png)
 
 ## Step 4 — Connect your XTEink over Wi-Fi
 
@@ -89,50 +115,6 @@ The XTEink local server does **not** have authentication. Use trusted networks, 
 
 [Web article guide](WEB_TO_READER.md) · [Web novels and multi-link guide](WEB_NOVELS.md) · [PDF converter guide](PDF_TO_EPUB.md)
 
-## Step 6 — Read progress and handle errors
-
-The current release uses a **shared sequential WorkManager queue** for manga, file, web and PDF conversion/sending. Open **Nooir Tools → Activity Queue**; choose **History** to see finished or failed tasks. An ordinary failed book should not block the next queued job.
-
-**Destination filename already exists?** Enter a different name before starting; the preview checks names before expensive processing and again at upload. It should not silently overwrite a book.
-
-**XTC/XTCH cover missing on the reader shelf?** First inspect page 1 of the actual book; then on Folio Nooir use **Retrieve All Book Details** if that first page contains the cover but its shelf thumbnail hasn't been generated.
-
-**Cancel:** Activity Queue offers a confirmed **Cancel entire Nooir queue**. It stops waiting jobs as well; cancelling individual WorkManager chain dependencies can cascade, so the current preview doesn't offer that action.
-
-[Reader files, Activity Queue and cover troubleshooting](DEVICE_FILES_AND_QUEUE.md) · [FAQ](FAQ.md)
-
-## Still experimental
-
-Please verify the output on your own phone and XTEink. Automated CI does not test your installed source extensions, protected/dynamic websites, scan-heavy PDFs, reader SD-card reliability or cover cache behavior. If something goes wrong, collect your **build SHA, input/source, file type, phone version, XTEink firmware and exact error** without sharing private credentials or copyrighted book pages.
-
-[v1.0.20 release notes](releases/v1.0.20.md) · [Roadmap](https://github.com/toshio2011/mihon-nooir/issues/8)
-
-## Universal Book Converter in v1.0.20
-
-Open **More → Nooir Tools → Universal Book Converter → Local files**. Choose the input type before browsing, then select compatible output and settings. EPUB → XTC/XTCH supports font family, font size, margin, line height and reading direction. CBZ/ZIP/images retain supported manga settings. Save to phone or send to compatible XTEink. Inspect actual output using **Universal Book Converter → Preview finished XTC / XTCH book**.
-
-Open **More → Nooir Tools → Universal Book Converter → Web novels**, paste a public story URL and tap **Analyze chapters before export**. Review detected title, author, cover and synopsis, select/reorder chapters and preview text. Choose **Use selected chapters in one EPUB** to edit book metadata, choose automatic/custom or combined covers, select EPUB2/3, adjust text styling and illustration sizes, save a local project or check for new chapters. Wattpad metadata can populate the cover and a Synopsis page plus EPUB description metadata. Public chapter listings do not guarantee readable text; no login or paywall bypass.
-
----
-
-This is the Android guide, separate from the desktop development preview. Install the [official signed v1.0.20 release](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20). The screenshots below are actual raw Android emulator captures from the release-source integration run [45352687891](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891), not screenshots of the signed APK or a personal device. The embedded files are permanent copies of the original capture PNGs. The exact [screenshot archive](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891/artifacts/14901798319) contains eight images and capture notes; Actions login and retention apply.
-
-## First launch and local book conversion
-
-These ten additional real emulator screenshots come from the same release-source integration run [45352687891](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891), [Universal Converter/device-smoke archive](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891/artifacts/14902042068). All content is synthetic. The capture notes confirm navigation, including two decoded pages of an actual finished XTCH. They do not depict the final signed APK.
-
-### A. Finish first-run setup
-
-Install the official APK using [installation instructions](#step-1--choose-the-correct-apk). Choose your theme and tap **Next**. When asked for a storage folder, choose or create a dedicated app folder rather than the entire Downloads root, grant access, complete onboarding and tap **Get started**. This screenshot shows the theme step; folder creation and later onboarding screens are not pictured.
-
-![First launch theme selection and Next button](screenshots/android-v1.0.20/universal/00-launch-state.png)
-
-### B. Choose a converter
-
-Open **More → Nooir Tools → Universal Book Converter**. Choose **Local files**, **Preview finished XTC / XTCH book**, or the dedicated **PDF files** converter; scroll for web options. The available routes depend on the selected source type.
-
-![Actual Universal Book Converter source menu](screenshots/android-v1.0.20/universal/01-universal-source-menu.png)
-
 ### C. Local EPUB, CBZ/ZIP or images
 
 Select **Local files**. Choose the input type first so Android's file picker filters matching documents. Select **EPUB** then **Choose EPUB files**. Review device profile, output format and conversion settings after selecting a file; select the destination before starting. For EPUB to XTC/XTCH, choose the appropriate supported reader and typography settings. The captures show the selection screen before a file is picked, not a completed conversion.
@@ -140,18 +122,6 @@ Select **Local files**. Choose the input type first so Android's file picker fil
 ![Input type selector in Send and Convert files](screenshots/android-v1.0.20/universal/02-local-input-types.png)
 
 ![EPUB selected and Choose EPUB files button](screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png)
-
-### D. Inspect a finished XTC/XTCH
-
-Choose **Preview finished XTC / XTCH book → Choose finished XTC / XTCH book**. Pick your actual saved file in Android's file picker. Use First, Prev, Next or Last to inspect decoded output. This does not reconvert the file or send it to the reader. The synthetic fixture deliberately has a black square on page one and reflowed prose on page two.
-
-![Finished book preview entry](screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png)
-
-![Android document picker with synthetic XTCH fixture](screenshots/android-v1.0.20/universal/01b-android-file-picker.png)
-
-![Decoded synthetic XTCH page one](screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png)
-
-![Decoded synthetic XTCH page two](screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png)
 
 ### E. Convert a PDF
 
@@ -200,6 +170,30 @@ Optionally enter chapter titles in the same line order as the URLs. Enter a proj
 Leave **EPUB 2 compatibility** unchecked for EPUB3, or enable it for EPUB2. Choose whether to include inline illustrations, select Standard, Compact or Large EPUB text style, and use the optional safe custom EPUB text CSS only if needed. Scroll for illustration size and the save/send action. Choose a new output filename, inspect the resulting book, and use the [Wi-Fi transfer guide](WIFI_TRANSFER.md) if your reader supports it.
 
 ![Android v1.0.20 release-source emulator — combined settings 5](screenshots/android-v1.0.20/03-combined-settings-5.png)
+
+## Step 6 — Read progress and handle errors
+
+The current release uses a **shared sequential WorkManager queue** for manga, file, web and PDF conversion/sending. Open **Nooir Tools → Activity Queue**; choose **History** to see finished or failed tasks. An ordinary failed book should not block the next queued job.
+
+**Destination filename already exists?** Enter a different name before starting; the preview checks names before expensive processing and again at upload. It should not silently overwrite a book.
+
+**XTC/XTCH cover missing on the reader shelf?** First inspect page 1 of the actual book; then on Folio Nooir use **Retrieve All Book Details** if that first page contains the cover but its shelf thumbnail hasn't been generated.
+
+**Cancel:** Activity Queue offers a confirmed **Cancel entire Nooir queue**. It stops waiting jobs as well; cancelling individual WorkManager chain dependencies can cascade, so the current preview doesn't offer that action.
+
+[Reader files, Activity Queue and cover troubleshooting](DEVICE_FILES_AND_QUEUE.md) · [FAQ](FAQ.md)
+
+## Still experimental
+
+Please verify the output on your own phone and XTEink. Automated CI does not test your installed source extensions, protected/dynamic websites, scan-heavy PDFs, reader SD-card reliability or cover cache behavior. If something goes wrong, collect your **build SHA, input/source, file type, phone version, XTEink firmware and exact error** without sharing private credentials or copyrighted book pages.
+
+[v1.0.20 release notes](releases/v1.0.20.md) · [Roadmap](https://github.com/toshio2011/mihon-nooir/issues/8)
+
+## Universal Book Converter in v1.0.20
+
+Open **More → Nooir Tools → Universal Book Converter → Local files**. Choose the input type before browsing, then select compatible output and settings. EPUB → XTC/XTCH supports font family, font size, margin, line height and reading direction. CBZ/ZIP/images retain supported manga settings. Save to phone or send to compatible XTEink. Inspect actual output using **Universal Book Converter → Preview finished XTC / XTCH book**.
+
+Open **More → Nooir Tools → Universal Book Converter → Web novels**, paste a public story URL and tap **Analyze chapters before export**. Review detected title, author, cover and synopsis, select/reorder chapters and preview text. Choose **Use selected chapters in one EPUB** to edit book metadata, choose automatic/custom or combined covers, select EPUB2/3, adjust text styling and illustration sizes, save a local project or check for new chapters. Wattpad metadata can populate the cover and a Synopsis page plus EPUB description metadata. Public chapter listings do not guarantee readable text; no login or paywall bypass.
 
 ## More Android walkthroughs
 
