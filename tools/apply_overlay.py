@@ -236,6 +236,62 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "chooseColorProfile.launch(arrayOf(\"*/*\"))",
         "chooseColorProfile.launchOrToast(context, arrayOf(\"*/*\"))")
 
+    # Remaining stable activity-handler call sites; installer permission flow is kept separate.
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionDetailsScreen.kt",
+        "import eu.kanade.tachiyomi.util.system.copyToClipboard\n",
+        "import eu.kanade.tachiyomi.util.system.copyToClipboard\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/browse/ExtensionDetailsScreen.kt",
+        "context.startActivity(this)",
+        "context.startActivityOrToast(this)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/PermissionStep.kt",
+        "import eu.kanade.tachiyomi.util.system.telemetryIncluded\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.telemetryIncluded\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/onboarding/PermissionStep.kt",
+        "context.startActivity(intent)",
+        "context.startActivityOrToast(intent, MR.strings.battery_optimization_setting_activity_not_found)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "context.startActivity(uri.toShareIntent(context))",
+        "context.startActivityOrToast(uri.toShareIntent(context))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/notification/NotificationReceiver.kt",
+        "context.startActivity(uri.toShareIntent(context, fileMimeType))",
+        "context.startActivityOrToast(uri.toShareIntent(context, fileMimeType))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaCoverViewModel.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaCoverViewModel.kt",
+        "context.startActivity(uri.toShareIntent(context))",
+        "context.startActivityOrToast(uri.toShareIntent(context))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/CrashLogUtil.kt",
+        "import eu.kanade.tachiyomi.util.system.toShareIntent\n",
+        "import eu.kanade.tachiyomi.util.system.startActivityOrToast\nimport eu.kanade.tachiyomi.util.system.toShareIntent\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/CrashLogUtil.kt",
+        "context.startActivity(uri.toShareIntent(context, \"text/plain\"))",
+        "context.startActivityOrToast(uri.toShareIntent(context, \"text/plain\"))")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import android.content.res.Resources\n",
+        "import android.content.Context\nimport android.content.res.Resources\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import androidx.compose.runtime.CompositionLocalProvider\n",
+        "import androidx.compose.runtime.CompositionLocalProvider\nimport androidx.compose.runtime.remember\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import androidx.compose.ui.platform.ComposeView\n",
+        "import androidx.compose.ui.platform.ComposeView\nimport androidx.compose.ui.platform.LocalUriHandler\nimport androidx.compose.ui.platform.UriHandler\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "import eu.kanade.presentation.theme.TachiyomiTheme\n",
+        "import eu.kanade.presentation.theme.TachiyomiTheme\nimport eu.kanade.tachiyomi.util.system.openInBrowser\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "                LocalMetroViewModelFactory provides appGraph.viewModelFactory,\n",
+        "                LocalMetroViewModelFactory provides appGraph.viewModelFactory,\n                LocalUriHandler provides remember { ToastingUriHandler(this) },\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "                LocalContentColor provides MaterialTheme.colorScheme.onBackground,\n            )",
+        "                LocalContentColor provides MaterialTheme.colorScheme.onBackground,\n                LocalUriHandler provides remember { ToastingUriHandler(context) },\n            )")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/util/view/ViewExtensions.kt",
+        "fun View?.isVisibleOnScreen(): Boolean {",
+        "class ToastingUriHandler(private val context: Context) : UriHandler {\n    override fun openUri(uri: String) = context.openInBrowser(uri)\n}\n\nfun View?.isVisibleOnScreen(): Boolean {")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
