@@ -292,6 +292,14 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "fun View?.isVisibleOnScreen(): Boolean {",
         "class ToastingUriHandler(private val context: Context) : UriHandler {\n    override fun openUri(uri: String) = context.openInBrowser(uri)\n}\n\nfun View?.isVisibleOnScreen(): Boolean {")
 
+    # Preserve private extensions and the hardened installer; protect the OS Settings handoff.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/extension/util/ExtensionInstaller.kt",
+        "import eu.kanade.tachiyomi.util.system.isPackageInstalled\n",
+        "import eu.kanade.tachiyomi.util.system.isPackageInstalled\nimport eu.kanade.tachiyomi.util.system.startActivityOrToast\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/extension/util/ExtensionInstaller.kt",
+        "            context.startActivity(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension",
+        "            context.startActivityOrToast(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
