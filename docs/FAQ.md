@@ -2,11 +2,11 @@
 
 > **Screenshot guide:** For real Android screen examples, see the [illustrated Android guide](ANDROID_VISUAL_GUIDE.md), including actual finished XTCH pages.
 
-> **Current release:** [MihonNooir v1.0.21](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) (30 November 2026). Android is officially signed; Windows x64 is an unsigned Compose portable preview. See [release notes](releases/v1.0.21.md). Individual inputs, sources and reader firmware may behave differently.
+> **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). Android is officially signed; Windows Compose and alternative native desktop packages are unsigned previews. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
 
 [← All guides](README.md) · [Nooir Tools quick start](NOOIR_TOOLS_QUICK_START.md) · [Getting started](GETTING_STARTED.md)
 
-> **Version:** Use the official v1.0.21 APK; [installation and update instructions](GETTING_STARTED.md). Draft Android and Windows builds may differ.
+> **Version:** Use the official v1.0.22 APK; [installation and update instructions](GETTING_STARTED.md). Draft Android and Windows builds may differ.
 
 ### Where is the chapter picker?
 
@@ -18,7 +18,7 @@ Yes: select chapters first and turn on **Quick Export · fetch missing pages** i
 
 ### I can't find “Nooir Tools” under More.
 
-Check that About shows MihonNooir FOSS v1.0.21, not ordinary Mihon or a very old build. Open **More → Nooir Tools**. [Installation](GETTING_STARTED.md).
+Check that About shows MihonNooir FOSS v1.0.22, not ordinary Mihon or a very old build. Open **More → Nooir Tools**. [Installation](GETTING_STARTED.md).
 
 ### Can I send CBZ, PDF, EPUB, FB2 or other files from my phone?
 
@@ -70,7 +70,7 @@ The tools use background WorkManager jobs, and you can navigate away. Android ba
 
 ### Where can I get the app? Can it replace regular Mihon?
 
-Download the [official Android v1.0.21 APKs](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) under Assets. MihonNooir has its own package and can coexist with Mihon. Back up before updating; from v1.0.17 manually download the correct APK and install over the existing app. Do not uninstall or clear data if a signature conflict occurs. [Install guide](GETTING_STARTED.md).
+Download the [official Android v1.0.22 APKs](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) under Assets. MihonNooir has its own package and can coexist with Mihon. Back up before updating; from v1.0.17 manually download the correct APK and install over the existing app. Do not uninstall or clear data if a signature conflict occurs. [Install guide](GETTING_STARTED.md).
 
 ### Can I convert more than one PDF or a PDF with thousands of pages?
 
@@ -94,7 +94,7 @@ Ordinary overlapping page cuts control repeated areas in ordinary slices. **Enla
 
 ### Is Windows available?
 
-Yes. [Windows v1.0.21 x64 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.21/MihonNooir-Compose-Windows-1.0.21-x64.zip) is public and unsigned. See the [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md).
+Yes. [Windows v1.0.22 x64 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/MihonNooir-Compose-Windows-1.0.21-x64.zip) is public and unsigned. See the [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md).
 
 ### Is MihonNooir official, and does it include free manga?
 

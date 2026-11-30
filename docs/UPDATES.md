@@ -4,19 +4,19 @@
 
 ## Keeping the app up to date
 
-[Official Android v1.0.21 and Windows x64 portable preview](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.21) share the same product version. Android's official signing identity and v1.0.20 in-place upgrade were verified; Windows remains an unsigned preview. See the [release notes](releases/v1.0.21.md).
+[Official Android v1.0.22 and desktop previews](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) share the same product version. Android's official signing identity and v1.0.21 in-place upgrade were verified; Windows remains an unsigned preview. See the [release notes](releases/v1.0.22.md).
 
 [Official Android v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) was published 24 November 2026. It retains package `dev.nooir.mihontrial.foss` and the official v1.0.19 signing certificate. All five APKs passed checks; Android 16 emulator upgrade retained the package UID. [Publication](https://github.com/toshio2011/mihon-nooir/actions/runs/45402302298) promoted exact signed artifact 14905454241 after byte-for-byte verification. Not every device or library migration has been tested.
 
 **Upgrading from official v1.0.19 or v1.0.18:** back up first; use the architecture-aware in-app updater or manually install the matching APK over the existing app.
 
-**Upgrading from official v1.0.17:** back up library and important downloads, then download the correct APK manually. The previous updater could choose the wrong CPU architecture. Most modern phones use [ARM64](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-arm64-v8a-foss.apk); use the [universal APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.20/app-universal-foss.apk) if uncertain. Verify against the release checksums. Install over the existing app; never uninstall/clear data to resolve an unexpected signature conflict. Older test-signed APKs (including v1.0.12) may use a different key.
+**Upgrading from official v1.0.17:** back up library and important downloads, then download the correct APK manually. The previous updater could choose the wrong CPU architecture. Most modern phones use [ARM64](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/app-arm64-v8a-foss.apk); use the [universal APK](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/app-universal-foss.apk) if uncertain. Verify against the release checksums. Install over the existing app; never uninstall/clear data to resolve an unexpected signature conflict. Older test-signed APKs (including v1.0.12) may use a different key.
 
 Since v1.0.18, the app directs the in-app update checker to this repository, selects an architecture-compatible official FOSS APK, and opens the official download in a browser with Android's normal installation approval. Do not install CI/debug or separate QA artifacts over the official app.
 
 See [installation](GETTING_STARTED.md) and [v1.0.20 release verification](releases/v1.0.20.md).
 
-### v1.0.21 combined release
+### In-app updates since v1.0.21
 
 The Android self-updater restores in-app download and user-confirmed Android installation with checks for official release URL, ABI, SHA-256, exact package, newer version and existing signing identity. Only the normal install-source permission is restored in the verified v1.0.21 build; privileged or silent installation remains disabled. The separate Windows Compose updater accepts only newer stable combined tags containing the dedicated Compose portable ZIP and checksum. It prepares a new app folder without overwriting the running version; users close the old app and launch the new version themselves.
 
@@ -24,7 +24,7 @@ See [Android update instructions](GETTING_STARTED.md#updating-mihonnooir) and [W
 
 ### Contributor policy
 
-Keep the independent numeric version in `config/version.txt`. Publish official Android `vX.Y.Z` release tags with the five FOSS APKs and SHA-256 checksums, using the established persistent key. Repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` must never be committed. Verify signing and in-place upgrade before owner-approved publication. For v1.0.20, [signed verification](https://github.com/toshio2011/mihon-nooir/actions/runs/45363123609) and [artifact promotion](https://github.com/toshio2011/mihon-nooir/actions/runs/45402302298) are separate; publish only the verified artifact and check all uploaded assets before making the release public. Never automatically publish just because upstream Mihon changes. The v1.0.21 combined tag includes an unsigned Windows x64 Compose portable preview; preserve the platform-specific checksum manifest and asset name.
+Keep the independent numeric version in `config/version.txt`. Publish official Android `vX.Y.Z` release tags with the five FOSS APKs and SHA-256 checksums, using the established persistent key. Repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` must never be committed. Verify signing and in-place upgrade before owner-approved publication. For v1.0.20, [signed verification](https://github.com/toshio2011/mihon-nooir/actions/runs/45363123609) and [artifact promotion](https://github.com/toshio2011/mihon-nooir/actions/runs/45402302298) are separate; publish only the verified artifact and check all uploaded assets before making the release public. Never automatically publish just because upstream Mihon changes. Combined tags include unsigned Windows x64 Compose and alternative native previews; preserve the platform-specific checksum manifest and asset name.
 
 ## Keeping up with upstream Mihon
 

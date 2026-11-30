@@ -1,6 +1,6 @@
 # Nooir Tools — quick start
 
-> **Current Android release:** [MihonNooir v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) (24 November 2026). This guide describes shipped features; see [release notes](releases/v1.0.20.md). Individual inputs, sources and reader firmware may behave differently. Windows is not publicly released.
+> **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). Android is officially signed; Windows Compose and alternative native desktop packages are unsigned previews. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
 
 [← MihonNooir home](../README.md) · [All guides](README.md) · [Getting started](GETTING_STARTED.md)
 
@@ -106,7 +106,7 @@ The confirmed **Cancel entire Nooir queue** action stops queued jobs too; cancel
 
 [The v1.0.20 release notes](releases/v1.0.20.md) describe verified signed-upgrade and Android emulator tests. These do not prove every web source, PDF, manga panel or physical e-reader transfer works. Please include your build, input type, exact error, device and firmware; do not share credentials or copyrighted pages.
 
-[Current release notes](releases/v1.0.20.md) · [Roadmap](https://github.com/toshio2011/mihon-nooir/issues/8)
+[Current release notes](releases/v1.0.22.md) · [Roadmap](https://github.com/toshio2011/mihon-nooir/issues/8)
 
 ## Universal Book Converter in v1.0.20
 
