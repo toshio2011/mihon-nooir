@@ -87,6 +87,32 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "                        WebView.setWebContentsDebuggingEnabled(true)\n                    }\n\n                    webView.setUserAgent(headers[\"user-agent\"] ?: defaultUserAgentProvider())\n                },\n                onDispose = { webView ->\n                    val window = windowStack.items.find { it.webView == webView }\n",
         "                        WebView.setWebContentsDebuggingEnabled(true)\n                    }\n\n                    // Header names keep the source's case, e.g. \"User-Agent\"\n                    val userAgent = headers.entries\n                        .firstOrNull { it.key.equals(\"User-Agent\", ignoreCase = true) }\n                        ?.value\n                    webView.setUserAgent(userAgent ?: defaultUserAgentProvider())\n                },\n                onDispose = { webView ->\n                    val window = windowStack.items.find { it.webView == webView }\n")
 
+    # Adapted from https://github.com/mihonapp/mihon/commit/d967fe5dcca9d7af1c06e92494721e7d9970c366
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "     */\n    private var loader: ChapterLoader? = null\n\n    /**\n     * The time the chapter was started reading\n     */\n",
+        "     */\n    private var loader: ChapterLoader? = null\n\n    /** The chapter of the page last selected, the only one that loads ahead. */\n    @Volatile\n    private var activeChapter: ReaderChapter? = null\n\n    /**\n     * The time the chapter was started reading\n     */\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "                    chapterCache,\n                    appScope,\n                    ::canLoadAhead,\n                    manga,\n                    source,\n                )\n",
+        "                    chapterCache,\n                    appScope,\n                    ::canLoadAhead,\n                    { it === activeChapter },\n                    manga,\n                    source,\n                )\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderViewModel.kt",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n        selectedChapter.pageLoader?.onPageSelected(page)\n\n        // Save last page read and mark as read if needed\n",
+        "\n        val selectedChapter = page.chapter\n        val pages = selectedChapter.pages ?: return\n        activeChapter = selectedChapter\n        selectedChapter.pageLoader?.onPageSelected(page)\n\n        // Save last page read and mark as read if needed\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/ChapterLoader.kt",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val manga: Manga,\n    private val source: Source,\n) {\n",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val isBeingRead: (ReaderChapter) -> Boolean,\n    private val manga: Manga,\n    private val source: Source,\n) {\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/ChapterLoader.kt",
+        "                    is Format.Epub -> EpubPageLoader(format.file.epubReader(context))\n                }\n            }\n            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache, appScope, canLoadAhead)\n            source is StubSource -> error(context.stringResource(MR.strings.source_not_installed, source.toString()))\n            else -> error(context.stringResource(MR.strings.loader_not_implemented_error))\n        }\n",
+        "                    is Format.Epub -> EpubPageLoader(format.file.epubReader(context))\n                }\n            }\n            source is HttpSource -> HttpPageLoader(chapter, source, chapterCache, appScope, canLoadAhead) {\n                isBeingRead(chapter)\n            }\n            source is StubSource -> error(context.stringResource(MR.strings.source_not_installed, source.toString()))\n            else -> error(context.stringResource(MR.strings.loader_not_implemented_error))\n        }\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n) : PageLoader() {\n\n    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)\n",
+        "    private val chapterCache: ChapterCache,\n    private val appScope: CoroutineScope,\n    private val canLoadAhead: () -> Boolean,\n    private val isBeingRead: () -> Boolean,\n) : PageLoader() {\n\n    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "                it.loadByRollingChunked(selectedIndex, 1, 1)\n",
+        "                // Wait for explicit selection before loading ahead in this chapter.\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/ui/reader/loader/HttpPageLoader.kt",
+        "            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n                for (chunk in chunks) {\n                    val jobs = chunk.mapNotNull { page -> launchLoadOnce(page) }\n                    jobs.joinAll()\n                }\n",
+        "            chunkProcessJob?.cancel()\n            chunkProcessJob = scope.launch {\n                for (chunk in chunks) {\n                    // Left for another chapter, which gets the bandwidth\n                    if (!isBeingRead()) break\n                    val jobs = chunk.mapNotNull { page -> launchLoadOnce(page) }\n                    jobs.joinAll()\n                }\n")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
