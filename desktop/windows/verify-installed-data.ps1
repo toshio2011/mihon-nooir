@@ -6,7 +6,12 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $PackageRoot).Path
 $qa=(Resolve-Path -LiteralPath $QaJar).Path
 $version=(Get-Content desktop/windows-version.txt -Raw).Trim()
-if ($version -ne '0.1.0') { throw 'Synthetic upgrade fixture is explicitly scoped to initial 0.1.0 preview' }
+$previousVersion = switch ($version) {
+  '0.1.0' { '0.0.9' }
+  '1.0.21' { '0.1.0' }
+  default { throw "No reviewed synthetic predecessor for $version" }
+}
+if ([version]$previousVersion -ge [version]$version) { throw 'Synthetic predecessor must be older' }
 $current=(Resolve-Path -LiteralPath (Join-Path $root "MihonNooir-Windows-$version-x64.msi")).Path
 $installed=Join-Path $env:LOCALAPPDATA 'MihonNooir-Preview'
 if (Test-Path -LiteralPath $installed) { throw 'Unexpected existing app install; refusing to modify it' }
@@ -59,12 +64,12 @@ try {
   $env:MIHONNOOIR_DATA_DIR=$data
   # No prior public Windows version exists. Create a lower-version MSI from
   # the SAME verified app image, strictly as a disposable installer fixture.
-  jpackage --type msi --name MihonNooir-Preview --app-version 0.0.9 --app-image "$root/output/MihonNooir-Preview" --dest $fixture --vendor MihonNooir --win-per-user-install --win-menu --win-shortcut --win-upgrade-uuid '8441c7aa-d895-4f1d-bd3b-c99ee8eb5872'
+  jpackage --type msi --name MihonNooir-Preview --app-version $previousVersion --app-image "$root/output/MihonNooir-Preview" --dest $fixture --vendor MihonNooir --win-per-user-install --win-menu --win-shortcut --win-upgrade-uuid '8441c7aa-d895-4f1d-bd3b-c99ee8eb5872'
   if($LASTEXITCODE -ne 0) { throw "Synthetic predecessor creation failed ($LASTEXITCODE)" }
   $oldPackages=@(Get-ChildItem -LiteralPath $fixture -Filter *.msi)
   if($oldPackages.Count -ne 1) { throw 'Expected one synthetic predecessor MSI' }
   $previous=$oldPackages[0].FullName
-  if((Read-MsiProperty $previous ProductVersion) -ne '0.0.9' -or (Read-MsiProperty $current ProductVersion) -ne $version) { throw 'MSI product versions are not distinct expected versions' }
+  if((Read-MsiProperty $previous ProductVersion) -ne $previousVersion -or (Read-MsiProperty $current ProductVersion) -ne $version) { throw 'MSI product versions are not distinct expected versions' }
   $oldCode=Read-MsiProperty $previous ProductCode
   $newCode=Read-MsiProperty $current ProductCode
   $oldUpgrade=Read-MsiProperty $previous UpgradeCode
@@ -83,7 +88,7 @@ try {
   Assert-Active $oldCode $false; Assert-Active $newCode $true
   Invoke-State 'verify'
   & ./desktop/windows/verify-launcher.ps1 -ExePath (Join-Path $installed 'MihonNooir-Preview.exe') -ExistingQaDataDir $data
-  Write-Host 'PASS: synthetic 0.0.9 -> 0.1.0 MSI in-place upgrade, prior product removed'
+  Write-Host "PASS: synthetic $previousVersion -> $version MSI in-place upgrade, prior product removed"
   Invoke-Msi '/x' $current 'uninstall';$activeMsi=$null
   Assert-Active $newCode $false
   if(Test-Path -LiteralPath (Join-Path $installed 'MihonNooir-Preview.exe')) { throw 'Uninstall left launcher installed' }

@@ -70,7 +70,7 @@ jobs:
             test "$(cat desktop/windows-version.txt)" = '1.0.21'
             git diff --exit-code "$candidate" HEAD -- overlay/ tools/ .github/scripts/ config/mihon-upstream.sha .github/workflows/build-apk.yml .github/workflows/release-apk.yml .github/workflows/publish-v1.0.20.yml .github/workflows/verify-v1.0.20-signing.yml
             changed=$(git diff --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(config/version\.txt|desktop/windows-version\.txt|desktop/ui/DesktopWindowsUpdates\.kt|desktop/compose-preview/build\.gradle\.kts|docs/releases/v1\.0\.21\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(config/version\.txt|desktop/windows-version\.txt|desktop/ui/DesktopWindowsUpdates\.kt|desktop/compose-preview/build\.gradle\.kts|desktop/windows/verify-installed-data\.ps1|docs/releases/v1\.0\.21\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected version candidate changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: reviewed application snapshot preserved; only explicit v1.0.21 metadata and acceptance wiring allowed'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/combined-release-acceptance-20261130" ]]; then
