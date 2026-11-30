@@ -7,6 +7,8 @@
 MihonNooir is an **independent, unofficial Android app based on the full Mihon reader**. Browse, organize and read manga as usual; MihonNooir adds ways to prepare and send books to e-ink readers.
 
 
+*Screenshots are displayed at a comfortable size. Click or tap any image to open the original full-resolution capture.*
+
 **On this page:** [Install](#step-1--choose-the-correct-apk) · [Manga export](#step-3--export-your-first-manga) · [Wi-Fi](#step-4--connect-your-xteink-over-wi-fi) · [Local conversion](#c-local-epub-cbzzip-or-images) · [PDF](#e-convert-a-pdf) · [Web novels](#2-create-one-epub-per-public-story) · [Help](#step-6--read-progress-and-handle-errors)
 
 The 18 images are actual v1.0.20 release-source Android emulator captures from [CI run 45352687891](https://github.com/toshio2011/mihon-nooir/actions/runs/45352687891), not screenshots of the signed APK or a personal device. All use synthetic test data. Unpictured steps remain described in text.
@@ -38,7 +40,7 @@ Download from the [official v1.0.20 release](https://github.com/toshio2011/mihon
 
 Install the official APK using [installation instructions](#step-1--choose-the-correct-apk). Choose your theme and tap **Next**. When asked for a storage folder, choose or create a dedicated app folder rather than the entire Downloads root, grant access, complete onboarding and tap **Get started**. This screenshot shows the theme step; folder creation and later onboarding screens are not pictured.
 
-![First launch theme selection and Next button](screenshots/android-v1.0.20/universal/00-launch-state.png)
+<a href="screenshots/android-v1.0.20/universal/00-launch-state.png"><img src="screenshots/android-v1.0.20/universal/00-launch-state.png" alt="First launch theme selection and Next button" width="320"></a>
 
 ## Step 2 — Locate the features
 
@@ -59,7 +61,7 @@ In v1.0.20 open **More → Nooir Tools**:
 
 Open **More → Nooir Tools → Universal Book Converter**. Choose **Local files**, **Preview finished XTC / XTCH book**, or the dedicated **PDF files** converter; scroll for web options. The available routes depend on the selected source type.
 
-![Actual Universal Book Converter source menu](screenshots/android-v1.0.20/universal/01-universal-source-menu.png)
+<a href="screenshots/android-v1.0.20/universal/01-universal-source-menu.png"><img src="screenshots/android-v1.0.20/universal/01-universal-source-menu.png" alt="Actual Universal Book Converter source menu" width="320"></a>
 
 [Nooir Tools task reference](NOOIR_TOOLS_QUICK_START.md)
 
@@ -81,13 +83,13 @@ See [chapter selection examples](CHAPTER_SELECTION.md), [formats](CONVERSION.md)
 
 Choose **Preview finished XTC / XTCH book → Choose finished XTC / XTCH book**. Pick your actual saved file in Android's file picker. Use First, Prev, Next or Last to inspect decoded output. This does not reconvert the file or send it to the reader. The synthetic fixture deliberately has a black square on page one and reflowed prose on page two.
 
-![Finished book preview entry](screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png)
+<a href="screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png"><img src="screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png" alt="Finished book preview entry" width="320"></a>
 
-![Android document picker with synthetic XTCH fixture](screenshots/android-v1.0.20/universal/01b-android-file-picker.png)
+<a href="screenshots/android-v1.0.20/universal/01b-android-file-picker.png"><img src="screenshots/android-v1.0.20/universal/01b-android-file-picker.png" alt="Android document picker with synthetic XTCH fixture" width="320"></a>
 
-![Decoded synthetic XTCH page one](screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png)
+<a href="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png"><img src="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png" alt="Decoded synthetic XTCH page one" width="320"></a>
 
-![Decoded synthetic XTCH page two](screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png)
+<a href="screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png"><img src="screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png" alt="Decoded synthetic XTCH page two" width="320"></a>
 
 ## Step 4 — Connect your XTEink over Wi-Fi
 
@@ -119,57 +121,57 @@ The XTEink local server does **not** have authentication. Use trusted networks, 
 
 Select **Local files**. Choose the input type first so Android's file picker filters matching documents. Select **EPUB** then **Choose EPUB files**. Review device profile, output format and conversion settings after selecting a file; select the destination before starting. For EPUB to XTC/XTCH, choose the appropriate supported reader and typography settings. The captures show the selection screen before a file is picked, not a completed conversion.
 
-![Input type selector in Send and Convert files](screenshots/android-v1.0.20/universal/02-local-input-types.png)
+<a href="screenshots/android-v1.0.20/universal/02-local-input-types.png"><img src="screenshots/android-v1.0.20/universal/02-local-input-types.png" alt="Input type selector in Send and Convert files" width="320"></a>
 
-![EPUB selected and Choose EPUB files button](screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png)
+<a href="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png"><img src="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png" alt="EPUB selected and Choose EPUB files button" width="320"></a>
 
 ### E. Convert a PDF
 
 Open **Universal Book Converter → PDF files**, or select **PDF** under Local files and tap **Open PDF converter**. Choose one or more PDFs, enter optional title/author and a new output name. Scroll to select EPUB2/3, XTC or XTCH, review applicable settings and save or send. Use original page mode if complex layouts do not reflow well. See the [PDF guide](PDF_TO_EPUB.md) for the different output modes and limitations. These screenshots show the actual pre-selection form, not a finished PDF conversion.
 
-![PDF input selection and Open PDF converter button](screenshots/android-v1.0.20/universal/04-pdf-source.png)
+<a href="screenshots/android-v1.0.20/universal/04-pdf-source.png"><img src="screenshots/android-v1.0.20/universal/04-pdf-source.png" alt="PDF input selection and Open PDF converter button" width="320"></a>
 
-![Dedicated PDF to e-reader form](screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png)
+<a href="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png"><img src="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png" alt="Dedicated PDF to e-reader form" width="320"></a>
 
 ## 1. Find Nooir Tools
 
 Open MihonNooir. Tap **More** (bottom-right) → **Nooir Tools** → **Universal Book Converter** → **Web novels**. The captured emulator followed these actual navigation labels. The library is deliberately empty in the test profile.
 
-![Android v1.0.20 release-source emulator — launch state](screenshots/android-v1.0.20/00-launch-state.png)
+<a href="screenshots/android-v1.0.20/00-launch-state.png"><img src="screenshots/android-v1.0.20/00-launch-state.png" alt="Android v1.0.20 release-source emulator — launch state" width="320"></a>
 
 ## 2. Create one EPUB per public story
 
 Paste public HTTPS story URLs, one per line. With **Combine pasted webpages into ONE EPUB** unchecked, each story produces its own EPUB. The visible editor supports up to ten separate stories per batch. For a story overview, use **Analyze chapters before export** where available and review chapter titles, cover and synopsis before choosing selected chapters. The captures show the initial editor, not a completed chapter analysis.
 
-![Android v1.0.20 release-source emulator — web novel editor](screenshots/android-v1.0.20/01-web-novel-editor.png)
+<a href="screenshots/android-v1.0.20/01-web-novel-editor.png"><img src="screenshots/android-v1.0.20/01-web-novel-editor.png" alt="Android v1.0.20 release-source emulator — web novel editor" width="320"></a>
 
 ## 3. Combine public chapters into one book
 
 Check **Combine pasted webpages into ONE EPUB**. Paste direct readable chapter/page URLs in the intended reading order, one per line. The editor shows selected chapter count and a 128 KiB URL-list budget; there is no fixed chapter count in this mode. Each URL becomes one chapter. Reorder the URL lines before exporting.
 
-![Android v1.0.20 release-source emulator — combined book](screenshots/android-v1.0.20/02-combined-book.png)
+<a href="screenshots/android-v1.0.20/02-combined-book.png"><img src="screenshots/android-v1.0.20/02-combined-book.png" alt="Android v1.0.20 release-source emulator — combined book" width="320"></a>
 
 ## 4. Book details and covers
 
 Scroll down to set combined book title, author, language (for example en or ms), description and **Cover options · auto-detect source cover**. Choose a supported cover when needed. Public Wattpad metadata can populate the title, cover, author and synopsis; only readable public chapters are supported. Specify a new combined EPUB filename without .epub.
 
-![Android v1.0.20 release-source emulator — combined settings 1](screenshots/android-v1.0.20/03-combined-settings-1.png)
+<a href="screenshots/android-v1.0.20/03-combined-settings-1.png"><img src="screenshots/android-v1.0.20/03-combined-settings-1.png" alt="Android v1.0.20 release-source emulator — combined settings 1" width="320"></a>
 
-![Android v1.0.20 release-source emulator — combined settings 2](screenshots/android-v1.0.20/03-combined-settings-2.png)
+<a href="screenshots/android-v1.0.20/03-combined-settings-2.png"><img src="screenshots/android-v1.0.20/03-combined-settings-2.png" alt="Android v1.0.20 release-source emulator — combined settings 2" width="320"></a>
 
 ## 5. Chapter titles and saved projects
 
 Optionally enter chapter titles in the same line order as the URLs. Enter a project name and save a completed setup to reuse later. Use **Check new chapters** for a saved project as appropriate. Projects are on this phone, not cloud-synced. The screenshot shows the buttons disabled before a valid setup is supplied.
 
-![Android v1.0.20 release-source emulator — combined settings 3](screenshots/android-v1.0.20/03-combined-settings-3.png)
+<a href="screenshots/android-v1.0.20/03-combined-settings-3.png"><img src="screenshots/android-v1.0.20/03-combined-settings-3.png" alt="Android v1.0.20 release-source emulator — combined settings 3" width="320"></a>
 
-![Android v1.0.20 release-source emulator — combined settings 4](screenshots/android-v1.0.20/03-combined-settings-4.png)
+<a href="screenshots/android-v1.0.20/03-combined-settings-4.png"><img src="screenshots/android-v1.0.20/03-combined-settings-4.png" alt="Android v1.0.20 release-source emulator — combined settings 4" width="320"></a>
 
 ## 6. EPUB compatibility and reading style
 
 Leave **EPUB 2 compatibility** unchecked for EPUB3, or enable it for EPUB2. Choose whether to include inline illustrations, select Standard, Compact or Large EPUB text style, and use the optional safe custom EPUB text CSS only if needed. Scroll for illustration size and the save/send action. Choose a new output filename, inspect the resulting book, and use the [Wi-Fi transfer guide](WIFI_TRANSFER.md) if your reader supports it.
 
-![Android v1.0.20 release-source emulator — combined settings 5](screenshots/android-v1.0.20/03-combined-settings-5.png)
+<a href="screenshots/android-v1.0.20/03-combined-settings-5.png"><img src="screenshots/android-v1.0.20/03-combined-settings-5.png" alt="Android v1.0.20 release-source emulator — combined settings 5" width="320"></a>
 
 ## Step 6 — Read progress and handle errors
 

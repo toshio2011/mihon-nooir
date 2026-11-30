@@ -6,6 +6,8 @@
 
 The screenshot ZIP contains the real application captures referenced beside each step. They use synthetic sample artwork and a loopback library, captured on a Linux virtual desktop. The same CI run passed the native Windows packaged-EXE launch test. The reviewed PNGs are embedded directly below; the archive is optional. GitHub login and artifact retention apply.
 
+*Screenshots are displayed at a comfortable size. Click or tap any image to open the original full-resolution capture.*
+
 **On this page:** [Install](#1-download-and-launch) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)
 
 ## 1. Download and launch
@@ -33,7 +35,7 @@ On first launch, choose **Set up MihonNooir**, then explicitly approve the pinne
 
 **Backup and restore — initial dialog**
 
-![ Backup and restore — initial dialog](screenshots/windows-preview/compose-backup.png)
+<a href="screenshots/windows-preview/compose-backup.png"><img src="screenshots/windows-preview/compose-backup.png" alt="Backup and restore — initial dialog" width="760"></a>
 
 Android preferences, downloaded chapter images, credentials and Nooir settings are not automatically migrated. Do not disable TLS certificate checks; report certificate errors. Real third-party extension and physical Android↔Windows backup compatibility remain acceptance tasks.
 
@@ -45,15 +47,15 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 **Library**
 
-![ Library](screenshots/windows-preview/compose-library.png)
+<a href="screenshots/windows-preview/compose-library.png"><img src="screenshots/windows-preview/compose-library.png" alt="Library" width="760"></a>
 
 **Manga details and chapters**
 
-![ Manga details and chapters](screenshots/windows-preview/compose-manga-details.png)
+<a href="screenshots/windows-preview/compose-manga-details.png"><img src="screenshots/windows-preview/compose-manga-details.png" alt="Manga details and chapters" width="760"></a>
 
 **Reader displaying the synthetic QA chapter**
 
-![ Reader displaying the synthetic QA chapter](screenshots/windows-preview/compose-reader-page1.png)
+<a href="screenshots/windows-preview/compose-reader-page1.png"><img src="screenshots/windows-preview/compose-reader-page1.png" alt="Reader displaying the synthetic QA chapter" width="760"></a>
 
 ## 4. Export manga for an e-reader
 
@@ -64,23 +66,23 @@ Updates shows recently fetched local chapter records; History shows saved readin
 
 **Select chapters**
 
-![ Select chapters](screenshots/windows-preview/compose-chapter-selection.png)
+<a href="screenshots/windows-preview/compose-chapter-selection.png"><img src="screenshots/windows-preview/compose-chapter-selection.png" alt="Select chapters" width="760"></a>
 
 **Export dialog**
 
-![ Export dialog](screenshots/windows-preview/compose-export-dialog.png)
+<a href="screenshots/windows-preview/compose-export-dialog.png"><img src="screenshots/windows-preview/compose-export-dialog.png" alt="Export dialog" width="760"></a>
 
 **Output path and export confirmation**
 
-![ Output path and export confirmation](screenshots/windows-preview/compose-export-ready.png)
+<a href="screenshots/windows-preview/compose-export-ready.png"><img src="screenshots/windows-preview/compose-export-ready.png" alt="Output path and export confirmation" width="760"></a>
 
 **Completed export**
 
-![ Completed export](screenshots/windows-preview/compose-export-complete.png)
+<a href="screenshots/windows-preview/compose-export-complete.png"><img src="screenshots/windows-preview/compose-export-complete.png" alt="Completed export" width="760"></a>
 
 **Actual saved XTC preview**
 
-![ Actual saved XTC preview](screenshots/windows-preview/compose-converted-book-preview.png)
+<a href="screenshots/windows-preview/compose-converted-book-preview.png"><img src="screenshots/windows-preview/compose-converted-book-preview.png" alt="Actual saved XTC preview" width="760"></a>
 
 These captures show a synthetic XTC export, not the compression dropdown.
 
@@ -90,11 +92,11 @@ Open **More → Universal Converter**. Choose Local files, PDF files, Web link, 
 
 **Universal converter source menu**
 
-![ Universal converter source menu](screenshots/windows-preview/compose-universal-hub.png)
+<a href="screenshots/windows-preview/compose-universal-hub.png"><img src="screenshots/windows-preview/compose-universal-hub.png" alt="Universal converter source menu" width="760"></a>
 
 **Local converter**
 
-![ Local converter](screenshots/windows-preview/compose-universal-converter.png)
+<a href="screenshots/windows-preview/compose-universal-converter.png"><img src="screenshots/windows-preview/compose-universal-converter.png" alt="Local converter" width="760"></a>
 
 ### Smart compression (experimental)
 
@@ -106,7 +108,9 @@ Open **More → Web to EPUB**. Paste a public story URL or individual chapter li
 
 **Web to EPUB — initial editor**
 
-![ Web to EPUB — initial editor](screenshots/windows-preview/compose-web-editor.png) Populated web metadata and chapter-selection screenshots remain outstanding.
+<a href="screenshots/windows-preview/compose-web-editor.png"><img src="screenshots/windows-preview/compose-web-editor.png" alt="Web to EPUB — initial editor" width="760"></a>
+
+Populated web metadata and chapter-selection screenshots remain outstanding.
 
 ## 7. Activity Queue
 
@@ -114,7 +118,9 @@ Open **More → Activity Queue** to monitor single exports. These records are se
 
 **Activity queue — empty session**
 
-![ Activity queue — empty session](screenshots/windows-preview/compose-activity-queue.png) Completed queue screenshots are still pending.
+<a href="screenshots/windows-preview/compose-activity-queue.png"><img src="screenshots/windows-preview/compose-activity-queue.png" alt="Activity queue — empty session" width="760"></a>
+
+Completed queue screenshots are still pending.
 
 ## 8. Send to Device
 
@@ -124,7 +130,7 @@ Stock BOOX Picco uses EPUB and BOOX Tiles; other supported BOOX readers use BOOX
 
 **Send to Device**
 
-![ Send to Device](screenshots/windows-preview/compose-send-to-device.png)
+<a href="screenshots/windows-preview/compose-send-to-device.png"><img src="screenshots/windows-preview/compose-send-to-device.png" alt="Send to Device" width="760"></a>
 
 [Full device transfer instructions](SEND_TO_DEVICE.md) · [Device compatibility](DEVICE_PROFILES.md)
 
