@@ -36,7 +36,7 @@ Download from the [official v1.0.22 release](https://github.com/toshio2011/mihon
 
 ## Upcoming fullscreen preview
 
-The development candidate opens a fullscreen **Live preview** with Original and Converted views and Previous/Next split-screen navigation. Back returns to the export settings; reopen the preview after changing settings. The published v1.0.22 Android flow is unchanged.
+The development candidate opens a fullscreen **Live preview** with Original and Converted views. Use **Previous/Next Page** to select the source image in a CBZ/ZIP, and **Previous/Next screen** to inspect individual converted panels or splits. Back returns to the export settings; reopen the preview after changing settings. Superseded preview work cooperatively cancels during archive scanning and frame generation. Large archives above 512 MiB or 5,000 images require a smaller archive or individual page image. The published v1.0.22 Android flow is unchanged; device performance and new screenshots remain to be verified.
 
 ## Select reader and firmware
 
