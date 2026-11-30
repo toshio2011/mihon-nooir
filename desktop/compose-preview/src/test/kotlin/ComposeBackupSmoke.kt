@@ -44,6 +44,35 @@ fun main() {
     val copy=dir.resolve("backup-copy.pb.gz").apply{writeBytes(original)}
     check(DesktopBackupInspector.inspect(copy)==DesktopBackupInspector.inspect(input))
     println("PASS: malformed backup inputs rejected without modification; filename-independent inspection")
+    // Wire fields checked against BackupManga, BackupChapter, BackupHistory and
+    // Backup at the pinned Mihon v0.21.3 revision. Include non-favorite records.
+    fun varint(value:Long):ByteArray {
+        var n=value
+        val out=ByteArrayOutputStream()
+        while((n and 127L.inv())!=0L){out.write(((n and 127L) or 128L).toInt());n=n ushr 7}
+        out.write(n.toInt())
+        return out.toByteArray()
+    }
+    fun scalar(field:Int,value:Long)=varint(field.toLong()*8)+varint(value)
+    fun bytes(field:Int,payload:ByteArray)=varint(field.toLong()*8+2)+varint(payload.size.toLong())+payload
+    fun string(field:Int,value:String)=bytes(field,value.toByteArray(Charsets.UTF_8))
+    val chapter=string(1,"/chapter/1")+string(2,"Chapter 1")+scalar(4,1)+scalar(5,1)+scalar(6,7)
+    val history=string(1,"/chapter/1")+scalar(2,1_700_000_000_000L)
+    val manga=scalar(1,42)+string(2,"/manga/1")+string(3,"Synthetic book")+
+        bytes(16,chapter)+scalar(17,1)+bytes(104,history)
+    val outsideLibrary=scalar(1,43)+string(2,"/manga/2")+scalar(100,0)
+    val category=string(1,"Reading")+scalar(2,1)
+    val source=string(1,"Synthetic source")+scalar(2,42)
+    val detailedBytes=gzip(bytes(1,manga)+bytes(1,outsideLibrary)+bytes(2,category)+bytes(101,source))
+    val detailed=dir.resolve("progress-and-history.tachibk").apply{writeBytes(detailedBytes)}
+    val detail=DesktopBackupInspector.inspect(detailed)
+    check(detail.mangas==2 && detail.favorites==1 && detail.categories==1)
+    check(detail.chapters==1 && detail.read==1 && detail.bookmarks==1 && detail.progressed==1 && detail.history==1)
+    check(detail.referencedSourceIds==setOf(42L,43L))
+    check(detail.sources.single()==DesktopBackupInspector.Source(42,"Synthetic source"))
+    check(detailed.readBytes().contentEquals(detailedBytes))
+    println("PASS: pinned-schema synthetic legacy backup preserves inspected library, category, chapter, bookmark, progress and history counts")
+
     val recovery = dir.resolve("before-restore.tachibk")
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val operations = java.util.Collections.synchronizedList(mutableListOf<String>())
