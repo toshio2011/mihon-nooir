@@ -49,6 +49,9 @@ internal fun ComposeBackup(close: () -> Unit) {
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmExtensions by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Choose a backup to review. Nothing is installed automatically.") }
+    LaunchedEffect(Unit) {
+        if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_BACKUP_DIALOG_OPEN")
+    }
     val candidates = remember(plan) { plan?.let { DesktopBackupExtensions.recoverable(it) }.orEmpty() }
 
     fun work(action: suspend () -> Unit) {

@@ -93,6 +93,61 @@ jobs:
             "Windows native package version: $nativeVersion",
             "Not an official stable Windows release; physical-device acceptance pending.") | Set-Content "$image/PREVIEW.txt"
           Compress-Archive -Path $image -DestinationPath MihonNooir-Compose-Windows-Preview.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify extracted Windows Compose package on isolated loopback library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture dependency installation failed' }
+          if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) {
+            throw 'Refusing to reuse an unrelated listening service'
+          }
+          $qa = Join-Path $env:RUNNER_TEMP ('nooir-compose-package-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $qa | Out-Null
+          New-Item -ItemType Directory -Path compose-windows-evidence -Force | Out-Null
+          $logs = (Resolve-Path compose-windows-evidence).Path
+          $fixture = $null
+          try {
+            Expand-Archive -LiteralPath MihonNooir-Compose-Windows-Preview.zip -DestinationPath $qa
+            $exe = Join-Path $qa 'MihonNooir-Compose-Preview/MihonNooir-Compose-Preview.exe'
+            if (!(Test-Path -LiteralPath $exe)) { throw 'Extracted package launcher missing' }
+            $fixtureScript = (Resolve-Path desktop/compose-preview/qa/preview_fixture.py).Path
+            $fixtureLog = Join-Path $logs 'fixture.log'
+            $fixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-u', ('"' + $fixtureScript + '"')) -RedirectStandardOutput $fixtureLog -RedirectStandardError (Join-Path $logs 'fixture-error.log') -PassThru
+            $healthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              $fixture.Refresh()
+              if ($fixture.HasExited) { throw 'Fixture exited before readiness' }
+              try {
+                $response = Invoke-WebRequest -Uri 'http://127.0.0.1:4567/health' -TimeoutSec 2
+                if ($response.StatusCode -eq 200) { $healthy = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (!$healthy) { throw 'Loopback fixture not ready' }
+            $baseline = (Get-Content config/version.txt -Raw).Trim()
+            $title = "MihonNooir · $baseline-preview · Compose experiment"
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -FixtureLog $fixtureLog 2>&1 | Tee-Object -FilePath (Join-Path $logs 'launcher.log')
+            if (@(Get-Content -LiteralPath $fixtureLog) -contains 'REJECTED_OPERATION') { throw 'Unexpected fixture operation' }
+            if ($fixture.HasExited) { throw 'App incorrectly terminated the externally owned fixture' }
+            'PASS: extracted portable Windows package, native window, library and normal close' | Set-Content (Join-Path $logs 'result.txt')
+          } finally {
+            if ($fixture) {
+              $fixture.Refresh()
+              if (!$fixture.HasExited) { $fixture.Kill($true); $fixture.WaitForExit(5000) | Out-Null }
+              $fixture.Dispose()
+            }
+            if (Test-Path -LiteralPath $qa) { Remove-Item -LiteralPath $qa -Recurse -Force }
+          }
+      - name: Retain native Windows packaged launcher evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihonnooir-compose-windows-launcher-evidence
+          path: compose-windows-evidence/
+          if-no-files-found: warn
       - name: Upload portable Windows preview
         uses: actions/upload-artifact@v4
         with:

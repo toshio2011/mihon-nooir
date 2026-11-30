@@ -34,3 +34,10 @@ Run 45747976811: eight jobs passed, including actual public Wattpad cover/synops
 ## Verified checkpoint and Android docs merge
 
 Run 45750076207 completed with all nine desktop jobs successful, including Intel Mac repeated restore and live public web acceptance. The earlier intermittent Intel Mac failure has not been conclusively diagnosed; diagnostic logging and strict assertions remain. Android visual guide PR #140 merged into main at 9b0be79fb715798fdbb07be64b363750cea2a120 (38 documentation-only paths). This candidate includes those exact docs blobs and updates only the strict guard's integration base; the frozen release-source guard and desktop allowlist remain unchanged. Exact new-head CI is required. Physical Android restore, actual third-party extension installation, signing/notarization and physical device acceptance remain outstanding.
+
+## 30 November combined acceptance checkpoint
+
+- Native desktop run [46282219245](https://github.com/toshio2011/mihon-nooir/actions/runs/46282219245): all nine jobs passed on 476d037, including strict frozen Android snapshot, real Suwayomi, live public web, Windows app image and the native platform matrix.
+- Packaged Compose Windows run [46282576793](https://github.com/toshio2011/mihon-nooir/actions/runs/46282576793): actual extracted EXE visible window, synthetic library and cover requests, normal close. Package artifact 15318569380; native launcher evidence 15319555027.
+- Expanded real GUI captures [46283021044](https://github.com/toshio2011/mihon-nooir/actions/runs/46283021044): Web to EPUB editor, empty Activity Queue and initial Backup & restore dialog visually inspected. Artifact 15318189975. Android job on that separate screenshot branch failed retrieving a Kotlin Gradle dependency, not a demonstrated Android code regression.
+- Integrated desktop-only changes into PR #158. Original Android source remains pinned. Exact combined-head validation, real extension recovery and physical backup/device tests still open. No release publication.
