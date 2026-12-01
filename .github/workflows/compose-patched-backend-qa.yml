@@ -80,6 +80,8 @@ jobs:
             'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content patched-compose-evidence/result.txt
           } finally {
             Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+            $focusLog = Join-Path $qa 'setup-focus.log'
+            if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination patched-compose-evidence/setup-focus.log }
             $log = Join-Path $qa 'managed-suwayomi/server-output.log'
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 120 | Set-Content patched-compose-evidence/server.log }
           }
