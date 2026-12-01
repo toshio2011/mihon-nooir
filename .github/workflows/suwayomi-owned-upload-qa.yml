@@ -1,13 +1,14 @@
 name: Isolated Suwayomi owned-upload regression
 on:
-  push:
-    branches: [qa/suwayomi-owned-upload-20261201]
+  pull_request:
+    branches: [qa/combined-reader-backup-20261201]
     paths: ['.github/workflows/suwayomi-owned-upload-qa.yml']
 permissions:
   contents: read
   actions: read
 jobs:
   source-build-and-smoke:
+    if: github.head_ref == 'qa/suwayomi-owned-upload-20261201'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
