@@ -139,7 +139,10 @@ jobs:
           src=src.replace(a,'val manager = SuwayomiProcessManager(root = root, expectedJarSha256 = SuwayomiProcessManager.sha256(jar))')
           Path(os.environ['RUNNER_TEMP'],'owned-upload','RealSuwayomiServerSmoke.kt').write_text(src)
           PY
-          kotlinc -classpath "$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
+          # This test was originally compiled in the same Kotlin module as
+          # DesktopImageDecoder. Declare the exact baseline JVM artifact as
+          # a friend module for this scratch test only; no visibility changes.
+          kotlinc -classpath "$app" -Xfriend-paths="$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
           for i in 1 2 3 4 5; do
             echo "Isolated source-built server roundtrip $i/5"
             java -Djava.awt.headless=true -cp "$RUNNER_TEMP/owned-upload/smoke.jar:$app:$PWD/baseline/lib/*" dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke "$jar" 2>&1 | tee "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
