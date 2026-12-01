@@ -1,0 +1,113 @@
+name: Isolated Suwayomi owned-upload regression
+on:
+  push:
+    branches: [qa/suwayomi-owned-upload-20261201]
+    paths: ['.github/workflows/suwayomi-owned-upload-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-build-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Freeze application candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=aa4753ff34399885cb08da22d03c09cb3ce79dcb
+          git merge-base --is-ancestor "$base" HEAD
+          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/suwayomi-owned-upload-qa.yml'
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Apply bounded request-owned upload patch in scratch upstream checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream rev-parse HEAD)" = 40bc5da57820324ed0ae724cbbc020cc4673b594
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('upstream/server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt')
+          s=p.read_text()
+          def replace(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          replace('import kotlinx.coroutines.flow.first\n','import kotlinx.coroutines.flow.first\nimport kotlinx.coroutines.flow.onSubscription\n')
+          replace('            val restoreId =\n                ProtoBackupImport.restore(\n                    backup.content(),',
+                  '            val maxUpload = 32 * 1024 * 1024\n'
+                  '            val owned = backup.content().use { it.readNBytes(maxUpload + 1) }\n'
+                  '            require(owned.size in 1..maxUpload) { "Backup exceeds diagnostic upload limit or is empty" }\n'
+                  '            val restoreId =\n                ProtoBackupImport.restore(\n                    owned.inputStream(),')
+          replace('                ProtoBackupImport.notifyFlow.first {\n                    ProtoBackupImport.getRestoreState(restoreId) != null\n                }',
+                  '                ProtoBackupImport.notifyFlow.onSubscription { emit(Unit) }.first {\n'
+                  '                    val state = ProtoBackupImport.getRestoreState(restoreId)\n'
+                  '                    state != null && state != ProtoBackupImport.BackupRestoreState.Idle\n'
+                  '                }')
+          p.write_text(s)
+          PY
+          git -C upstream diff --check
+          git -C upstream diff
+      - name: Build upstream diagnostic server from source
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :server:shadowJar
+          jar=$(find server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          test "$(printf '%s\n' "$jar" | wc -l)" -eq 1
+          test -s "$jar"
+          mkdir -p "$RUNNER_TEMP/owned-upload"
+          cp "$jar" "$RUNNER_TEMP/owned-upload/Suwayomi-Server-v2.4.2366.jar"
+          sha256sum "$RUNNER_TEMP/owned-upload/Suwayomi-Server-v2.4.2366.jar"
+      - name: Retrieve exact pre-existing application JVM diagnostic
+        uses: actions/download-artifact@v4
+        with:
+          name: mihonnooir-desktop-preview-jvm
+          run-id: 46557969634
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Stress existing real-server smoke with scratch-only digest override
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/owned-upload/logs"
+          app="$PWD/baseline/mihonnooir-desktop-preview.jar"
+          jar="$RUNNER_TEMP/owned-upload/Suwayomi-Server-v2.4.2366.jar"
+          test -s "$app"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          src=Path('desktop/suwayomi/RealSuwayomiServerSmoke.kt').read_text()
+          a='val manager = SuwayomiProcessManager(root = root)'
+          assert src.count(a)==1
+          src=src.replace(a,'val manager = SuwayomiProcessManager(root = root, expectedJarSha256 = SuwayomiProcessManager.sha256(jar))')
+          Path(os.environ['RUNNER_TEMP'],'owned-upload','RealSuwayomiServerSmoke.kt').write_text(src)
+          PY
+          kotlinc -classpath "$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
+          for i in 1 2 3 4 5; do
+            echo "Isolated source-built server roundtrip $i/5"
+            java -Djava.awt.headless=true -cp "$RUNNER_TEMP/owned-upload/smoke.jar:$app:$PWD/baseline/lib/*" dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke "$jar" 2>&1 | tee "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
+            grep -F 'PASS: real desktop-produced backup reimport' "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owned-upload-synthetic-log-only
+          path: ${{ runner.temp }}/owned-upload/logs/
+          if-no-files-found: warn
+          retention-days: 7
