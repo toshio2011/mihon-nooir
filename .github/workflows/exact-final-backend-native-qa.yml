@@ -119,26 +119,59 @@ jobs:
                   check(SuwayomiProcessManager.sha256(official) == SuwayomiProcessManager.OFFICIAL_JAR_SHA256)
                   val root = Files.createTempDirectory("nooir-official-upgrade-qa-")
                   createFixture(root)
+                  println("Migration synthetic root: $root")
                   val port = System.getProperty("nooir.qa.port").toInt()
-                  fun <T> withBackend(jar: File, digest: String, block: (SuwayomiClient, String) -> T): T {
+                  fun <T> withBackend(phase: String, jar: File, digest: String, block: (SuwayomiClient, String) -> T): T {
+                      println("MIGRATION phase=$phase starting digest=$digest")
                       val manager = SuwayomiProcessManager(root = root, port = port, expectedJarSha256 = digest)
                       try {
                           val endpoint = manager.start(jar, startupTimeoutSeconds = 150)
-                          return block(SuwayomiClient(endpoint), endpoint)
+                          println("MIGRATION phase=$phase GraphQL ready")
+                          val result = block(SuwayomiClient(endpoint), endpoint)
+                          println("MIGRATION phase=$phase verified before shutdown")
+                          return result
+                      } catch (failure: Throwable) {
+                          System.err.println("MIGRATION phase=$phase failed: ${failure.message}")
+                          throw failure
                       } finally {
                           manager.close()
                           val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20)
                           while (SuwayomiProcessManager.portOccupied(port) && System.nanoTime() < deadline) Thread.sleep(250)
                           check(!SuwayomiProcessManager.portOccupied(port))
+                          println("MIGRATION phase=$phase listener released")
+                          // Synthetic-only diagnostics; no normal app data.
+                          runCatching {
+                              val log = root.resolve("server-output.log").toFile()
+                              if (log.isFile) {
+                                  val tail = java.io.RandomAccessFile(log, "r").use {
+                                      val size = minOf(it.length(), 32L * 1024).toInt()
+                                      it.seek(it.length() - size)
+                                      ByteArray(size).also { bytes -> it.readFully(bytes) }.toString(Charsets.UTF_8)
+                                  }
+                                  println("BEGIN migration phase=$phase server log tail")
+                                  println(tail)
+                                  println("END migration phase=$phase server log tail")
+                              }
+                              Files.walk(root, 3).use { paths ->
+                                  paths.filter { Files.isRegularFile(it) }.limit(80).forEach {
+                                      println("MIGRATION phase=$phase file=${root.relativize(it)} bytes=${Files.size(it)}")
+                                  }
+                              }
+                          }.onFailure { System.err.println("Migration diagnostics unavailable: ${it.message}") }
                       }
                   }
                   val officialDigest = SuwayomiProcessManager.OFFICIAL_JAR_SHA256
                   val candidateDigest = SuwayomiProcessManager.sha256(candidate)
-                  val before = withBackend(official, officialDigest) { api, endpoint ->
-                      val card = api.browse(0L, SuwayomiBrowseMode.SEARCH, searchTerm = TITLE).mangas.single { it.title == TITLE }
+                  val before = withBackend("official baseline", official, officialDigest) { api, endpoint ->
+                      val discovered = api.browse(0L, SuwayomiBrowseMode.SEARCH, searchTerm = TITLE).mangas
+                      println("MIGRATION baseline discovered: "+discovered.map { it.id to it.title })
+                      val card = discovered.single { it.title == TITLE }
                       api.refreshManga(card.id)
                       check(api.setMangaInLibrary(card.id, true))
-                      val chapter = api.manga(card.id).chapters.first()
+                      val chapters = api.manga(card.id).chapters
+                      println("MIGRATION baseline chapter IDs: "+chapters.map { it.id })
+                      check(chapters.size == 2) { "Baseline must discover both synthetic chapters" }
+                      val chapter = chapters.first()
                       api.updateChapterFlags(card.id, listOf(chapter.id), bookmarked=true)
                       val opened = api.openOnlineChapter(card.id, chapter.id)
                       check(api.saveOnlinePosition(opened, 1) == 1)
@@ -146,12 +179,22 @@ jobs:
                       DesktopBackupTransport(endpoint).export(file)
                       val summary = DesktopBackupInspector.inspect(file)
                       check(summary.favorites == 1 && summary.bookmarks == 1 && summary.progressed == 1)
+                      val persistedLibrary = api.library(0,100).mangas
+                      val persistedChapters = api.manga(card.id).chapters
+                      println("MIGRATION before stop expected manga=${card.id} chapter=${chapter.id}; library="+persistedLibrary.map { it.id to it.title }+" chapters="+persistedChapters.map { Triple(it.id,it.bookmarked,it.lastPageRead) })
+                      check(persistedLibrary.single { it.title == TITLE }.id == card.id)
+                      check(persistedChapters.single { it.id == chapter.id }.let { it.bookmarked == true && it.lastPageRead == 1 })
                       Triple(card.id, chapter.id, summary)
                   }
                   for ((label, jar, digest) in listOf(Triple("patched", candidate, candidateDigest), Triple("official rollback", official, officialDigest))) {
-                      withBackend(jar, digest) { api, endpoint ->
-                          check(api.library(0,100).mangas.single { it.title == TITLE }.id == before.first)
-                          val chapter = api.manga(before.first).chapters.single { it.id == before.second }
+                      withBackend(label, jar, digest) { api, endpoint ->
+                          val library = api.library(0,100).mangas
+                          println("MIGRATION phase=$label expected manga=${before.first}; actual library="+library.map { it.id to it.title })
+                          val matching = library.filter { it.title == TITLE }
+                          check(matching.size == 1 && matching.single().id == before.first) { "Migration $label missing or changed expected manga identity" }
+                          val chapters = api.manga(before.first).chapters
+                          println("MIGRATION phase=$label expected chapter=${before.second}; actual chapters="+chapters.map { Triple(it.id,it.bookmarked,it.lastPageRead) })
+                          val chapter = chapters.singleOrNull { it.id == before.second } ?: error("Migration $label missing expected chapter identity")
                           check(chapter.bookmarked == true && chapter.lastPageRead == 1)
                           val file = root.resolve(if (label == "patched") "after-upgrade.tachibk" else "after-rollback.tachibk").toFile()
                           DesktopBackupTransport(endpoint).export(file)
