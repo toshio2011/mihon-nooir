@@ -58,7 +58,13 @@ internal class ComposeBackendSession : Closeable {
         directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
         expectedDigest = qaDigest,
     ) else OfficialSuwayomiCache()
+    // In the packaged QA image the JVM's runtime is next to the optional
+    // verified backend-repair directory. Never fall back to a random JAR.
+    private val bundledQaJar = java.nio.file.Path.of(System.getProperty("java.home"))
+        .toAbsolutePath().normalize().parent.resolve("backend-repair")
+        .resolve(SuwayomiProcessManager.PINNED_JAR).toFile()
     val isPatchedQa: Boolean get() = patchedQa
+    val hasBundledQaJar: Boolean get() = patchedQa && bundledQaJar.isFile
     private val closed = AtomicBoolean(false)
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
@@ -78,8 +84,10 @@ internal class ComposeBackendSession : Closeable {
     fun downloadAndStart(): BackendState {
         check(!closed.get())
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) return connectOrStartCached()
-        require(!patchedQa) { "QA backend must be preseeded with the exact verified diagnostic JAR" }
-        cache.obtain()
+        if (patchedQa) {
+            require(hasBundledQaJar) { "QA backend bundle is missing" }
+            cache.importVerified(bundledQaJar)
+        } else cache.obtain()
         check(!closed.get())
         return connectOrStartCached()
     }
@@ -109,11 +117,11 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             BackendState.SetupRequired -> {
                 Text("Set up your reading service", style = MaterialTheme.typography.titleLarge)
                 if (session.isPatchedQa) {
-                    Text("QA only: seed the dedicated cache with the verified patched diagnostic server. No download is available in this mode.")
+                    Text("QA only: install the verified bundled reading service into the dedicated test cache. No download or replacement of your official cache is performed.")
                 } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                if (!session.isPatchedQa) Button(onClick = { confirm = true }) { Text("Set up MihonNooir") }
+                if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
                 TextButton(onClick = retry) { Text("Connect to existing service") }
             }
             is BackendState.Unavailable -> {
@@ -124,10 +132,11 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             is BackendState.Ready -> Unit
         }
     }
-    if (confirm && !session.isPatchedQa) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("Download reading service?") },
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text(if (session.isPatchedQa) "Install verified test reading service?" else "Download reading service?") },
         text = {
-            Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
+            if (session.isPatchedQa) Text("Verify the bundled patched server against the pinned SHA-256, copy it into the dedicated QA cache and start it on localhost. The official cache is not changed. Use only an isolated test data directory.")
+            else Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
         },
         confirmButton = { Button(onClick = {
             confirm = false
@@ -135,8 +144,8 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             scope.launchProtected(operations) {
                 try { update(withContext(Dispatchers.IO) { session.downloadAndStart() }) }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { update(BackendState.Unavailable("Setup failed. Check the official server cache, network and local service before retrying.")) }
+                catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
             }
-        }) { Text("Download & start") } },
+        }) { Text(if (session.isPatchedQa) "Verify, install & start" else "Download & start") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
 }
