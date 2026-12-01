@@ -5,6 +5,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import dev.nooir.desktop.storage.DesktopDataHome
 import dev.nooir.desktop.suwayomi.OfficialSuwayomiCache
@@ -27,7 +30,19 @@ internal sealed interface BackendState {
 /** Reuses the verified pinned backend and existing data root; never takes ownership
  * of an already-bound service. Download is separate from automatic cached startup. */
 internal class ComposeBackendSession : Closeable {
-    private val manager = SuwayomiProcessManager(javaExecutable = backendJava())
+    // Candidate-only opt-in, never replace the official cache or trust pin.
+    // A dedicated explicitly configured data directory is mandatory for QA.
+    private val patchedQa = System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") == "1"
+    private val qaDigest = "a6dbea658c7d8f8a0a386083ccf06ea2f3410ce099d6b444eb063eec24f591ee"
+    init {
+        if (patchedQa) require(!System.getenv(DesktopDataHome.ENV_NAME).isNullOrBlank()) {
+            "Patched backend QA requires a dedicated explicit data directory"
+        }
+    }
+    private val manager = SuwayomiProcessManager(
+        javaExecutable = backendJava(),
+        expectedJarSha256 = if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
+    )
 
     // jpackage can strip native launch commands from its UI runtime.
     // The portable Windows image includes a sibling, full Java 21 runtime.
@@ -42,11 +57,22 @@ internal class ComposeBackendSession : Closeable {
         }
         return own
     }
-    private val cache = OfficialSuwayomiCache()
+    private val cache = if (patchedQa) OfficialSuwayomiCache(
+        directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
+        expectedDigest = qaDigest,
+    ) else OfficialSuwayomiCache()
+    // In the packaged QA image the JVM's runtime is next to the optional
+    // verified backend-repair directory. Never fall back to a random JAR.
+    private val bundledQaJar = java.nio.file.Path.of(System.getProperty("java.home"))
+        .toAbsolutePath().normalize().parent.resolve("backend-repair")
+        .resolve(SuwayomiProcessManager.PINNED_JAR).toFile()
+    val isPatchedQa: Boolean get() = patchedQa
+    val hasBundledQaJar: Boolean get() = patchedQa && bundledQaJar.isFile
     private val closed = AtomicBoolean(false)
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) {
+            if (patchedQa && !manager.running) return BackendState.Unavailable("QA requires an unoccupied loopback port; no existing service will be used.")
             return if (runCatching { SuwayomiClient().library(0, 1) }.isSuccess) {
                 BackendState.Ready(manager.running)
             } else BackendState.Unavailable("Port 4567 is occupied, but the local library API is unavailable. MihonNooir will not terminate that service.")
@@ -61,7 +87,10 @@ internal class ComposeBackendSession : Closeable {
     fun downloadAndStart(): BackendState {
         check(!closed.get())
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) return connectOrStartCached()
-        cache.obtain()
+        if (patchedQa) {
+            require(hasBundledQaJar) { "QA backend bundle is missing" }
+            cache.importVerified(bundledQaJar)
+        } else cache.obtain()
         check(!closed.get())
         return connectOrStartCached()
     }
@@ -72,12 +101,44 @@ internal class ComposeBackendSession : Closeable {
     }
 }
 
+// Candidate-only focus evidence lets the native keyboard acceptance verify
+// actual focused controls without guessing screen coordinates. No actions are
+// triggered by this observer; the runner sends real keyboard input.
+private fun setupFocusEvidence(name: String) {
+    if (System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") != "1") return
+    val raw = System.getenv("MIHONNOOIR_SETUP_FOCUS_LOG") ?: return
+    val root = DesktopDataHome.root().toAbsolutePath().normalize()
+    val path = java.nio.file.Path.of(raw).toAbsolutePath().normalize()
+    if (path.parent != root || path.fileName.toString() != "setup-focus.log") return
+    java.nio.file.Files.writeString(path, "$name\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+}
+
+@Composable
+private fun qaSetupFocus(name: String, enabled: Boolean, request: Boolean): Modifier {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(enabled, request) {
+        if (enabled && request) {
+            // On desktop the modal can still own native focus during disposal.
+            // Allow the next UI frames to settle before returning keyboard focus.
+            kotlinx.coroutines.delay(300)
+            requester.requestFocus()
+        }
+    }
+    return if (enabled) Modifier.focusRequester(requester).onFocusChanged {
+        if (it.isFocused) setupFocusEvidence(name)
+    } else Modifier
+}
+
 @Composable
 internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendState,
                                  update: (BackendState) -> Unit, retry: () -> Unit) {
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
+    fun dismissSetup() {
+        setupFocusEvidence("dismissed")
+        confirm = false
+    }
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Text("MihonNooir", style = MaterialTheme.typography.headlineLarge)
@@ -90,10 +151,12 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             }
             BackendState.SetupRequired -> {
                 Text("Set up your reading service", style = MaterialTheme.typography.titleLarge)
-                Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
+                if (session.isPatchedQa) {
+                    Text("QA only: install the verified bundled reading service into the dedicated test cache. No download or replacement of your official cache is performed.")
+                } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { confirm = true }) { Text("Set up MihonNooir") }
+                if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }, modifier = qaSetupFocus("install", session.isPatchedQa, !confirm)) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
                 TextButton(onClick = retry) { Text("Connect to existing service") }
             }
             is BackendState.Unavailable -> {
@@ -104,19 +167,20 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             is BackendState.Ready -> Unit
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("Download reading service?") },
+    if (confirm) AlertDialog(onDismissRequest = { dismissSetup() },
+        title = { Text(if (session.isPatchedQa) "Install verified test reading service?" else "Download reading service?") },
         text = {
-            Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
+            if (session.isPatchedQa) Text("Verify the bundled patched server against the pinned SHA-256, copy it into the dedicated QA cache and start it on localhost. The official cache is not changed. Use only an isolated test data directory.")
+            else Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
         },
-        confirmButton = { Button(onClick = {
+        confirmButton = { Button(modifier = qaSetupFocus("confirm", session.isPatchedQa, false), onClick = {
             confirm = false
             update(BackendState.Checking)
             scope.launchProtected(operations) {
                 try { update(withContext(Dispatchers.IO) { session.downloadAndStart() }) }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { update(BackendState.Unavailable("Setup failed. Check the official server cache, network and local service before retrying.")) }
+                catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
             }
-        }) { Text("Download & start") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+        }) { Text(if (session.isPatchedQa) "Verify, install & start" else "Download & start") } },
+        dismissButton = { TextButton(modifier = qaSetupFocus("cancel", session.isPatchedQa, true), onClick = { dismissSetup() }) { Text("Cancel") } })
 }

@@ -58,6 +58,48 @@ internal class OfficialSuwayomiCache(
         return directory.resolve(SuwayomiProcessManager.PINNED_JAR).toFile().takeIf(::validate)
     }
 
+    /** Import an explicitly selected local executable matching this cache's exact
+     * trust pin. No network, no fallback, no overwrite of a different cache entry.
+     * The caller must obtain consent and run off the UI thread.
+     */
+    fun importVerified(source: File): File {
+        require(validate(source)) { "Local reading service failed the pinned manifest or SHA-256 check" }
+        Files.createDirectories(directory)
+        require(Files.isDirectory(directory) && !Files.isSymbolicLink(directory)) { "Unsafe server cache directory" }
+        val destination = directory.resolve(SuwayomiProcessManager.PINNED_JAR)
+        if (Files.exists(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            require(validate(destination.toFile())) { "Existing cache entry is damaged or untrusted; move it aside manually" }
+            return destination.toFile()
+        }
+        val temp = Files.createTempFile(directory, ".import-", ".part")
+        try {
+            source.inputStream().use { input ->
+                Files.newOutputStream(temp).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= MAX_BYTES) { "Local reading service exceeds the allowed size" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+            require(validate(temp.toFile())) { "Local reading service changed while copying" }
+            try {
+                // No REPLACE_EXISTING: another process may have populated the cache.
+                Files.move(temp, destination)
+            } catch (_: FileAlreadyExistsException) {
+                require(validate(destination.toFile())) { "Another process created an unverified server cache entry" }
+            }
+            require(validate(destination.toFile())) { "Imported server cache verification failed" }
+            return destination.toFile()
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+
     /**
      * Must be run off the Swing event thread. Reports bounded progress for
      * display only; progress callbacks must not make network/GUI operations.

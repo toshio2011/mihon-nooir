@@ -137,3 +137,12 @@ tasks.register<JavaExec>("qaPackagedUpdate") {
     mainClass.set("dev.nooir.desktop.compose.ComposePackagedUpdateSmokeKt")
     args(listOf("qaArchive", "qaSha", "qaDestination", "qaOldMarker").map { providers.gradleProperty(it).orElse("").get() })
 }
+
+
+tasks.register<JavaExec>("qaBackendCacheImport") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposeBackendCacheSmokeKt")
+    args(providers.gradleProperty("qaBackendJar").orElse("").get())
+    systemProperty("java.awt.headless", "true")
+}

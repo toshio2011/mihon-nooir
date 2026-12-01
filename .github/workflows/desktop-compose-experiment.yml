@@ -47,6 +47,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xdotool imagemagick python3-pil
       - name: Launch real Compose UI and capture library
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+          JAVA_TOOL_OPTIONS: -Dskiko.renderApi=SOFTWARE
         run: |
           bash -n desktop/compose-preview/qa/capture-library.sh
           xvfb-run -a -s '-screen 0 1440x900x24' bash desktop/compose-preview/qa/capture-library.sh
