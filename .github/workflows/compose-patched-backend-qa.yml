@@ -41,7 +41,7 @@ jobs:
           run-id: 46591308195
           github-token: ${{ github.token }}
           path: diagnostic
-      - name: Build exact Compose portable image and seed only isolated QA cache
+      - name: Build exact Compose portable image and verify fresh setup and cached restart
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -65,7 +65,6 @@ jobs:
           $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
           $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
           New-Item -ItemType Directory -Path $cache -Force | Out-Null
-          Copy-Item -LiteralPath $jar -Destination (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')
           $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
           'existing cache must remain untouched' | Set-Content -LiteralPath $marker
           $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
@@ -73,6 +72,8 @@ jobs:
           New-Item -ItemType Directory -Path patched-compose-evidence -Force | Out-Null
           try {
             $title = 'MihonNooir · 1.0.22-preview · Compose experiment'
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/first-setup.log
+            if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/launcher.log
             if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
             if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
