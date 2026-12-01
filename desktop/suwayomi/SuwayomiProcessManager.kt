@@ -12,6 +12,9 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.nio.file.StandardOpenOption
 
 /**
  * Windows-specific lifecycle for an explicitly selected, pinned Suwayomi jar.
@@ -28,6 +31,8 @@ class SuwayomiProcessManager(
     // Test fixtures use a different digest explicitly; app callers use the
     // official release fingerprint below and cannot set it from the GUI.
     private val expectedJarSha256: String = OFFICIAL_JAR_SHA256,
+    // Opt-in packaged QA only until lifecycle acceptance is complete.
+    private val gracefulOwnedShutdown: Boolean = false,
 ) : Closeable {
     companion object {
         const val PINNED_VERSION = "v2.4.2366"
@@ -79,11 +84,33 @@ class SuwayomiProcessManager(
 
     private val url = "http://127.0.0.1:$port"
     @Volatile private var owned: Process? = null
+    private var ownedLauncher: Path? = null
     private val lock = Any()
     @Volatile private var closed = false
 
     val endpoint: String get() = url
     val running: Boolean get() = owned?.isAlive == true
+
+    /** Extract only the bundled, compiled Java adapter; never load an external launcher. */
+    private fun createOwnedLauncher(): Path {
+        val entry = "dev/nooir/desktop/suwayomi/NooirOwnedBackendLauncher.class"
+        val bytes = SuwayomiProcessManager::class.java.classLoader.getResourceAsStream(entry)?.use {
+            it.readNBytes(64 * 1024 + 1)
+        } ?: error("Bundled graceful shutdown adapter missing")
+        require(bytes.size in 1..64 * 1024) { "Invalid bundled launcher size" }
+        val target = Files.createTempFile("nooir-owned-backend-", ".jar")
+        try {
+            JarOutputStream(Files.newOutputStream(target)).use { out ->
+                out.putNextEntry(JarEntry(entry))
+                out.write(bytes)
+                out.closeEntry()
+            }
+            return target
+        } catch (failure: Throwable) {
+            runCatching { Files.deleteIfExists(target) }
+            throw failure
+        }
+    }
 
     /**
      * Called from a background worker. Explicit jar selection is mandatory.
@@ -119,12 +146,26 @@ class SuwayomiProcessManager(
             }
             Files.createDirectories(root)
             val log = root.resolve("server-output.log")
-            val args = command(javaExecutable, jar.toPath(), root, port)
-            owned = ProcessBuilder(args)
-                .directory(root.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
-                .start()
+            check(ownedLauncher == null) { "Previous owned backend has not been cleaned up" }
+            val baseArgs = command(javaExecutable, jar.toPath(), root, port)
+            val launcher = if (gracefulOwnedShutdown) createOwnedLauncher() else null
+            val args = if (launcher == null) baseArgs else baseArgs.dropLast(2) + listOf(
+                "-cp", jar.toPath().toAbsolutePath().normalize().toString() + File.pathSeparator +
+                    launcher.toAbsolutePath().normalize().toString(),
+                "dev.nooir.desktop.suwayomi.NooirOwnedBackendLauncher",
+                jar.toPath().toAbsolutePath().normalize().toString(),
+            )
+            try {
+                owned = ProcessBuilder(args)
+                    .directory(root.toFile())
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
+                    .start()
+                ownedLauncher = launcher
+            } catch (failure: Throwable) {
+                launcher?.let { runCatching { Files.deleteIfExists(it) } }
+                throw failure
+            }
         }
         try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(startupTimeoutSeconds)
@@ -141,7 +182,7 @@ class SuwayomiProcessManager(
             }
             error("Suwayomi did not pass GraphQL readiness within $startupTimeoutSeconds seconds. See ${root.resolve("server-output.log")}")
         } catch (e: Exception) {
-            stop()
+            runCatching { stop() }.exceptionOrNull()?.let { e.addSuppressed(it) }
             throw e
         }
     }
@@ -152,18 +193,38 @@ class SuwayomiProcessManager(
     /** Permanently close the session when the application window is disposed. */
     override fun close() = terminate(closeManager = true)
 
-    private fun terminate(closeManager: Boolean) {
-        val p: Process? = synchronized(lock) {
-            if (closeManager) closed = true
-            val current = owned
-            owned = null
-            current
-        }
-        if (p != null && p.isAlive) {
-            p.destroy()
-            if (!p.waitFor(5, TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(5, TimeUnit.SECONDS)
+    private fun terminate(closeManager: Boolean) = synchronized(lock) {
+        if (closeManager) closed = true
+        val p = owned ?: return@synchronized
+        try {
+            if (gracefulOwnedShutdown) {
+                if (p.isAlive) {
+                    try {
+                        p.outputStream.close()
+                        check(p.waitFor(60, TimeUnit.SECONDS)) { "Owned backend graceful shutdown timed out" }
+                    } catch (failure: Exception) {
+                        // Only clean up our own process; a forced exit is never a successful graceful close.
+                        p.destroyForcibly()
+                        runCatching { p.waitFor(5, TimeUnit.SECONDS) }
+                        throw failure
+                    }
+                }
+                check(p.exitValue() == 0) { "Owned backend normal exit failed: " + p.exitValue() }
+                Files.writeString(root.resolve("server-output.log"),
+                    "\nPASS: owned backend exited normally through private stdin pipe\n",
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            } else if (p.isAlive) {
+                p.destroy()
+                if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                    p.destroyForcibly()
+                    p.waitFor(5, TimeUnit.SECONDS)
+                }
+            }
+        } finally {
+            if (!p.isAlive) {
+                owned = null
+                ownedLauncher?.let { Files.deleteIfExists(it) }
+                ownedLauncher = null
             }
         }
     }
