@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir,
-  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend)
+  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend, [switch]$InstallManagedBackend)
 $ErrorActionPreference = 'Stop'
 # Enumerate native top-level Swing windows by owning PID. The .NET
 # MainWindowHandle heuristic can pick an unrelated hidden JVM window.
@@ -47,6 +47,40 @@ $qaHome = if ($ownsData) {
   }
   $candidate
 }
+# Exact accessible names and process ownership, not guessed screen coordinates.
+# This is opt-in QA only. If accessibility cannot expose the button, fail
+# explicitly rather than bypassing the user's consent flow.
+function Invoke-OwnedSetupButton([string]$Name, [int[]]$OwnedIds) {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  $deadline = [DateTime]::UtcNow.AddSeconds(45)
+  $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+  $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button)
+  $condition = [System.Windows.Automation.AndCondition]::new($nameCondition,$buttonCondition)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+      [System.Windows.Automation.TreeScope]::Children,
+      [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($window in $windows) {
+      try {
+        if ($OwnedIds -notcontains $window.Current.ProcessId) { continue }
+        $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+        if ($null -eq $button -or !$button.Current.IsEnabled) { continue }
+        $pattern = $null
+        if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+          ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+          Write-Host "PASS: invoked owned accessible setup button '$Name'"
+          return
+        }
+      } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  throw "Owned Compose setup button '$Name' was not available through UI Automation"
+}
 $oldHome = $env:MIHONNOOIR_DATA_DIR
 $process = $null
 try {
@@ -90,6 +124,21 @@ try {
     if (!$ready) { throw 'Packaged app did not load the synthetic library and covers' }
     Write-Host 'PASS: packaged Windows Compose app connected to the isolated fixture and loaded library covers'
   }
+  if ($InstallManagedBackend) {
+    if (!$RequireManagedBackend) { throw 'Setup acceptance requires managed-backend verification' }
+    $cacheJar = Join-Path $qaHome 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
+    if (Test-Path -LiteralPath $cacheJar) { throw 'Fresh setup test requires an empty patched cache' }
+    $ownedIds = @([int]$process.Id)
+    $ownedIds += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" | ForEach-Object { [int]$_.ProcessId })
+    Invoke-OwnedSetupButton 'Install test reading service' $ownedIds
+    Invoke-OwnedSetupButton 'Cancel' $ownedIds
+    if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) {
+      throw 'Cancelling setup unexpectedly installed or started the server'
+    }
+    Write-Host 'PASS: cancellation left the fresh cache and port untouched'
+    Invoke-OwnedSetupButton 'Install test reading service' $ownedIds
+    Invoke-OwnedSetupButton 'Verify, install & start' $ownedIds
+  }
   if ($RequireManagedBackend) {
     $ready = $false
     $deadline = [DateTime]::UtcNow.AddSeconds(150)
@@ -104,7 +153,10 @@ try {
       Start-Sleep -Milliseconds 500
     }
     if (!$ready) { throw 'Verified patched managed backend did not become ready' }
-    Write-Host 'PASS: actual packaged Compose app started its cached patched backend'
+    if ($InstallManagedBackend) {
+      if (!(Test-Path -LiteralPath $cacheJar)) { throw 'Confirmed setup did not install the verified JAR' }
+      Write-Host 'PASS: confirmed fresh packaged setup started its verified backend'
+    } else { Write-Host 'PASS: actual packaged Compose app started its cached patched backend' }
   }
   if (![NooirWindowProbe]::Close($handle)) { throw 'WM_CLOSE to owned window failed' }
   if (!$process.WaitForExit(15000)) { throw 'Owned launcher failed to exit after normal close' }
