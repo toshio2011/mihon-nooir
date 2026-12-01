@@ -70,6 +70,16 @@ jobs:
             unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/compose-preview/src/main/kotlin/(ComposeLiveSample|ComposeExport|ComposeConverter|ComposeQueue|ComposeBackup|Main)\.kt|desktop/compose-preview/src/test/kotlin/Compose(Export|Backup)Smoke\.kt|desktop/suwayomi/DesktopBackup(Inspector|Transport)\.kt|desktop/compose-preview/qa/capture-library\.sh|overlay/app/src/main/java/dev/nooir/mangabridge/(AndroidPageSource|NooirExportDialog)\.kt|docs/(WINDOWS_COMPOSE_PREVIEW_GUIDE|GETTING_STARTED|UPSTREAM_REVIEW_20261130)\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected preview changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: reviewed preview, reader, library, queue and backup scope'
+          elif [[ "${GITHUB_HEAD_REF:-}" == "qa/compose-patched-backend-20261201" ]]; then
+            candidate=aa4753ff34399885cb08da22d03c09cb3ce79dcb
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(cat config/version.txt)" = '1.0.22'
+            test "$(cat desktop/windows-version.txt)" = '1.0.22'
+            git diff --exit-code "$candidate" HEAD -- overlay config tools .github/workflows/build-apk.yml
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/(compose-patched-backend-qa|desktop-preview)\.yml|desktop/compose-preview/src/main/kotlin/ComposeBackend\.kt|desktop/windows/verify-launcher\.ps1|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected patched-backend QA changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: exact verified integrated candidate except enumerated packaged backend QA changes'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/combined-reader-backup-20261201" ]]; then
             desktop=f407ecaef1b5a330008bfcd5e95f0f9af7897113
             android=88376631e47e9dc5b724d2230314c0ccce377335
