@@ -67,30 +67,45 @@ jobs:
           pattern=re.compile(r'(^|/)(license|licence|notice|copying|dependencies|third[-_ ]party)([._/-]|$)',re.I)
           def inspect(path):
               result=[]
+              unresolved=[]
               with zipfile.ZipFile(path) as z:
                   entries=z.infolist()
                   for i,entry in enumerate(entries):
                       if not entry.is_dir() and pattern.search(entry.filename):
                           # Preserve every duplicate entry by ordinal; never use name-only lookup.
-                          with z.open(entry) as f:
-                              digest=hashlib.file_digest(f,'sha256').hexdigest()
-                          result.append(dict(ordinal=i,path=entry.filename,bytes=entry.file_size,sha256=digest))
-                  return dict(entries=len(entries),android_classes=sum(e.filename.startswith('android/') and e.filename.endswith('.class') for e in entries),notices=result)
+                          meta=dict(ordinal=i,path=entry.filename,bytes=entry.file_size,compressed_bytes=entry.compress_size,crc32=f'{entry.CRC:08x}',local_header_offset=entry.header_offset)
+                          try:
+                              # Bound each notice read and retain Python's overlap/CRC checks.
+                              if entry.file_size > 8*1024*1024:
+                                  raise ValueError('Notice exceeds 8 MiB review bound')
+                              with z.open(entry) as f:
+                                  digest=hashlib.file_digest(f,'sha256').hexdigest()
+                          except (zipfile.BadZipFile,ValueError,NotImplementedError,RuntimeError) as exc:
+                              unresolved.append(dict(**meta,error=str(exc)))
+                              continue
+                          result.append(dict(**meta,sha256=digest))
+                  return dict(entries=len(entries),android_classes=sum(e.filename.startswith('android/') and e.filename.endswith('.class') for e in entries),notices=result,unresolved=unresolved)
           official=inspect('official/Suwayomi-Server-v2.4.2366.jar')
           candidate=inspect('diagnostic/Suwayomi-Server-v2.4.2366.jar')
-          assert official['notices'] and candidate['notices']
+          assert official['notices'] or official['unresolved']
+          assert candidate['notices'] or candidate['unresolved']
           def identities(data):
               return collections.Counter((x['path'],x['sha256'],x['bytes']) for x in data['notices'])
           a,b=identities(official),identities(candidate)
           def diff(counter):
               return [dict(path=p,sha256=h,bytes=n,count=count) for (p,h,n),count in sorted(counter.items())]
-          report=dict(official=official,candidate=candidate,official_only=diff(a-b),candidate_only=diff(b-a),status='Inventory only; differences and applicable redistribution obligations require review.')
+          unresolved_count=len(official['unresolved'])+len(candidate['unresolved'])
+          report=dict(official=official,candidate=candidate,official_only=diff(a-b),candidate_only=diff(b-a),unresolved_count=unresolved_count,status='INCOMPLETE: unreadable entries need separate review; never bypass archive safety checks.' if unresolved_count else 'Inventory only; differences and applicable redistribution obligations require review.')
           (root/'jar-notice-inventory.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
           print('Official notice entries:',len(official['notices']))
           print('Candidate notice entries:',len(candidate['notices']))
           print('Official-only notice occurrences:',sum((a-b).values()))
           print('Candidate-only notice occurrences:',sum((b-a).values()))
           print('Android class entries official/candidate:',official['android_classes'],candidate['android_classes'])
+          print('Unresolved official/candidate notices:',len(official['unresolved']),len(candidate['unresolved']))
+          for label,data in [('official',official),('candidate',candidate)]:
+              for entry in data['unresolved']:
+                  print('UNRESOLVED',label,entry['ordinal'],entry['path'],entry['error'])
           PY
       - name: Regenerate pinned Android stub and record runtime dependency graph
         working-directory: upstream
@@ -111,6 +126,17 @@ jobs:
           grep -F 'runtimeClasspath' ../evidence/runtime-dependencies.txt
           if grep -E ' FAILED($| )' ../evidence/runtime-dependencies.txt; then echo 'Unresolved runtime dependencies'; exit 1; fi
           echo 'Dependency resolution and notice inventory do not constitute licensing clearance.'
+      - name: Fail closed if any notice bytes could not be inventoried
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,pathlib
+          path=pathlib.Path('evidence/jar-notice-inventory.json')
+          assert path.is_file(), 'Notice inventory did not complete'
+          report=json.loads(path.read_text())
+          assert report['unresolved_count']==0, 'Unresolved archive entries require review; distribution inventory remains incomplete'
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
