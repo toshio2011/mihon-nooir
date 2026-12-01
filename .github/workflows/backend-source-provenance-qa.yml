@@ -23,7 +23,7 @@ jobs:
           base=8bab3ef316ab377480cf1d1fef254bb041052ef4
           git merge-base --is-ancestor "$base" HEAD
           changed=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/backend-repair/(README\.md|apply_verified_patch\.py)|\.github/workflows/(desktop-preview|backend-source-provenance-qa|backend-deferred-bounds-qa)\.yml|$)' || true)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/backend-repair/(README\.md|apply_verified_patch\.py)|\.github/workflows/(desktop-preview|backend-source-provenance-qa|backend-deferred-bounds-qa|backend-repair-candidate-qa)\.yml|$)' || true)
           test -z "$unexpected"
       - uses: actions/checkout@v4
         with:
