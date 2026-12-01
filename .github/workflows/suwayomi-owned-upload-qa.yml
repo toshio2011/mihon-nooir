@@ -93,7 +93,22 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :server:shadowJar
+          # Size a single compiler JVM to the runner's available memory.
+          # Avoid separate Gradle and Kotlin daemon heaps competing for RAM.
+          free -h
+          heap_mb=$(awk '/MemTotal:/ { m=int($2/1024*0.65); if (m>8192) m=8192; print m }' /proc/meminfo)
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [[ "$limit" =~ ^[0-9]+$ ]]; then
+              limited_mb=$((limit / 1024 / 1024 * 65 / 100))
+              if (( limited_mb < heap_mb )); then heap_mb=$limited_mb; fi
+            fi
+          fi
+          test "$heap_mb" -ge 4096 || { echo 'Insufficient memory for isolated backend compilation'; exit 1; }
+          echo "Diagnostic Gradle/Kotlin heap: ${heap_mb} MiB"
+          ./gradlew --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar
           jar=$(find server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
           test "$(printf '%s\n' "$jar" | wc -l)" -eq 1
           test -s "$jar"
