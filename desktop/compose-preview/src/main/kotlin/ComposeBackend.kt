@@ -117,7 +117,12 @@ private fun setupFocusEvidence(name: String) {
 private fun qaSetupFocus(name: String, enabled: Boolean, request: Boolean): Modifier {
     val requester = remember { FocusRequester() }
     LaunchedEffect(enabled, request) {
-        if (enabled && request) requester.requestFocus()
+        if (enabled && request) {
+            // On desktop the modal can still own native focus during disposal.
+            // Allow the next UI frames to settle before returning keyboard focus.
+            kotlinx.coroutines.delay(300)
+            requester.requestFocus()
+        }
     }
     return if (enabled) Modifier.focusRequester(requester).onFocusChanged {
         if (it.isFocused) setupFocusEvidence(name)
@@ -130,6 +135,10 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
+    fun dismissSetup() {
+        setupFocusEvidence("dismissed")
+        confirm = false
+    }
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Text("MihonNooir", style = MaterialTheme.typography.headlineLarge)
@@ -158,7 +167,7 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             is BackendState.Ready -> Unit
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+    if (confirm) AlertDialog(onDismissRequest = { dismissSetup() },
         title = { Text(if (session.isPatchedQa) "Install verified test reading service?" else "Download reading service?") },
         text = {
             if (session.isPatchedQa) Text("Verify the bundled patched server against the pinned SHA-256, copy it into the dedicated QA cache and start it on localhost. The official cache is not changed. Use only an isolated test data directory.")
@@ -173,5 +182,5 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
                 catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
             }
         }) { Text(if (session.isPatchedQa) "Verify, install & start" else "Download & start") } },
-        dismissButton = { TextButton(modifier = qaSetupFocus("cancel", session.isPatchedQa, true), onClick = { confirm = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(modifier = qaSetupFocus("cancel", session.isPatchedQa, true), onClick = { dismissSetup() }) { Text("Cancel") } })
 }
