@@ -33,7 +33,7 @@ internal class ComposeBackendSession : Closeable {
     // Candidate-only opt-in, never replace the official cache or trust pin.
     // A dedicated explicitly configured data directory is mandatory for QA.
     private val patchedQa = System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") == "1"
-    private val qaDigest = "a6dbea658c7d8f8a0a386083ccf06ea2f3410ce099d6b444eb063eec24f591ee"
+    private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"
     init {
         if (patchedQa) require(!System.getenv(DesktopDataHome.ENV_NAME).isNullOrBlank()) {
             "Patched backend QA requires a dedicated explicit data directory"
