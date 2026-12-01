@@ -76,6 +76,8 @@ object DesktopBackupInspector {
         val root=Wire(data)
         val categorySpans=mutableListOf<Pair<Int,Int>>()
         var zeroOrderCategories=0
+        var defaultNamedCategories=0
+        var customZeroOrderCategories=0
         var hasZeroMembership=false
         var offset=0
         while(true){
@@ -89,9 +91,11 @@ object DesktopBackupInspector {
                     1->name=category.string(k)
                     2->order=category.scalar(k)
                 }}
+                if(name.equals("Default",ignoreCase=true))defaultNamedCategories++
                 if(order==0L){
                     zeroOrderCategories++
                     if(name=="Default")categorySpans.add(offset to next)
+                    else if(name.isNotBlank()&&!name.equals("Default",ignoreCase=true))customZeroOrderCategories++
                 }
             }else if(f.n==1){
                 val manga=root.nested(f)
@@ -109,8 +113,16 @@ object DesktopBackupInspector {
             }
             offset=next
         }
-        // Unknown or ambiguous encodings are not silently changed.
-        if(categorySpans.size!=1||zeroOrderCategories!=1||hasZeroMembership)return raw
+        // Pinned Suwayomi excludes category ID 0 from membership storage.
+        // On the very first custom-category restore its order can also be 0
+        // (the hidden Default is absent from getCategoryList()). In the exported
+        // wire, a reference to order 0 then belongs to that single custom row,
+        // not the implicit Default. Keep the custom row and all its references.
+        // Any other collision, multiple Default names, or unproven membership
+        // stays untouched. This function must only receive fresh server exports.
+        val ordinary=zeroOrderCategories==1&&!hasZeroMembership
+        val firstCustom=zeroOrderCategories==2&&customZeroOrderCategories==1&&hasZeroMembership
+        if(categorySpans.size!=1||defaultNamedCategories!=1||!(ordinary||firstCustom))return raw
         // A default-only export may contain unrecognized server metadata; retain it verbatim.
         if(original.mangas==0 && original.categories==1 && original.sources.isEmpty() &&
             original.stores.isEmpty() && original.preferences==0 && original.sourcePreferences==0)return raw
