@@ -172,7 +172,15 @@ try {
     } else { Write-Host 'PASS: actual packaged Compose app started its cached patched backend' }
   }
   if (![NooirWindowProbe]::Close($handle)) { throw 'WM_CLOSE to owned window failed' }
-  if (!$process.WaitForExit(15000)) { throw 'Owned launcher failed to exit after normal close' }
+  # Match the opt-in manager's 60-second graceful deadline plus bounded cleanup.
+  $closeTimeoutMs = if ($RequireManagedBackend -and $env:MIHONNOOIR_PATCHED_BACKEND_QA -eq '1') { 85000 } else { 15000 }
+  $closeWatch = [Diagnostics.Stopwatch]::StartNew()
+  if (!$process.WaitForExit($closeTimeoutMs)) {
+    $log = Join-Path $qaHome 'managed-suwayomi/server-output.log'
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 | Write-Host }
+    throw "Owned launcher failed to exit after normal close ($closeTimeoutMs ms)"
+  }
+  Write-Host "Owned launcher close elapsed $($closeWatch.ElapsedMilliseconds) ms"
   if ($process.ExitCode -ne 0) { throw "Launcher exited with $($process.ExitCode)" }
   if ($RequireManagedBackend) {
     $deadline = [DateTime]::UtcNow.AddSeconds(25)
