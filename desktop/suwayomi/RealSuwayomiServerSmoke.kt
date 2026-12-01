@@ -163,6 +163,20 @@ object RealSuwayomiServerSmoke {
         check(DesktopBackupInspector.portableServerExport(explicitZero).contentEquals(explicitZero))
         val packedZero= gz(default+custom+msg(1,num(1,source)+str(2,"/packed")+msg(17,byteArrayOf(4,0))))
         check(DesktopBackupInspector.portableServerExport(packedZero).contentEquals(packedZero))
+        val firstCustom=msg(2,str(1,"First custom"))
+        val firstMembership=msg(1,num(1,source)+str(2,"/first-custom")+num(17,0))
+        val firstCustomRaw=gz(default+firstCustom+unknown+firstMembership)
+        val firstCustomPortable=DesktopBackupInspector.portableServerExport(firstCustomRaw)
+        check(java.util.zip.GZIPInputStream(firstCustomPortable.inputStream()).use{it.readBytes()}
+            .contentEquals(firstCustom+unknown+firstMembership))
+        val packedFirstMembership=msg(1,num(1,source)+str(2,"/packed-first-custom")+msg(17,byteArrayOf(0)))
+        val packedFirstCustom=DesktopBackupInspector.portableServerExport(gz(default+firstCustom+packedFirstMembership))
+        check(java.util.zip.GZIPInputStream(packedFirstCustom.inputStream()).use{it.readBytes()}
+            .contentEquals(firstCustom+packedFirstMembership))
+        val multiZero=gz(default+firstCustom+msg(2,str(1,"Another custom"))+firstMembership)
+        check(DesktopBackupInspector.portableServerExport(multiZero).contentEquals(multiZero))
+        val repeatedDefault=gz(default+msg(2,str(1,"Default")+num(2,9))+firstCustom+firstMembership)
+        check(DesktopBackupInspector.portableServerExport(repeatedDefault).contentEquals(repeatedDefault))
         val defaultOnly=gz(default)
         check(DesktopBackupInspector.portableServerExport(defaultOnly).contentEquals(defaultOnly))
         println("PASS: portable server export removes only unreferenced reserved Default and retains custom and unknown fields")
@@ -182,9 +196,22 @@ object RealSuwayomiServerSmoke {
         check(firstState=="SUCCESS") { "First restore "+firstTicket.id+" ended in "+firstState+"; inspect synthetic server log" }
         check(recovery.isFile && recovery.length()>0)
         check(api.library(0,100).mangas.count{it.title==title}==1) { "Restore reported success but synthetic title missing or duplicated" }
+        fun assertCategoryMembership(stage:String){
+            val categories=api.categories()
+            println("Synthetic categories $stage: "+categories.joinToString())
+            val restored=categories.single{it.name==category}
+            check(restored.id!=0)
+            check(api.library(0,100,categoryId=restored.id).mangas.count{it.title==title}==1) {
+                "$stage: expected one manga in its original custom category"
+            }
+            check(categories.none{it.id!=0&&it.name.equals("Default",ignoreCase=true)}) {
+                "$stage: duplicated reserved Default category"
+            }
+        }
+        assertCategoryMembership("first Android restore")
         backup.export(exported,includeExtensionStores=true)
         val summary=DesktopBackupInspector.inspect(exported)
-        check(summary.favorites==1 && summary.categories>=1 && summary.chapters==1 &&
+        check(summary.favorites==1 && summary.categories==1 && summary.chapters==1 &&
             summary.read==1 && summary.bookmarks==1 && summary.progressed==1 && summary.history==1 &&
             source in summary.referencedSourceIds) { "Exported library did not preserve the expected synthetic chapter metadata" }
         val repeatTicket=backup.beginRestore(input,duplicateRecovery)
@@ -207,6 +234,7 @@ object RealSuwayomiServerSmoke {
             check(differences.isEmpty()){ "$stage changed: "+differences.joinToString("; ") }
         }
         assertPreserved("repeat Android fixture restore",summary,after)
+        assertCategoryMembership("repeat Android restore")
         println("PASS: real pinned server Android fixture validation, recovery backup, library restore/export, missing signed source, chapter flags and repeated import")
         // Re-import bytes actually exported by the pinned desktop server, not the
         // hand-written Android fixture. Keep all operations inside this scratch root.
@@ -226,6 +254,7 @@ object RealSuwayomiServerSmoke {
         backup.export(roundTrip,includeExtensionStores=true)
         val finalSummary=DesktopBackupInspector.inspect(roundTrip)
         assertPreserved("desktop-produced backup reimport",after,finalSummary)
+        assertCategoryMembership("desktop backup reimport")
         check(input.readBytes().contentEquals(inputBytes))
         check(exported.readBytes().contentEquals(desktopBytes))
         println("PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability")
