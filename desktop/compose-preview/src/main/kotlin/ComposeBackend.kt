@@ -27,7 +27,19 @@ internal sealed interface BackendState {
 /** Reuses the verified pinned backend and existing data root; never takes ownership
  * of an already-bound service. Download is separate from automatic cached startup. */
 internal class ComposeBackendSession : Closeable {
-    private val manager = SuwayomiProcessManager(javaExecutable = backendJava())
+    // Candidate-only opt-in, never replace the official cache or trust pin.
+    // A dedicated explicitly configured data directory is mandatory for QA.
+    private val patchedQa = System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") == "1"
+    private val qaDigest = "a6dbea658c7d8f8a0a386083ccf06ea2f3410ce099d6b444eb063eec24f591ee"
+    init {
+        if (patchedQa) require(!System.getenv(DesktopDataHome.ENV_NAME).isNullOrBlank()) {
+            "Patched backend QA requires a dedicated explicit data directory"
+        }
+    }
+    private val manager = SuwayomiProcessManager(
+        javaExecutable = backendJava(),
+        expectedJarSha256 = if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
+    )
 
     // jpackage can strip native launch commands from its UI runtime.
     // The portable Windows image includes a sibling, full Java 21 runtime.
@@ -42,7 +54,11 @@ internal class ComposeBackendSession : Closeable {
         }
         return own
     }
-    private val cache = OfficialSuwayomiCache()
+    private val cache = if (patchedQa) OfficialSuwayomiCache(
+        directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
+        expectedDigest = qaDigest,
+    ) else OfficialSuwayomiCache()
+    val isPatchedQa: Boolean get() = patchedQa
     private val closed = AtomicBoolean(false)
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
@@ -61,6 +77,7 @@ internal class ComposeBackendSession : Closeable {
     fun downloadAndStart(): BackendState {
         check(!closed.get())
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) return connectOrStartCached()
+        require(!patchedQa) { "QA backend must be preseeded with the exact verified diagnostic JAR" }
         cache.obtain()
         check(!closed.get())
         return connectOrStartCached()
@@ -90,10 +107,12 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             }
             BackendState.SetupRequired -> {
                 Text("Set up your reading service", style = MaterialTheme.typography.titleLarge)
-                Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
+                if (session.isPatchedQa) {
+                    Text("QA only: seed the dedicated cache with the verified patched diagnostic server. No download is available in this mode.")
+                } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { confirm = true }) { Text("Set up MihonNooir") }
+                if (!session.isPatchedQa) Button(onClick = { confirm = true }) { Text("Set up MihonNooir") }
                 TextButton(onClick = retry) { Text("Connect to existing service") }
             }
             is BackendState.Unavailable -> {
@@ -104,7 +123,7 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             is BackendState.Ready -> Unit
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+    if (confirm && !session.isPatchedQa) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Download reading service?") },
         text = {
             Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
