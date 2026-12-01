@@ -136,7 +136,13 @@ jobs:
           src=Path('desktop/suwayomi/RealSuwayomiServerSmoke.kt').read_text()
           a='val manager = SuwayomiProcessManager(root = root)'
           assert src.count(a)==1
-          src=src.replace(a,'val manager = SuwayomiProcessManager(root = root, expectedJarSha256 = SuwayomiProcessManager.sha256(jar))')
+          src=src.replace(a,'val port = System.getProperty("nooir.qa.port", "4567").toInt()\n        val manager = SuwayomiProcessManager(root = root, port = port, expectedJarSha256 = SuwayomiProcessManager.sha256(jar))')
+          a='check(endpoint == "http://127.0.0.1:4567" && manager.running)'
+          assert src.count(a)==1
+          src=src.replace(a,'check(endpoint == "http://127.0.0.1:$port" && manager.running)')
+          a='check(!manager.running) { "Managed Suwayomi process survived close()" }'
+          assert src.count(a)==1
+          src=src.replace(a,a+'\n        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20)\n        while (SuwayomiProcessManager.portOccupied(port) && System.nanoTime() < deadline) Thread.sleep(250)\n        check(!SuwayomiProcessManager.portOccupied(port)) { "Isolated server port $port remained occupied after close" }\n        println("PASS: isolated server port $port released after shutdown")')
           Path(os.environ['RUNNER_TEMP'],'owned-upload','RealSuwayomiServerSmoke.kt').write_text(src)
           PY
           # This test was originally compiled in the same Kotlin module as
@@ -145,7 +151,7 @@ jobs:
           kotlinc -classpath "$app" -Xfriend-paths="$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
           for i in 1 2 3 4 5; do
             echo "Isolated source-built server roundtrip $i/5"
-            java -Djava.awt.headless=true -cp "$RUNNER_TEMP/owned-upload/smoke.jar:$app:$PWD/baseline/lib/*" dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke "$jar" 2>&1 | tee "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
+            java -Djava.awt.headless=true "-Dnooir.qa.port=$((24560+i))" -cp "$RUNNER_TEMP/owned-upload/smoke.jar:$app:$PWD/baseline/lib/*" dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke "$jar" 2>&1 | tee "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
             grep -F 'PASS: real desktop-produced backup reimport' "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
           done
       - name: Record diagnostic byte identities for cross-platform testing
@@ -221,7 +227,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-          import hashlib, os, subprocess
+          import hashlib, os, socket, subprocess
           root=Path.cwd()
           diag=root/'diagnostic'
           base=root/'baseline'
@@ -244,14 +250,19 @@ jobs:
           java=Path(os.environ['JAVA_HOME'])/'bin'/('java.exe' if os.name=='nt' else 'java')
           for i in range(1,4):
               print(f'Native synthetic roundtrip {i}/3',flush=True)
+              # Reserve distinct ephemeral test endpoints. Never terminate another process.
+              with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                  probe.bind(('127.0.0.1',0))
+                  port=probe.getsockname()[1]
               log=logs/f'run-{i}.log'
               with log.open('wb') as f:
-                  result=subprocess.run([str(java),'-Djava.awt.headless=true','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(diag/'Suwayomi-Server-v2.4.2366.jar')],stdout=f,stderr=subprocess.STDOUT,timeout=240)
+                  result=subprocess.run([str(java),'-Djava.awt.headless=true',f'-Dnooir.qa.port={port}','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(diag/'Suwayomi-Server-v2.4.2366.jar')],stdout=f,stderr=subprocess.STDOUT,timeout=240)
               body=log.read_text(encoding='utf-8',errors='replace')
               print(body,flush=True)
               assert result.returncode==0, f'Roundtrip {i} failed'
               assert 'PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability' in body
               assert 'PASS: MihonNooir shut down only its own managed Suwayomi server' in body
+              assert f'PASS: isolated server port {port} released after shutdown' in body
           PY
       - uses: actions/upload-artifact@v4
         if: always()
