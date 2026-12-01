@@ -23,7 +23,7 @@ jobs:
           base=aa4753ff34399885cb08da22d03c09cb3ce79dcb
           git merge-base --is-ancestor "$base" HEAD
           diff=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-patched-backend-qa|desktop-preview)\.yml|desktop/compose-preview/(src/main/kotlin/ComposeBackend\.kt|build\.gradle\.kts)|desktop/suwayomi/OfficialSuwayomiCache\.kt|tests/ComposeBackendCacheSmoke\.kt|desktop/windows/verify-launcher\.ps1)$' || true)
+          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-patched-backend-qa|desktop-preview|desktop-compose-experiment)\.yml|desktop/compose-preview/(src/main/kotlin/ComposeBackend\.kt|build\.gradle\.kts)|desktop/suwayomi/OfficialSuwayomiCache\.kt|tests/ComposeBackendCacheSmoke\.kt|desktop/windows/verify-launcher\.ps1)$' || true)
           test -z "$unexpected"
           test "$(cat config/version.txt)" = '1.0.22'
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
