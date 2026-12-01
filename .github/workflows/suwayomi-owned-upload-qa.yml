@@ -62,6 +62,31 @@ jobs:
           PY
           git -C upstream diff --check
           git -C upstream diff
+      - name: Rebuild Android stubs using exact upstream documented SDK source
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p AndroidCompat/lib
+          # Upstream CONTRIBUTING.md documents this generator; it fetches
+          # API 30 android.jar from an exact Android SDK git commit and
+          # strips classes implemented by Suwayomi. Scratch checkout only.
+          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/owned-upload-stub-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/owned-upload-stub-build.log"; exit 1; }
+          test -s AndroidCompat/lib/android.jar
+          jar tf AndroidCompat/lib/android.jar > "$RUNNER_TEMP/owned-upload-stub-entries.txt"
+          grep -Fx 'android/content/res/Configuration.class' "$RUNNER_TEMP/owned-upload-stub-entries.txt"
+          grep -Fx 'android/webkit/RenderProcessGoneDetail.class' "$RUNNER_TEMP/owned-upload-stub-entries.txt"
+          sha256sum AndroidCompat/lib/android.jar
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('AndroidCompat/build.gradle.kts')
+          s=p.read_text()
+          old='    implementation(libs.android.stubs)'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'    implementation(files("lib/android.jar"))'))
+          PY
+          git diff --check
+          git diff -- AndroidCompat/build.gradle.kts
       - name: Build upstream diagnostic server from source
         working-directory: upstream
         shell: bash
