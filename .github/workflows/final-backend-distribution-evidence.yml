@@ -49,8 +49,29 @@ jobs:
           git -C upstream diff --name-only | tee evidence/modified-paths.txt
           printf '%s\n' 'AndroidCompat/build.gradle.kts' 'server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt' | sort > evidence/expected-paths.txt
           sort evidence/modified-paths.txt | diff - evidence/expected-paths.txt
-          git -C upstream diff > evidence/reconstructed.patch
-          cmp diagnostic/source.patch evidence/reconstructed.patch
+          git -C upstream diff --full-index > evidence/reconstructed.patch
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          original=Path('diagnostic/source.patch').read_bytes().splitlines(keepends=True)
+          rebuilt=Path('evidence/reconstructed.patch').read_bytes().splitlines(keepends=True)
+          # Different checkout object sets can choose different unique Git
+          # abbreviations. Require both blob hash prefixes and every other byte.
+          index=re.compile(rb'^index ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})([^\r\n]*)(\r?\n)$')
+          assert len(original)==len(rebuilt), 'Patch line count differs'
+          checked=0
+          for n,(a,b) in enumerate(zip(original,rebuilt),1):
+              if a.startswith(b'index '):
+                  x,y=index.fullmatch(a),index.fullmatch(b)
+                  assert x and y, f'Malformed patch index at line {n}'
+                  assert len(y[1])==40 and len(y[2])==40
+                  assert y[1].startswith(x[1]) and y[2].startswith(x[2]) and x.group(3,4)==y.group(3,4), f'Blob or mode mismatch at line {n}'
+                  checked+=1
+              else:
+                  assert a==b, f'Patch content differs at line {n}'
+          assert checked==2, 'Expected exact pre/postimage identities for both modified files'
+          print('PASS: exact patch content and matching full pre/postimage blobs; Git abbreviation length may differ')
+          PY
           sha256sum diagnostic/source.patch upstream/LICENSE upstream/AndroidCompat/getAndroid.sh | tee evidence/source-identities.txt
           grep -n '6cd31be5e4e25901aadf838120d71a79b46d9add' upstream/AndroidCompat/getAndroid.sh
           echo 'PASS: exact final corresponding source patch reconstructed, original license matched'
