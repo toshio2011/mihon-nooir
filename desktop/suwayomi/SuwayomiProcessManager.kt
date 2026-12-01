@@ -198,6 +198,7 @@ class SuwayomiProcessManager(
         val p = owned ?: return@synchronized
         try {
             if (gracefulOwnedShutdown) {
+                check(p.isAlive) { "Owned backend exited before parent requested graceful shutdown" }
                 if (p.isAlive) {
                     try {
                         p.outputStream.close()
