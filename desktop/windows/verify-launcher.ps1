@@ -31,6 +31,15 @@ public static class NooirWindowProbe {
     return result;
   }
   public static bool Close(IntPtr hwnd) { return PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+  public static bool FocusOwned(IntPtr main, int[] ids) {
+    uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    if (Array.IndexOf(ids,(int)pid)>=0) return true;
+    SetForegroundWindow(main);
+    GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    return Array.IndexOf(ids,(int)pid)>=0;
+  }
 }
 '@ 
 }
@@ -47,44 +56,30 @@ $qaHome = if ($ownsData) {
   }
   $candidate
 }
-# Exact accessible names and process ownership, not guessed screen coordinates.
-# This is opt-in QA only. If accessibility cannot expose the button, fail
-# explicitly rather than bypassing the user's consent flow.
-function Invoke-OwnedSetupButton([string]$Name, [int[]]$OwnedIds) {
-  Add-Type -AssemblyName UIAutomationClient
-  Add-Type -AssemblyName UIAutomationTypes
-  $deadline = [DateTime]::UtcNow.AddSeconds(45)
-  $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
-  $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Button)
-  $condition = [System.Windows.Automation.AndCondition]::new($nameCondition,$buttonCondition)
+# The CI runner does not expose Compose's button semantics through UIA.
+# Observe actual keyboard focus and send real keys to the owned foreground window.
+function Wait-SetupFocus([string]$Name, [string]$Log) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(35)
   while ([DateTime]::UtcNow -lt $deadline) {
-    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-      [System.Windows.Automation.TreeScope]::Children,
-      [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($window in $windows) {
-      try {
-        if ($OwnedIds -notcontains $window.Current.ProcessId) { continue }
-        $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
-        if ($null -eq $button -or !$button.Current.IsEnabled) { continue }
-        $pattern = $null
-        if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
-          ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
-          Write-Host "PASS: invoked owned accessible setup button '$Name'"
-          return
-        }
-      } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    if (Test-Path -LiteralPath $Log) {
+      $last = Get-Content -LiteralPath $Log -Tail 1
+      if ($last -eq $Name) { Write-Host "PASS: observed actual setup focus '$Name'"; return }
     }
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 200
   }
-  throw "Owned Compose setup button '$Name' was not available through UI Automation"
+  throw "Expected focused setup control '$Name' was not observed"
+}
+function Send-OwnedSetupKey([string]$Key, [IntPtr]$Main, [int[]]$Ids) {
+  Add-Type -AssemblyName System.Windows.Forms
+  if (![NooirWindowProbe]::FocusOwned($Main,$Ids)) { throw 'Refusing to send keys to unrelated foreground window' }
+  [System.Windows.Forms.SendKeys]::SendWait($Key)
 }
 $oldHome = $env:MIHONNOOIR_DATA_DIR
+$oldFocusLog = $env:MIHONNOOIR_SETUP_FOCUS_LOG
 $process = $null
 try {
   $env:MIHONNOOIR_DATA_DIR = $qaHome
+  if ($InstallManagedBackend) { $env:MIHONNOOIR_SETUP_FOCUS_LOG = Join-Path $qaHome "setup-focus.log" }
   $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
   $handle = [IntPtr]::Zero
@@ -130,14 +125,25 @@ try {
     if (Test-Path -LiteralPath $cacheJar) { throw 'Fresh setup test requires an empty patched cache' }
     $ownedIds = @([int]$process.Id)
     $ownedIds += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" | ForEach-Object { [int]$_.ProcessId })
-    Invoke-OwnedSetupButton 'Install test reading service' $ownedIds
-    Invoke-OwnedSetupButton 'Cancel' $ownedIds
+    $focusLog = Join-Path $qaHome 'setup-focus.log'
+    Wait-SetupFocus 'install' $focusLog
+    Send-OwnedSetupKey ' ' $handle $ownedIds
+    Wait-SetupFocus 'cancel' $focusLog
+    Send-OwnedSetupKey ' ' $handle $ownedIds
+    Wait-SetupFocus 'install' $focusLog
     if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) {
       throw 'Cancelling setup unexpectedly installed or started the server'
     }
     Write-Host 'PASS: cancellation left the fresh cache and port untouched'
-    Invoke-OwnedSetupButton 'Install test reading service' $ownedIds
-    Invoke-OwnedSetupButton 'Verify, install & start' $ownedIds
+    Send-OwnedSetupKey ' ' $handle $ownedIds
+    Wait-SetupFocus 'cancel' $focusLog
+    for ($i = 0; $i -lt 4; $i++) {
+      Send-OwnedSetupKey '{TAB}' $handle $ownedIds
+      Start-Sleep -Milliseconds 500
+      if ((Get-Content -LiteralPath $focusLog -Tail 1) -eq 'confirm') { break }
+    }
+    Wait-SetupFocus 'confirm' $focusLog
+    Send-OwnedSetupKey ' ' $handle $ownedIds
   }
   if ($RequireManagedBackend) {
     $ready = $false
@@ -175,5 +181,6 @@ try {
     $process.Dispose()
   }
   $env:MIHONNOOIR_DATA_DIR = $oldHome
+  $env:MIHONNOOIR_SETUP_FOCUS_LOG = $oldFocusLog
   if ($ownsData -and (Test-Path -LiteralPath $qaHome)) { Remove-Item -LiteralPath $qaHome -Recurse -Force }
 }
