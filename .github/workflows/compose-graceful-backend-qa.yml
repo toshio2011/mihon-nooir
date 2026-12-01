@@ -23,7 +23,7 @@ jobs:
           base=7b75cee81df11ee2ee770893c4d179e6f67564a1
           git merge-base --is-ancestor "$base" HEAD
           diff=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/compose-graceful-backend-qa\.yml|desktop/compose-preview/src/main/(kotlin/ComposeBackend\.kt|java/dev/nooir/desktop/suwayomi/NooirOwnedBackendLauncher\.java)|desktop/suwayomi/SuwayomiProcessManager\.kt)$' || true)
+          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-graceful-backend-qa|desktop-preview)\.yml|desktop/compose-preview/src/main/(kotlin/ComposeBackend\.kt|java/dev/nooir/desktop/suwayomi/NooirOwnedBackendLauncher\.java)|desktop/suwayomi/SuwayomiProcessManager\.kt|desktop/windows/verify-launcher\.ps1)$' || true)
           test -z "$unexpected"
           test "$(cat config/version.txt)" = '1.0.22'
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
@@ -96,7 +96,10 @@ jobs:
             $focusLog = Join-Path $qa 'setup-focus.log'
             if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination patched-compose-evidence/setup-focus.log }
             $log = Join-Path $qa 'managed-suwayomi/server-output.log'
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 120 | Set-Content patched-compose-evidence/server.log }
+            if (Test-Path -LiteralPath $log) {
+              Get-Content -LiteralPath $log -Tail 160 | Set-Content patched-compose-evidence/server.log
+              Get-Content -LiteralPath $log -Tail 80 | Write-Host
+            }
           }
       - uses: actions/upload-artifact@v4
         if: always()
