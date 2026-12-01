@@ -1,0 +1,62 @@
+name: Backend source provenance QA
+on:
+  pull_request:
+    branches: [qa/compose-patched-backend-20261201]
+    paths:
+      - 'desktop/backend-repair/**'
+      - '.github/workflows/backend-source-provenance-qa.yml'
+permissions:
+  contents: read
+jobs:
+  reconstruct:
+    if: github.head_ref == 'qa/backend-source-provenance-20261201'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frozen application baseline
+        run: |
+          set -euo pipefail
+          base=8bab3ef316ab377480cf1d1fef254bb041052ef4
+          git merge-base --is-ancestor "$base" HEAD
+          changed=$(git diff --name-only "$base" HEAD)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/backend-repair/(README\.md|apply_verified_patch\.py)|\.github/workflows/(desktop-preview|backend-source-provenance-qa|backend-deferred-bounds-qa|backend-repair-candidate-qa)\.yml|$)' || true)
+          test -z "$unexpected"
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reconstruct exact modified source and reject dirty or repeated patches
+        run: |
+          set -euo pipefail
+          python3 -m py_compile desktop/backend-repair/apply_verified_patch.py
+          python3 desktop/backend-repair/apply_verified_patch.py upstream
+          git -C upstream diff --check
+          mkdir -p provenance
+          git -C upstream diff > provenance/source.patch
+          git -C upstream rev-parse HEAD > provenance/upstream-commit.txt
+          cp upstream/LICENSE provenance/UPSTREAM-MPL-2.0.txt
+          git -C upstream diff --name-only
+          if python3 desktop/backend-repair/apply_verified_patch.py upstream; then
+            echo 'ERROR: accepted already modified checkout'
+            exit 1
+          fi
+          git -C upstream restore --worktree -- server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt AndroidCompat/build.gradle.kts
+          test -z "$(git -C upstream status --porcelain)"
+          python3 desktop/backend-repair/apply_verified_patch.py upstream
+          git -C upstream diff > provenance/reconstructed.patch
+          cmp provenance/source.patch provenance/reconstructed.patch
+          sha256sum provenance/source.patch
+          echo 'PASS: exact upstream identity, repeatable source patch and dirty checkout refusal'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-source-provenance-only
+          path: provenance/
+          if-no-files-found: error
+          retention-days: 14
