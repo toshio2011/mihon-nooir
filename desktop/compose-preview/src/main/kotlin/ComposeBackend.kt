@@ -5,6 +5,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import dev.nooir.desktop.storage.DesktopDataHome
 import dev.nooir.desktop.suwayomi.OfficialSuwayomiCache
@@ -98,6 +101,29 @@ internal class ComposeBackendSession : Closeable {
     }
 }
 
+// Candidate-only focus evidence lets the native keyboard acceptance verify
+// actual focused controls without guessing screen coordinates. No actions are
+// triggered by this observer; the runner sends real keyboard input.
+private fun setupFocusEvidence(name: String) {
+    if (System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") != "1") return
+    val raw = System.getenv("MIHONNOOIR_SETUP_FOCUS_LOG") ?: return
+    val root = DesktopDataHome.root().toAbsolutePath().normalize()
+    val path = java.nio.file.Path.of(raw).toAbsolutePath().normalize()
+    if (path.parent != root || path.fileName.toString() != "setup-focus.log") return
+    java.nio.file.Files.writeString(path, "$name\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+}
+
+@Composable
+private fun qaSetupFocus(name: String, enabled: Boolean, request: Boolean): Modifier {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(enabled, request) {
+        if (enabled && request) requester.requestFocus()
+    }
+    return if (enabled) Modifier.focusRequester(requester).onFocusChanged {
+        if (it.isFocused) setupFocusEvidence(name)
+    } else Modifier
+}
+
 @Composable
 internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendState,
                                  update: (BackendState) -> Unit, retry: () -> Unit) {
@@ -121,7 +147,7 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
                 } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
+                if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }, modifier = qaSetupFocus("install", session.isPatchedQa, !confirm)) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
                 TextButton(onClick = retry) { Text("Connect to existing service") }
             }
             is BackendState.Unavailable -> {
@@ -138,7 +164,7 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             if (session.isPatchedQa) Text("Verify the bundled patched server against the pinned SHA-256, copy it into the dedicated QA cache and start it on localhost. The official cache is not changed. Use only an isolated test data directory.")
             else Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
         },
-        confirmButton = { Button(onClick = {
+        confirmButton = { Button(modifier = qaSetupFocus("confirm", session.isPatchedQa, false), onClick = {
             confirm = false
             update(BackendState.Checking)
             scope.launchProtected(operations) {
@@ -147,5 +173,5 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
                 catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
             }
         }) { Text(if (session.isPatchedQa) "Verify, install & start" else "Download & start") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(modifier = qaSetupFocus("cancel", session.isPatchedQa, true), onClick = { confirm = false }) { Text("Cancel") } })
 }
