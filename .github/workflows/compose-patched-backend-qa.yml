@@ -23,7 +23,7 @@ jobs:
           base=aa4753ff34399885cb08da22d03c09cb3ce79dcb
           git merge-base --is-ancestor "$base" HEAD
           diff=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-patched-backend-qa|desktop-preview)\.yml|desktop/compose-preview/src/main/kotlin/ComposeBackend\.kt|desktop/windows/verify-launcher\.ps1)$' || true)
+          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-patched-backend-qa|desktop-preview)\.yml|desktop/compose-preview/(src/main/kotlin/ComposeBackend\.kt|build\.gradle\.kts)|desktop/suwayomi/OfficialSuwayomiCache\.kt|tests/ComposeBackendCacheSmoke\.kt|desktop/windows/verify-launcher\.ps1)$' || true)
           test -z "$unexpected"
           test "$(cat config/version.txt)" = '1.0.22'
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
@@ -48,12 +48,18 @@ jobs:
           $jar = (Resolve-Path 'diagnostic/Suwayomi-Server-v2.4.2366.jar').Path
           $expected = 'a6dbea658c7d8f8a0a386083ccf06ea2f3410ce099d6b444eb063eec24f591ee'
           if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Diagnostic artifact differs from successful 20/20 run' }
+          gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw 'Verified local backend import regression failed' }
           gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { throw 'Compose build failed' }
           $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
           $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Missing packaged launcher' }
           Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+          New-Item -ItemType Directory -Path "$image/backend-repair" -Force | Out-Null
+          Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+          if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled backend checksum mismatch' }
+
           if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
           if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
           $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
