@@ -129,7 +129,12 @@ try {
     Wait-SetupFocus 'install' $focusLog
     Send-OwnedSetupKey ' ' $handle $ownedIds
     Wait-SetupFocus 'cancel' $focusLog
-    Send-OwnedSetupKey ' ' $handle $ownedIds
+    Send-OwnedSetupKey '{ESC}' $handle $ownedIds
+    # Require an actual dismissal event, not merely absence of installation.
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ((@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') { throw 'Setup dialog did not report actual dismissal' }
+    if (![NooirWindowProbe]::FocusOwned($handle,$ownedIds)) { throw 'Main window did not regain owned foreground' }
     Wait-SetupFocus 'install' $focusLog
     if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) {
       throw 'Cancelling setup unexpectedly installed or started the server'
