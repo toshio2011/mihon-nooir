@@ -53,12 +53,90 @@ object DesktopBackupInspector {
                 else -> error("Unsupported backup wire type")
             }
         }
+        fun position():Int=p
+        fun rawVarint():Long=number()
         fun nested(f: Field): Wire { require(f.wire == 2); return Wire(data,f.start,f.end) }
         fun string(f: Field): String {
             require(f.wire == 2 && f.end-f.start <= 8192) { "Invalid backup metadata length" }
             return data.copyOfRange(f.start,f.end).toString(Charsets.UTF_8)
         }
         fun scalar(f: Field): Long { require(f.wire == 0); return f.value }
+    }
+    /**
+     * Only for bytes returned directly by the pinned Suwayomi export API.
+     * Its reserved, implicit Default category is not a user category and
+     * is never referenced by manga membership in that backend. Export omits
+     * that one unreferenced wire record; never modify an imported backup.
+     * Retain all other protobuf fields byte-for-byte, including unknown fields.
+     */
+    fun portableServerExport(raw:ByteArray):ByteArray {
+        val original=inspect(raw.inputStream(),allowEmpty=true)
+        val data=GZIPInputStream(raw.inputStream()).use{it.readNBytes(MAX_EXPANDED+1)}
+        require(data.size<=MAX_EXPANDED)
+        val root=Wire(data)
+        val categorySpans=mutableListOf<Pair<Int,Int>>()
+        var zeroOrderCategories=0
+        var defaultNamedCategories=0
+        var customZeroOrderCategories=0
+        var hasZeroMembership=false
+        var offset=0
+        while(true){
+            val f=root.next()?:break
+            val next=root.position()
+            if(f.n==2){
+                val category=root.nested(f)
+                var name=""
+                var order=0L
+                while(true){val k=category.next()?:break;when(k.n){
+                    1->name=category.string(k)
+                    2->order=category.scalar(k)
+                }}
+                if(name.equals("Default",ignoreCase=true))defaultNamedCategories++
+                if(order==0L){
+                    zeroOrderCategories++
+                    if(name=="Default")categorySpans.add(offset to next)
+                    else if(name.isNotBlank()&&!name.equals("Default",ignoreCase=true))customZeroOrderCategories++
+                }
+            }else if(f.n==1){
+                val manga=root.nested(f)
+                while(true){val k=manga.next()?:break
+                    if(k.n==17){
+                        if(k.wire==0)hasZeroMembership=hasZeroMembership||manga.scalar(k)==0L
+                        else if(k.wire==2){
+                            val values=manga.nested(k)
+                            while(values.position()<k.end){
+                                if(values.rawVarint()==0L)hasZeroMembership=true
+                            }
+                        }else error("Invalid category membership")
+                    }
+                }
+            }
+            offset=next
+        }
+        // Pinned Suwayomi excludes category ID 0 from membership storage.
+        // On the very first custom-category restore its order can also be 0
+        // (the hidden Default is absent from getCategoryList()). In the exported
+        // wire, a reference to order 0 then belongs to that single custom row,
+        // not the implicit Default. Keep the custom row and all its references.
+        // Any other collision, multiple Default names, or unproven membership
+        // stays untouched. This function must only receive fresh server exports.
+        val ordinary=zeroOrderCategories==1&&!hasZeroMembership
+        val firstCustom=zeroOrderCategories==2&&customZeroOrderCategories==1&&hasZeroMembership
+        if(categorySpans.size!=1||defaultNamedCategories!=1||!(ordinary||firstCustom))return raw
+        // A default-only export may contain unrecognized server metadata; retain it verbatim.
+        if(original.mangas==0 && original.categories==1 && original.sources.isEmpty() &&
+            original.stores.isEmpty() && original.preferences==0 && original.sourcePreferences==0)return raw
+        val (start,end)=categorySpans.single()
+        val output=java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(output).use{zip->
+            zip.write(data,0,start)
+            zip.write(data,end,data.size-end)
+        }
+        val result=output.toByteArray()
+        require(result.size<=MAX_COMPRESSED)
+        val parsed=inspect(result.inputStream(),allowEmpty=true)
+        require(parsed==original.copy(categories=original.categories-1))
+        return result
     }
     fun inspect(file: File): Summary {
         require(file.isFile && file.length() in 1L..MAX_COMPRESSED.toLong()) { "Backup exceeds compressed size limit or is missing" }

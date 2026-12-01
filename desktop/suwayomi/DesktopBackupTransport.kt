@@ -225,7 +225,8 @@ class DesktopBackupTransport(endpoint: String) {
             .obj("fetchExtensions")
     }
 
-    fun export(target:File, includeExtensionStores:Boolean=false) {
+    fun export(target:File, includeExtensionStores:Boolean=false) = exportSnapshot(target,includeExtensionStores,true)
+    private fun exportSnapshot(target:File,includeExtensionStores:Boolean,portable:Boolean) {
         require(!target.exists()) { "Choose a new backup filename" }
         val parent=target.absoluteFile.parentFile
         require(parent.isDirectory) { "Backup destination folder is missing" }
@@ -235,7 +236,8 @@ class DesktopBackupTransport(endpoint: String) {
         }
         val raw=response(builder(path).GET().build(),maxBackup)
         DesktopBackupInspector.inspect(raw.inputStream(),allowEmpty=true)
-        val bytes=if(includeExtensionStores) DesktopBackupExtensions.withStores(raw,extensionStores()) else raw
+        val payload=if(portable) DesktopBackupInspector.portableServerExport(raw) else raw
+        val bytes=if(includeExtensionStores) DesktopBackupExtensions.withStores(payload,extensionStores()) else payload
         DesktopBackupInspector.inspect(bytes.inputStream(),allowEmpty=true)
         val temp=Files.createTempFile(parent.toPath(),".nooir-backup-",".tmp")
         try {
@@ -250,7 +252,8 @@ class DesktopBackupTransport(endpoint: String) {
         val bytes=input(file,expectedSha256)
         val validation=validateBytes(bytes)
         require(expectedValidation==null||validation==expectedValidation){"Backup validation changed; review again"}
-        export(recovery)
+        // Preserve the server's exact recovery snapshot, not a normalized portable export.
+        exportSnapshot(recovery,false,false)
         val query="mutation NooirRestore(\$file: Upload!) { restoreBackup(input: { backup: \$file, flags: { $flags } }) { id status { state } } }"
         val result=upload(query,bytes).obj("restoreBackup")
         val id=result.str("id")

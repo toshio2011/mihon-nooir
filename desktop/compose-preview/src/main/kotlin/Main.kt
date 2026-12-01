@@ -300,6 +300,17 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
         if(continuous)scope.launch{scrollState.scrollToItem(target)}
         else page=target
     }
+    fun selectReadingMode(mode:String){
+        continuous=mode=="Continuous"
+        doublePage=mode=="Double page"
+        page=readerSpreadStart(page,doublePage)
+    }
+    LaunchedEffect(continuous,doublePage,continuousZoom){
+        if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1"){
+            println("QA_READER_MODE "+(if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page"))
+            if(continuous)println("QA_READER_CONTINUOUS_ZOOM "+continuousZoom)
+        }
+    }
     val lastPage=manifest?.let{readerSpreadEnd(page,it.pageCount,doublePage&&!continuous)}?:page
     val positionLabel=if(page==lastPage) "${page+1}" else "${page+1}–${lastPage+1}"
     var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
@@ -318,6 +329,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             fullscreen.toggle();true
         } else if(event.key==Key.H && fullscreen.active && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
             controls=!controls;true
+        }
+        else if(event.key==Key.F6 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && manifest!=null){
+            selectReadingMode(if(continuous)"Single page" else if(doublePage)"Continuous" else "Double page")
+            true
         }
         else if(event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && event.key==Key.S &&
             manifest!=null && canSave && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
@@ -346,9 +361,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             }
             TextButton(onClick={rightToLeft=!rightToLeft},enabled=!saving){Text(if(rightToLeft)"RTL" else "LTR")}
             ExportChoice(if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",listOf("Single page","Double page","Continuous"),!saving&&!saveOpen){mode->
-                continuous=mode=="Continuous"
-                doublePage=mode=="Double page"
-                page=readerSpreadStart(page,doublePage)
+                selectReadingMode(mode)
             }
             TextButton(onClick={fullscreen.toggle()},enabled=!saving&&!saveOpen&&!operations.active){
                 Text(if(fullscreen.active)"Exit fullscreen" else "Fullscreen (F11)")

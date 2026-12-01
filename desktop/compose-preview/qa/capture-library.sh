@@ -134,6 +134,56 @@ for i in {1..20}; do
 done
 test "$(grep -Fxc 'PAGE_OK 0' "$out/fixture.log" || true)" -ge 3
 sleep 2
+# Real reader mode switching and wheel zoom, without saving position or opening another chapter.
+reader_before=$(grep -Fxc 'READER_OK 101' "$out/fixture.log" || true)
+page1_before=$(grep -Fxc 'PAGE_OK 1' "$out/fixture.log" || true)
+page2_before=$(grep -Fxc 'PAGE_OK 2' "$out/fixture.log" || true)
+xdotool key F6
+for i in {1..20}; do
+  if grep -Fxq 'QA_READER_MODE Double page' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_READER_MODE Double page' "$out/application.log"
+sleep 3
+xdotool key Right
+for i in {1..30}; do
+  if [[ "$(grep -Fxc 'PAGE_OK 1' "$out/fixture.log" || true)" -gt "$page1_before" && "$(grep -Fxc 'PAGE_OK 2' "$out/fixture.log" || true)" -gt "$page2_before" ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc 'PAGE_OK 1' "$out/fixture.log" || true)" -gt "$page1_before"
+test "$(grep -Fxc 'PAGE_OK 2' "$out/fixture.log" || true)" -gt "$page2_before"
+sleep 2
+import -window "$window" "$out/compose-reader-double-page.png"
+test -s "$out/compose-reader-double-page.png"
+xdotool key F6
+for i in {1..20}; do
+  if grep -Fxq 'QA_READER_MODE Continuous' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_READER_MODE Continuous' "$out/application.log"
+sleep 2
+xdotool key Home
+sleep 3
+import -window "$window" "$out/compose-reader-continuous.png"
+test -s "$out/compose-reader-continuous.png"
+xdotool mousemove --window "$window" 540 370 keydown ctrl click 4 keyup ctrl
+for i in {1..20}; do
+  if grep -Eq '^QA_READER_CONTINUOUS_ZOOM (110|120|130|140|150|160|170|180|190|200)$' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Eq '^QA_READER_CONTINUOUS_ZOOM (110|120|130|140|150|160|170|180|190|200)$' "$out/application.log"
+sleep 2
+import -window "$window" "$out/compose-reader-continuous-zoom.png"
+test -s "$out/compose-reader-continuous-zoom.png"
+xdotool key F6
+for i in {1..20}; do
+  if [[ "$(grep -Fxc 'QA_READER_MODE Single page' "$out/application.log" || true)" -ge 2 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc 'QA_READER_MODE Single page' "$out/application.log" || true)" -ge 2
+test "$(grep -Fxc 'READER_OK 101' "$out/fixture.log" || true)" = "$reader_before"
+printf '%s\n' 'PASS: actual reader mode cycling, two-page fetch and continuous Ctrl-wheel zoom' >> "$out/window.txt"
+sleep 2
 xdotool key Escape
 sleep 3
 import -window "$window" "$out/compose-return-details.png"
