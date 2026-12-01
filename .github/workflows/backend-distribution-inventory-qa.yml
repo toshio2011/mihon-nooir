@@ -1,0 +1,120 @@
+name: Exact backend distribution evidence inventory
+on:
+  pull_request:
+    branches: [qa/final-backend-packaged-20261201]
+    paths: ['.github/workflows/backend-distribution-inventory-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    if: github.head_ref == 'qa/backend-distribution-inventory-20261202'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Freeze app and workflow scope
+        run: |
+          set -euo pipefail
+          base=7b75cee81df11ee2ee770893c4d179e6f67564a1
+          git merge-base --is-ancestor "$base" HEAD
+          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/backend-distribution-inventory-qa.yml'
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-repair-QA-only-NOT-FOR-INSTALLATION
+          run-id: 46614944464
+          github-token: ${{ github.token }}
+          path: diagnostic
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify exact bytes, pinned source and corresponding patch
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          (cd diagnostic && sha256sum -c SHA256SUMS)
+          printf '%s  %s\n' 2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1 diagnostic/Suwayomi-Server-v2.4.2366.jar | sha256sum -c -
+          test "$(cat diagnostic/upstream-commit.txt)" = "$(git -C upstream rev-parse HEAD)"
+          cmp diagnostic/UPSTREAM-MPL-2.0.txt upstream/LICENSE
+          git -C upstream apply --check "$PWD/diagnostic/source.patch"
+          git -C upstream apply "$PWD/diagnostic/source.patch"
+          git -C upstream diff --check
+          git -C upstream diff --name-only > evidence/modified-source-paths.txt
+          printf '%s\n' AndroidCompat/build.gradle.kts server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt | sort > expected-paths.txt
+          sort evidence/modified-source-paths.txt > actual-paths.txt
+          cmp expected-paths.txt actual-paths.txt
+          cp diagnostic/SHA256SUMS diagnostic/upstream-commit.txt evidence/
+          sha256sum upstream/LICENSE > evidence/upstream-license-sha256.txt
+      - name: Compare official and exact candidate archive notice inventories
+        run: |
+          set -euo pipefail
+          mkdir official
+          curl --fail --location --retry 3 --max-time 360 'https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2366/Suwayomi-Server-v2.4.2366.jar' -o official/Suwayomi-Server-v2.4.2366.jar
+          printf '%s  %s\n' af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd official/Suwayomi-Server-v2.4.2366.jar | sha256sum -c -
+          python3 - <<'PY'
+          import collections, hashlib, json, pathlib, re, zipfile
+          root=pathlib.Path('evidence')
+          pattern=re.compile(r'(^|/)(license|licence|notice|copying|dependencies|third[-_ ]party)([._/-]|$)',re.I)
+          def inspect(path):
+              result=[]
+              with zipfile.ZipFile(path) as z:
+                  entries=z.infolist()
+                  for i,entry in enumerate(entries):
+                      if not entry.is_dir() and pattern.search(entry.filename):
+                          # Preserve every duplicate entry by ordinal; never use name-only lookup.
+                          with z.open(entry) as f:
+                              digest=hashlib.file_digest(f,'sha256').hexdigest()
+                          result.append(dict(ordinal=i,path=entry.filename,bytes=entry.file_size,sha256=digest))
+                  return dict(entries=len(entries),android_classes=sum(e.filename.startswith('android/') and e.filename.endswith('.class') for e in entries),notices=result)
+          official=inspect('official/Suwayomi-Server-v2.4.2366.jar')
+          candidate=inspect('diagnostic/Suwayomi-Server-v2.4.2366.jar')
+          assert official['notices'] and candidate['notices']
+          def identities(data):
+              return collections.Counter((x['path'],x['sha256'],x['bytes']) for x in data['notices'])
+          a,b=identities(official),identities(candidate)
+          def diff(counter):
+              return [dict(path=p,sha256=h,bytes=n,count=count) for (p,h,n),count in sorted(counter.items())]
+          report=dict(official=official,candidate=candidate,official_only=diff(a-b),candidate_only=diff(b-a),status='Inventory only; differences and applicable redistribution obligations require review.')
+          (root/'jar-notice-inventory.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+          print('Official notice entries:',len(official['notices']))
+          print('Candidate notice entries:',len(candidate['notices']))
+          print('Official-only notice occurrences:',sum((a-b).values()))
+          print('Candidate-only notice occurrences:',sum((b-a).values()))
+          print('Android class entries official/candidate:',official['android_classes'],candidate['android_classes'])
+          PY
+      - name: Regenerate pinned Android stub and record runtime dependency graph
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          mkdir -p AndroidCompat/lib
+          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-stub-inventory.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-stub-inventory.log"; exit 1; }
+          test -s AndroidCompat/lib/android.jar
+          jar tf AndroidCompat/lib/android.jar > ../evidence/regenerated-stub-entries.txt
+          grep -Fx 'android/content/res/Configuration.class' ../evidence/regenerated-stub-entries.txt
+          grep -Fx 'android/webkit/RenderProcessGoneDetail.class' ../evidence/regenerated-stub-entries.txt
+          sha256sum AndroidCompat/lib/android.jar > ../evidence/regenerated-stub-sha256.txt
+          printf '%s\n' 'Build 46614944464 stub SHA-256: 2743be4f4c9ba50f8c86ccc0769e5be5246542488b34e6085a2574ca8ac303e3' > ../evidence/original-stub-sha256.txt
+          echo 'A regenerated archive may differ; this report is not an attestation of byte reproducibility.'
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :server:dependencies --configuration runtimeClasspath > ../evidence/runtime-dependencies.txt
+          test -s ../evidence/runtime-dependencies.txt
+          grep -F 'runtimeClasspath' ../evidence/runtime-dependencies.txt
+          if grep -E ' FAILED($| )' ../evidence/runtime-dependencies.txt; then echo 'Unresolved runtime dependencies'; exit 1; fi
+          echo 'Dependency resolution and notice inventory do not constitute licensing clearance.'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-distribution-review-evidence-only
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
