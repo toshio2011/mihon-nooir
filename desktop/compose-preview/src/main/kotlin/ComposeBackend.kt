@@ -63,6 +63,7 @@ internal class ComposeBackendSession : Closeable {
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) {
+            if (patchedQa && !manager.running) return BackendState.Unavailable("QA requires an unoccupied loopback port; no existing service will be used.")
             return if (runCatching { SuwayomiClient().library(0, 1) }.isSuccess) {
                 BackendState.Ready(manager.running)
             } else BackendState.Unavailable("Port 4567 is occupied, but the local library API is unavailable. MihonNooir will not terminate that service.")
