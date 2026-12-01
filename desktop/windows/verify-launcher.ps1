@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir,
-  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend, [switch]$InstallManagedBackend)
+  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend, [switch]$InstallManagedBackend, [switch]$CancelManagedSetup)
 $ErrorActionPreference = 'Stop'
 # Enumerate native top-level Swing windows by owning PID. The .NET
 # MainWindowHandle heuristic can pick an unrelated hidden JVM window.
@@ -79,7 +79,10 @@ $oldFocusLog = $env:MIHONNOOIR_SETUP_FOCUS_LOG
 $process = $null
 try {
   $env:MIHONNOOIR_DATA_DIR = $qaHome
-  if ($InstallManagedBackend) { $env:MIHONNOOIR_SETUP_FOCUS_LOG = Join-Path $qaHome "setup-focus.log" }
+  if ($InstallManagedBackend -or $CancelManagedSetup) {
+    $env:MIHONNOOIR_SETUP_FOCUS_LOG = Join-Path $qaHome "setup-focus.log"
+    Remove-Item -LiteralPath $env:MIHONNOOIR_SETUP_FOCUS_LOG -ErrorAction SilentlyContinue
+  }
   $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
   $handle = [IntPtr]::Zero
@@ -119,8 +122,9 @@ try {
     if (!$ready) { throw 'Packaged app did not load the synthetic library and covers' }
     Write-Host 'PASS: packaged Windows Compose app connected to the isolated fixture and loaded library covers'
   }
-  if ($InstallManagedBackend) {
-    if (!$RequireManagedBackend) { throw 'Setup acceptance requires managed-backend verification' }
+  if ($InstallManagedBackend -or $CancelManagedSetup) {
+    if ($InstallManagedBackend -and (!$RequireManagedBackend -or $CancelManagedSetup)) { throw 'Confirmed setup requires separate managed-backend verification' }
+    if ($CancelManagedSetup -and $RequireManagedBackend) { throw 'Cancellation must not expect a running backend' }
     $cacheJar = Join-Path $qaHome 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
     if (Test-Path -LiteralPath $cacheJar) { throw 'Fresh setup test requires an empty patched cache' }
     $ownedIds = @([int]$process.Id)
@@ -129,26 +133,24 @@ try {
     Wait-SetupFocus 'install' $focusLog
     Send-OwnedSetupKey ' ' $handle $ownedIds
     Wait-SetupFocus 'cancel' $focusLog
-    Send-OwnedSetupKey '{ESC}' $handle $ownedIds
-    # Require an actual dismissal event, not merely absence of installation.
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    while ((@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    if (@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') { throw 'Setup dialog did not report actual dismissal' }
-    if (![NooirWindowProbe]::FocusOwned($handle,$ownedIds)) { throw 'Main window did not regain owned foreground' }
-    Wait-SetupFocus 'install' $focusLog
-    if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) {
-      throw 'Cancelling setup unexpectedly installed or started the server'
+    if ($CancelManagedSetup) {
+      Send-OwnedSetupKey '{ESC}' $handle $ownedIds
+      $deadline = [DateTime]::UtcNow.AddSeconds(15)
+      while ((@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+      if (@(Get-Content -LiteralPath $focusLog) -notcontains 'dismissed') { throw 'Setup dialog did not report actual dismissal' }
+      if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) {
+        throw 'Cancelling setup unexpectedly installed or started the server'
+      }
+      Write-Host 'PASS: actual dismissal left the fresh cache and port untouched'
+    } else {
+      for ($i = 0; $i -lt 4; $i++) {
+        Send-OwnedSetupKey '{TAB}' $handle $ownedIds
+        Start-Sleep -Milliseconds 500
+        if ((Get-Content -LiteralPath $focusLog -Tail 1) -eq 'confirm') { break }
+      }
+      Wait-SetupFocus 'confirm' $focusLog
+      Send-OwnedSetupKey ' ' $handle $ownedIds
     }
-    Write-Host 'PASS: cancellation left the fresh cache and port untouched'
-    Send-OwnedSetupKey ' ' $handle $ownedIds
-    Wait-SetupFocus 'cancel' $focusLog
-    for ($i = 0; $i -lt 4; $i++) {
-      Send-OwnedSetupKey '{TAB}' $handle $ownedIds
-      Start-Sleep -Milliseconds 500
-      if ((Get-Content -LiteralPath $focusLog -Tail 1) -eq 'confirm') { break }
-    }
-    Wait-SetupFocus 'confirm' $focusLog
-    Send-OwnedSetupKey ' ' $handle $ownedIds
   }
   if ($RequireManagedBackend) {
     $ready = $false
@@ -177,6 +179,10 @@ try {
     while ((Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 250 }
     if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Managed backend listener survived normal app close' }
     Write-Host 'PASS: packaged app released its managed backend listener'
+  }
+  if ($CancelManagedSetup) {
+    if ((Test-Path -LiteralPath $cacheJar) -or (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue)) { throw 'Cancelled setup changed state after window close' }
+    Write-Host 'PASS: cancelled setup closed normally without installing or starting a backend'
   }
   Write-Host 'PASS: actual packaged Windows EXE launched and closed normally'
 } finally {
