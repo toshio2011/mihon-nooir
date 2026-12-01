@@ -148,10 +148,115 @@ jobs:
             java -Djava.awt.headless=true -cp "$RUNNER_TEMP/owned-upload/smoke.jar:$app:$PWD/baseline/lib/*" dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke "$jar" 2>&1 | tee "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
             grep -F 'PASS: real desktop-produced backup reimport' "$RUNNER_TEMP/owned-upload/logs/run-$i.log"
           done
+      - name: Record diagnostic byte identities for cross-platform testing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/owned-upload"
+          sha256sum Suwayomi-Server-v2.4.2366.jar smoke.jar > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owned-upload-QA-only-NOT-FOR-INSTALLATION
+          path: |
+            ${{ runner.temp }}/owned-upload/Suwayomi-Server-v2.4.2366.jar
+            ${{ runner.temp }}/owned-upload/smoke.jar
+            ${{ runner.temp }}/owned-upload/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: owned-upload-synthetic-log-only
           path: ${{ runner.temp }}/owned-upload/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  native-restore-regression:
+    name: Patched restore (${{ matrix.platform }})
+    needs: source-build-and-smoke
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x64
+            java_arch: x64
+          - runner: windows-11-arm
+            platform: windows-arm64
+            java_arch: aarch64
+          - runner: macos-15-intel
+            platform: macos-x64
+            java_arch: x64
+          - runner: macos-15
+            platform: macos-arm64
+            java_arch: aarch64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            java_arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          architecture: ${{ matrix.java_arch }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owned-upload-QA-only-NOT-FOR-INSTALLATION
+          path: diagnostic
+      - uses: actions/download-artifact@v4
+        with:
+          name: mihonnooir-desktop-preview-jvm
+          run-id: 46557969634
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify diagnostic bytes and run three independent synthetic round trips
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, os, subprocess
+          root=Path.cwd()
+          diag=root/'diagnostic'
+          base=root/'baseline'
+          logs=root/'native-restore-logs'
+          logs.mkdir()
+          expected={}
+          for line in (diag/'SHA256SUMS').read_text().splitlines():
+              sha,name=line.split()
+              assert name in ('Suwayomi-Server-v2.4.2366.jar','smoke.jar')
+              expected[name]=sha
+          assert set(expected)=={'Suwayomi-Server-v2.4.2366.jar','smoke.jar'}
+          for name,sha in expected.items():
+              with (diag/name).open('rb') as f:
+                  actual=hashlib.file_digest(f,'sha256').hexdigest()
+              assert sha==actual, name
+              print(name,actual,flush=True)
+          app=base/'mihonnooir-desktop-preview.jar'
+          assert app.is_file()
+          cp=os.pathsep.join(map(str,[diag/'smoke.jar',app,base/'lib'/'*']))
+          java=Path(os.environ['JAVA_HOME'])/'bin'/('java.exe' if os.name=='nt' else 'java')
+          for i in range(1,4):
+              print(f'Native synthetic roundtrip {i}/3',flush=True)
+              log=logs/f'run-{i}.log'
+              with log.open('wb') as f:
+                  result=subprocess.run([str(java),'-Djava.awt.headless=true','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(diag/'Suwayomi-Server-v2.4.2366.jar')],stdout=f,stderr=subprocess.STDOUT,timeout=240)
+              body=log.read_text(encoding='utf-8',errors='replace')
+              print(body,flush=True)
+              assert result.returncode==0, f'Roundtrip {i} failed'
+              assert 'PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability' in body
+              assert 'PASS: MihonNooir shut down only its own managed Suwayomi server' in body
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owned-upload-logs-${{ matrix.platform }}
+          path: native-restore-logs/
           if-no-files-found: warn
           retention-days: 7
