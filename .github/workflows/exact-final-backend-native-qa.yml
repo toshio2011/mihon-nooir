@@ -208,16 +208,81 @@ jobs:
           src=src.replace(a,textwrap.indent(textwrap.dedent(helper).strip(), '    ')+'\n\n'+a)
           Path(os.environ['RUNNER_TEMP'],'owned-upload','RealSuwayomiServerSmoke.kt').write_text(src)
           PY
+          # Test-only private stdin lifecycle adapter. No HTTP shutdown endpoint,
+          # remote signal, arbitrary process lookup or external process termination.
+          cat > "$RUNNER_TEMP/owned-upload/NooirManagedQaLauncher.java" <<'JAVA'
+          import java.util.jar.JarFile;
+          public final class NooirManagedQaLauncher {
+              public static void main(String[] args) throws Exception {
+                  if (args.length != 1) throw new IllegalArgumentException("Exact server JAR required");
+                  String main;
+                  try (JarFile jar = new JarFile(args[0])) {
+                      main = jar.getManifest().getMainAttributes().getValue("Main-Class");
+                  }
+                  if (main == null || main.equals(NooirManagedQaLauncher.class.getName())) {
+                      throw new IllegalArgumentException("Missing server entrypoint");
+                  }
+                  Thread watcher = new Thread(() -> {
+                      try {
+                          while (System.in.read() != -1) { }
+                          System.out.println("NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown");
+                          System.out.flush();
+                          System.exit(0);
+                      } catch (java.io.IOException failure) {
+                          System.err.println("NOOIR QA: parent pipe failed: " + failure);
+                          System.exit(1);
+                      }
+                  }, "nooir-owned-parent-pipe");
+                  watcher.setDaemon(true);
+                  watcher.start();
+                  Class.forName(main).getMethod("main", String[].class)
+                      .invoke(null, (Object) new String[0]);
+              }
+          }
+          JAVA
+          javac -d "$RUNNER_TEMP/owned-upload" "$RUNNER_TEMP/owned-upload/NooirManagedQaLauncher.java"
+          jar --create --file "$RUNNER_TEMP/owned-upload/managed-launcher.jar" -C "$RUNNER_TEMP/owned-upload" NooirManagedQaLauncher.class
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          s=Path('desktop/suwayomi/SuwayomiProcessManager.kt').read_text()
+          a='''                "-jar",
+                          jar.toAbsolutePath().normalize().toString(),'''
+          assert s.count(a)==1
+          s=s.replace(a,'''                "-cp",
+                          jar.toAbsolutePath().normalize().toString() + File.pathSeparator +
+                              Path.of(System.getProperty("nooir.qa.launcher")).toAbsolutePath().normalize(),
+                          "NooirManagedQaLauncher",
+                          jar.toAbsolutePath().normalize().toString(),''')
+          a='''            p.destroy()
+                      if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                          p.destroyForcibly()
+                          p.waitFor(5, TimeUnit.SECONDS)
+                      }'''
+          assert s.count(a)==1
+          s=s.replace(a,'''            // On Windows Process.destroy can terminate without JVM shutdown hooks.
+                      // Close only this owned child's private stdin and require normal exit.
+                      p.outputStream.close()
+                      if (!p.waitFor(60, TimeUnit.SECONDS)) {
+                          p.destroyForcibly()
+                          p.waitFor(5, TimeUnit.SECONDS)
+                          error("Owned backend did not exit gracefully; forced cleanup is a test failure")
+                      }
+                      check(p.exitValue() == 0) { "Owned backend normal exit failed: " + p.exitValue() }
+                      println("PASS: owned child exited normally through private stdin pipe")''')
+          Path(os.environ['RUNNER_TEMP'],'owned-upload','SuwayomiProcessManager.kt').write_text(s)
+          PY
           # This test was originally compiled in the same Kotlin module as
           # DesktopImageDecoder. Declare the exact baseline JVM artifact as
           # a friend module for this scratch test only; no visibility changes.
-          kotlinc -classpath "$app" -Xfriend-paths="$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
+          kotlinc -classpath "$app" -Xfriend-paths="$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" "$RUNNER_TEMP/owned-upload/SuwayomiProcessManager.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
       - name: Freeze compiled diagnostic harness only
         run: |
           set -euo pipefail
           mkdir -p harness
           cp "$RUNNER_TEMP/owned-upload/smoke.jar" harness/
-          (cd harness && sha256sum smoke.jar > SHA256SUMS)
+          cp "$RUNNER_TEMP/owned-upload/managed-launcher.jar" harness/
+          (cd harness && sha256sum smoke.jar managed-launcher.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: exact-final-backend-harness-QA-only
@@ -301,8 +366,13 @@ jobs:
           subprocess.run(['curl','--fail','--location','--retry','3','--max-time','360','https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2366/Suwayomi-Server-v2.4.2366.jar','--output',str(official)],check=True)
           assert digest(official)=='af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd'
           harness=root/'harness'
-          sha,name=(harness/'SHA256SUMS').read_text().split()
-          assert name=='smoke.jar' and digest(harness/name)==sha
+          hashes={}
+          for line in (harness/'SHA256SUMS').read_text().splitlines():
+              sha,name=line.split()
+              assert name in ('smoke.jar','managed-launcher.jar')
+              assert digest(harness/name)==sha
+              hashes[name]=sha
+          assert set(hashes)=={'smoke.jar','managed-launcher.jar'}
           app=base/'mihonnooir-desktop-preview.jar'
           assert app.is_file()
           cp=os.pathsep.join(map(str,[harness/'smoke.jar',app,base/'lib'/'*']))
@@ -315,13 +385,15 @@ jobs:
                   port=probe.getsockname()[1]
               log=logs/f'run-{i}.log'
               with log.open('wb') as f:
-                  result=subprocess.run([str(java),'-Djava.awt.headless=true',f'-Dnooir.qa.port={port}',f'-Dnooir.qa.official={official}','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(diag/'Suwayomi-Server-v2.4.2366.jar')],stdout=f,stderr=subprocess.STDOUT,timeout=600)
+                  result=subprocess.run([str(java),'-Djava.awt.headless=true',f'-Dnooir.qa.port={port}',f'-Dnooir.qa.official={official}',f'-Dnooir.qa.launcher={harness / "managed-launcher.jar"}','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(diag/'Suwayomi-Server-v2.4.2366.jar')],stdout=f,stderr=subprocess.STDOUT,timeout=600)
               body=log.read_text(encoding='utf-8',errors='replace')
               print(body,flush=True)
               assert result.returncode==0, f'Roundtrip {i} failed'
               assert 'PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability' in body
               assert 'PASS: MihonNooir shut down only its own managed Suwayomi server' in body
               assert f'PASS: isolated server port {port} released after shutdown' in body
+              assert body.count('PASS: owned child exited normally through private stdin pipe') == 4, 'Require normal exits for all three migration phases and restore smoke'
+              assert 'NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown' in body
               for marker in ('PASS: synthetic official-created database preserved through patched','PASS: synthetic official-created database preserved through official rollback','PASS: rejected empty upload without restore ticket','PASS: rejected oversized compressed upload without restore ticket','PASS: rejected oversized expanded upload without restore ticket'):
                   assert marker in body, marker
           PY
