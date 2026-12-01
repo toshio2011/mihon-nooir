@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir,
-  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog)
+  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend)
 $ErrorActionPreference = 'Stop'
 # Enumerate native top-level Swing windows by owning PID. The .NET
 # MainWindowHandle heuristic can pick an unrelated hidden JVM window.
@@ -90,9 +90,31 @@ try {
     if (!$ready) { throw 'Packaged app did not load the synthetic library and covers' }
     Write-Host 'PASS: packaged Windows Compose app connected to the isolated fixture and loaded library covers'
   }
+  if ($RequireManagedBackend) {
+    $ready = $false
+    $deadline = [DateTime]::UtcNow.AddSeconds(150)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      $process.Refresh()
+      if ($process.HasExited) { throw 'Packaged launcher exited before managed backend startup' }
+      try {
+        $result = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:4567/api/graphql' -ContentType 'application/json' -Body '{"query":"{ sources(first: 1) { nodes { id } } }"}' -TimeoutSec 3
+        $serverLog = Join-Path $qaHome 'managed-suwayomi/server-output.log'
+        if (!$result.errors -and $null -ne $result.data.sources.nodes -and (Test-Path -LiteralPath $serverLog)) { $ready = $true; break }
+      } catch {}
+      Start-Sleep -Milliseconds 500
+    }
+    if (!$ready) { throw 'Verified patched managed backend did not become ready' }
+    Write-Host 'PASS: actual packaged Compose app started its cached patched backend'
+  }
   if (![NooirWindowProbe]::Close($handle)) { throw 'WM_CLOSE to owned window failed' }
   if (!$process.WaitForExit(15000)) { throw 'Owned launcher failed to exit after normal close' }
   if ($process.ExitCode -ne 0) { throw "Launcher exited with $($process.ExitCode)" }
+  if ($RequireManagedBackend) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    while ((Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Managed backend listener survived normal app close' }
+    Write-Host 'PASS: packaged app released its managed backend listener'
+  }
   Write-Host 'PASS: actual packaged Windows EXE launched and closed normally'
 } finally {
   if ($null -ne $process) {
