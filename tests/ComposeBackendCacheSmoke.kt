@@ -9,7 +9,7 @@ import java.nio.file.Files
 fun main(args: Array<String>) {
     require(args.size == 1)
     val source = File(args.single()).canonicalFile
-    val expected = "a6dbea658c7d8f8a0a386083ccf06ea2f3410ce099d6b444eb063eec24f591ee"
+    val expected = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"
     check(SuwayomiProcessManager.sha256(source) == expected)
     val root = Files.createTempDirectory("nooir-local-backend-cache-")
     try {
