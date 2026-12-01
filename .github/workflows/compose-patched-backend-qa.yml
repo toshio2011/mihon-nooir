@@ -72,6 +72,9 @@ jobs:
           New-Item -ItemType Directory -Path patched-compose-evidence -Force | Out-Null
           try {
             $title = 'MihonNooir · 1.0.22-preview · Compose experiment'
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup 2>&1 | Tee-Object -FilePath patched-compose-evidence/cancel-setup.log
+            Copy-Item -LiteralPath (Join-Path $qa 'setup-focus.log') -Destination patched-compose-evidence/cancel-focus.log
+            if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup unexpectedly populated cache' }
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/first-setup.log
             if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/launcher.log
