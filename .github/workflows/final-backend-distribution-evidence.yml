@@ -542,7 +542,7 @@ jobs:
   generate-source-stub-experiment:
     if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -695,6 +695,56 @@ jobs:
           print('PASS: compiled',len(files),'classes from public API signature without SDK prebuilt on classpath')
           print('Compilation alone does not establish binary API, runtime, extension or license compatibility.')
           PY
+
+      - uses: actions/checkout@v4
+        with:
+          path: recipe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - name: Assemble source-only generated class subset for compatibility compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The existing inventory is text metadata, not the SDK binary.
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > prior-inventory.zip
+          printf '%s  %s\n' 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac prior-inventory.zip | sha256sum -c -
+          python3 recipe/desktop/backend-repair/apply_final_verified_patch.py upstream
+          mkdir -p upstream/AndroidCompat/lib
+          python3 - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          root=pathlib.Path('experiment/classes')
+          generated={p.relative_to(root).as_posix():p for p in root.rglob('*.class')}
+          with zipfile.ZipFile('prior-inventory.zip') as z:
+              original={n for n in z.read('regenerated-stub-entries.txt').decode().splitlines() if n.endswith('.class')}
+              assert z.read('regenerated-stub-sha256.txt').decode().split()[0]=='2743be4f4c9ba50f8c86ccc0769e5be5246542488b34e6085a2574ca8ac303e3'
+          assert len(original)==3101
+          # Only classes present in the earlier deduplicated stub inventory.
+          # Do not overwrite Suwayomi's own implementations with generated stubs.
+          selected=sorted(n for n in original & generated.keys() if n.startswith('android/'))
+          missing=sorted(original-set(selected))
+          assert len(selected)>3000
+          target=pathlib.Path('upstream/AndroidCompat/lib/android.jar')
+          assert not target.exists(), 'Refusing to overwrite an existing compatibility JAR'
+          with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED) as jar:
+              for n in selected:
+                  jar.writestr(n,generated[n].read_bytes())
+          result=dict(selected_count=len(selected),missing=missing,excluded_generated=sorted(generated.keys()-set(selected)),generated_jar_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),note='Compile-only experiment; not a replacement binary trust grant. No SDK class bytes copied, no non-Android platform classes included.')
+          pathlib.Path('evidence/backend-compile-input.json').write_text(json.dumps(result,indent=2))
+          print('Selected generated Android classes:',len(selected),'missing original entries:',len(missing))
+          PY
+      - name: Attempt actual Suwayomi AndroidCompat compilation with generated classes only
+        run: |
+          set -euo pipefail
+          cd upstream
+          chmod +x gradlew
+          ./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :AndroidCompat:compileKotlin :AndroidCompat:compileJava 2>&1 | tee ../evidence/androidcompat-compile.log
+          echo 'PASS: actual upstream AndroidCompat compiled against the experimental generated subset; runtime and server acceptance still required.'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
