@@ -538,3 +538,69 @@ jobs:
           path: source-coverage/
           if-no-files-found: error
           retention-days: 14
+
+  generate-source-stub-experiment:
+    if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Fetch exact public API signature and prepare standalone generator
+        run: |
+          set -euo pipefail
+          mkdir -p experiment evidence
+          curl --fail --location --max-time 90 'https://android.googlesource.com/platform/frameworks/base/+/34a1b9c951c38537ab96b69bc308f6e0884823f5/api/current.txt?format=TEXT' | base64 -d > experiment/api.txt
+          printf '%s  %s\n' 6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418 experiment/api.txt | sha256sum -c -
+          cat > experiment/settings.gradle <<'EOF'
+          rootProject.name = 'source-stub-experiment'
+          EOF
+          cat > experiment/build.gradle <<'EOF'
+          plugins { id 'java' }
+          repositories { google(); mavenCentral() }
+          configurations { generator }
+          dependencies { generator 'com.android.tools.metalava:metalava:1.0.0-alpha12' }
+          tasks.register('generateStubs', JavaExec) {
+              classpath = configurations.generator
+              mainClass = 'com.android.tools.metalava.Driver'
+              maxHeapSize = '3g'
+              args file('api.txt').absolutePath, '--stubs', file('generated').absolutePath
+          }
+          tasks.register('generatorIdentity') {
+              doLast {
+                  def md = java.security.MessageDigest.getInstance('SHA-256')
+                  configurations.generator.files.sort { it.name }.each { f ->
+                      println(f.name + ' ' + md.digest(f.bytes).encodeHex())
+                  }
+              }
+          }
+          EOF
+      - name: Generate Java source without SDK prebuilt input
+        run: |
+          set -euo pipefail
+          gradle -p experiment --no-daemon --console=plain generatorIdentity > evidence/generator-dependencies.txt
+          gradle -p experiment --no-daemon --console=plain generateStubs 2>&1 | tee evidence/generator.log
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path('experiment/generated')
+          files=sorted(root.rglob('*.java'))
+          assert len(files)>1000, len(files)
+          for name in ('android/content/Context.java','android/view/View.java','android/content/res/Configuration.java','android/webkit/RenderProcessGoneDetail.java'):
+              assert (root/name).is_file(), name
+          items=[dict(path=str(p.relative_to(root)),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
+          pathlib.Path('evidence/generated-source-inventory.json').write_text(json.dumps(items,indent=2))
+          print('PASS: generated',len(files),'Java source files from pinned public API signature, no SDK jar input')
+          print('Generation only: not compiled, not behavior-compatible, not licensed for distribution by this experiment.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-stub-generator-experiment-metadata-only
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
