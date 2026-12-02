@@ -260,6 +260,54 @@ jobs:
           done
           echo "All five v1.0.22 APK variants have the same signing certificate as official v1.0.22."
 
+      - name: Verify final signed APK permission parity and exact variant set
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          build_tools=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$build_tools/aapt"
+          python3 - "$build_tools/aapt" "$RUNNER_TEMP/previous-official/app-arm64-v8a-foss.apk" <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          aapt, official = sys.argv[1:]
+          expected = {
+              'app-arm64-v8a-foss.apk',
+              'app-armeabi-v7a-foss.apk',
+              'app-x86-foss.apk',
+              'app-x86_64-foss.apk',
+              'app-universal-foss.apk',
+          }
+
+          def permissions(apk):
+              output = subprocess.check_output(
+                  [aapt, 'dump', 'permissions', str(apk)], text=True
+              )
+              names = set(re.findall(
+                  r"(?m)^\s*uses-permission(?:-sdk-\d+)?:\s+name='([^']+)'",
+                  output
+              ))
+              if 'android.permission.REQUEST_INSTALL_PACKAGES' not in names:
+                  raise SystemExit(f'Permission inventory invalid: {Path(apk).name}')
+              return names
+
+          baseline = permissions(official)
+          apks = sorted(Path('upstream/app/build/outputs/apk/foss').glob('*.apk'))
+          actual = {apk.name for apk in apks}
+          if actual != expected:
+              raise SystemExit(f'Unexpected signed variant set: {sorted(actual)}')
+          for apk in apks:
+              observed = permissions(apk)
+              added = observed - baseline
+              removed = baseline - observed
+              if added:
+                  raise SystemExit(f'{apk.name}: added permissions: {sorted(added)}')
+              print(f'{apk.name}: no added permissions; removed={sorted(removed)}')
+          PY
+
       - name: Stage verified release assets
         shell: bash
         run: |
