@@ -636,24 +636,31 @@ jobs:
           for kind in ('Cdma','Gsm','Lte','Tdscdma','Wcdma','Nr'):
               name='CellSignalStrength'+kind
               change('android/telephony/'+name+'.java',lambda s,n=name:insert_member(s,n,
-                  'public int hashCode() { throw new RuntimeException("Stub!"); }'))
-          # Never compile generated java.* replacements into a desktop runtime.
-          # Record excluded sources, keep the pristine generated inventory intact.
-          excluded=sorted(str(p.relative_to(root)) for p in (root/'java').rglob('*.java'))
-          assert excluded
-          shutil.rmtree(root/'java')
+                  'public int hashCode() { throw new RuntimeException("Stub!"); }\n'
+                  'public boolean equals(java.lang.Object other) { throw new RuntimeException("Stub!"); }'))
+          # Desktop JDK supplies these platform packages. The original upstream
+          # regeneration also excludes java, javax, org/w3c and org/xml.
+          # Preserve org/xmlpull for compile-only analysis; it is not org/xml.
+          excluded=[]
+          for package in ('java','javax','org/w3c','org/xml'):
+              directory=root/package
+              if directory.exists():
+                  excluded.extend(str(p.relative_to(root)) for p in directory.rglob('*.java'))
+                  shutil.rmtree(directory)
+          excluded.sort()
+          assert excluded and any(n.startswith('java/') for n in excluded)
           pathlib.Path('evidence/compile-normalization.json').write_text(json.dumps(dict(changes=changes,excluded_java_platform_sources=excluded,note='Throwing compile-only declarations; not runtime implementations. No original SDK class bytes used.'),indent=2))
-          print('Normalized',len(changes),'observed source defects; excluded',len(excluded),'generated java.* sources')
+          print('Normalized',len(changes),'observed source defects; excluded',len(excluded),'generated JDK platform sources')
           PY
       - name: Compile normalized generated API sources using only JDK and record diagnostics
         run: |
           set -euo pipefail
           mkdir -p experiment/classes
           find experiment/compile-source -type f -name '*.java' | LC_ALL=C sort > experiment/java-sources.txt
-          test "$(wc -l < experiment/java-sources.txt)" -gt 2000
+          test "$(wc -l < experiment/java-sources.txt)" -gt 1000
           javac -version 2>&1 | tee evidence/javac-version.txt
           set +e
-          javac --release 8 -encoding UTF-8 -proc:none -Xmaxerrs 300 -Xmaxwarns 50 -classpath experiment/classes -sourcepath experiment/compile-source -d experiment/classes @experiment/java-sources.txt > evidence/javac.log 2>&1
+          javac --release 21 -encoding UTF-8 -proc:none -Xmaxerrs 300 -Xmaxwarns 50 -classpath experiment/classes -sourcepath experiment/compile-source -d experiment/classes @experiment/java-sources.txt > evidence/javac.log 2>&1
           rc=$?
           set -e
           printf '%s\n' "$rc" > evidence/javac-exit-code.txt
@@ -670,7 +677,7 @@ jobs:
           required={'android/content/Context.class','android/view/View.class','android/view/View$OnClickListener.class','android/content/res/Configuration.class','android/webkit/RenderProcessGoneDetail.class'}
           assert required <= names, required-names
           assert len(files)>3000
-          assert not any(n.startswith('java/') for n in names), 'Generated Java platform classes must not be present'
+          assert not any(n.startswith(('java/','javax/','org/w3c/','org/xml/')) for n in names), 'Generated Java platform classes must not be present'
           inventory=[dict(path=str(p.relative_to(root)),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
           pathlib.Path('evidence/compiled-class-inventory.json').write_text(json.dumps(inventory,indent=2))
           print('PASS: compiled',len(files),'classes from public API signature without SDK prebuilt on classpath')
