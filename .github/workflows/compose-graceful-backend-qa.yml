@@ -79,9 +79,23 @@ jobs:
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup 2>&1 | Tee-Object -FilePath patched-compose-evidence/cancel-setup.log
             Copy-Item -LiteralPath (Join-Path $qa 'setup-focus.log') -Destination patched-compose-evidence/cancel-focus.log
             if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup unexpectedly populated cache' }
-            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/first-setup.log
+            # The fixture lives only inside this newly allocated runner data root.
+            Add-Type -AssemblyName System.Drawing
+            foreach ($chapter in 1..2) {
+              $folder = Join-Path $qa ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+              New-Item -ItemType Directory -Path $folder -Force | Out-Null
+              foreach ($page in 1..2) {
+                $bitmap = [System.Drawing.Bitmap]::new(64,96)
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                try {
+                  $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+                  $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+              }
+            }
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence 2>&1 | Tee-Object -FilePath patched-compose-evidence/first-setup.log
             if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
-            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend 2>&1 | Tee-Object -FilePath patched-compose-evidence/launcher.log
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence 2>&1 | Tee-Object -FilePath patched-compose-evidence/launcher.log
             if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
             if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
             $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
@@ -89,6 +103,9 @@ jobs:
             $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
             $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
             if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
+            if (!(Select-String -LiteralPath patched-compose-evidence/first-setup.log -SimpleMatch 'PASS: actual packaged managed backend seeded and read back')) { throw 'Missing verified seed evidence' }
+            if (!(Select-String -LiteralPath patched-compose-evidence/launcher.log -SimpleMatch 'PASS: actual packaged managed backend preserved')) { throw 'Missing verified restart persistence evidence' }
+            Copy-Item -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Destination patched-compose-evidence/persistence.json
             'PASS: two actual packaged managed children exited normally through private parent pipes' | Tee-Object -FilePath patched-compose-evidence/graceful-result.txt
             'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content patched-compose-evidence/result.txt
           } finally {
