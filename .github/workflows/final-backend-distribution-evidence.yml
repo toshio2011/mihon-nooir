@@ -454,3 +454,87 @@ jobs:
           path: stub-review/
           if-no-files-found: error
           retention-days: 14
+
+  source-stub-coverage-experiment:
+    if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Compare verified SDK stub class inventory with public framework source API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p source-coverage
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > inventory.zip
+          printf '%s  %s\n' 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac inventory.zip | sha256sum -c -
+          python3 - <<'PY'
+          import base64,hashlib,json,pathlib,re,urllib.request,zipfile
+          out=pathlib.Path('source-coverage')
+          root='https://android.googlesource.com/platform/frameworks/base'
+          tag='refs/tags/android-11.0.0_r1'
+          def fetch(path):
+              with urllib.request.urlopen(root+path,timeout=60) as response:
+                  data=response.read(32*1024*1024+1)
+                  assert len(data)<=32*1024*1024
+                  return data
+          def obj(path):
+              data=fetch(path)
+              assert data.startswith(b")]}\'")
+              return json.loads(data.split(b'\n',1)[1])
+          revision=obj('/+/'+tag+'?format=JSON')['commit']
+          assert re.fullmatch('[0-9a-f]{40}',revision)
+          api_tree=obj('/+/'+revision+'/api/?format=JSON')
+          sig=[x for x in api_tree['entries'] if x['name']=='current.txt']
+          assert len(sig)==1 and sig[0]['type']=='blob'
+          def read_blob(path,entry):
+              raw=base64.b64decode(fetch('/+/'+revision+'/'+path+'?format=TEXT'))
+              assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()==entry['id']
+              return raw
+          raw=read_blob('api/current.txt',sig[0])
+          source_names=set()
+          package=None
+          for line in raw.decode('utf-8').splitlines():
+              line=line.strip()
+              p=re.fullmatch(r'package\s+([\w.]+)\s*\{',line)
+              if p:
+                  package=p[1]
+                  continue
+              if not package or line.startswith(('method ','field ','ctor ','property ','enum_constant ')):
+                  continue
+              m=re.search(r'(?:^|\s)(?:class|interface|enum|@interface)\s+([\w.$]+)',line)
+              if m and line.endswith('{'):
+                  source_names.add(package.replace('.','/')+'/'+m[1].replace('.','$')+'.class')
+          assert 'android/content/Context.class' in source_names
+          assert 'android/view/View$OnClickListener.class' in source_names
+          assert len(source_names)>1000
+          with zipfile.ZipFile('inventory.zip') as z:
+              names=z.read('regenerated-stub-entries.txt').decode().splitlines()
+              recorded=z.read('regenerated-stub-sha256.txt').decode()
+              assert recorded.split()[0]=='2743be4f4c9ba50f8c86ccc0769e5be5246542488b34e6085a2574ca8ac303e3'
+          classes={n for n in names if n.endswith('.class')}
+          assert len(classes)>1000
+          android={n for n in classes if n.startswith('android/')}
+          covered=sorted(android & source_names)
+          absent=sorted(android-source_names)
+          other=sorted(classes-android)
+          source_tree=obj('/+/'+revision+'/?format=JSON')
+          source_entries={x['name']:x for x in source_tree['entries']}
+          notices=[]
+          for name in ('NOTICE','LICENSE','MODULE_LICENSE_APACHE2','METADATA'):
+              if name in source_entries and source_entries[name]['type']=='blob':
+                  data=read_blob(name,source_entries[name])
+                  notices.append(dict(path=name,git_blob=source_entries[name]['id'],sha256=hashlib.sha256(data).hexdigest()))
+          result=dict(source_tag=tag,source_commit=revision,api_signature_git_blob=sig[0]['id'],api_signature_sha256=hashlib.sha256(raw).hexdigest(),source_notice_metadata=notices,stub_sha256=recorded.split()[0],stub_class_count=len(classes),android_class_count=len(android),android_class_name_matches=covered,android_class_names_not_in_signature=absent,other_package_class_names=other,note='Class name comparison only. No generated or original binary, method compatibility, source-license determination or extension coverage claim. Android 11 release source may differ from the exact SDK snapshot.')
+          (out/'source-coverage.json').write_text(json.dumps(result,indent=2))
+          print('Framework source commit:',revision)
+          print('Stub classes:',len(classes),'Android namespace:',len(android),'class name matches:',len(covered),'not represented:',len(absent),'other namespace:',len(other))
+          print('PASS: verified source signature and exact prior stub inventory compared; missing names remain explicit.')
+          PY
+          (cd source-coverage && sha256sum source-coverage.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-generated-stub-coverage-metadata-only
+          path: source-coverage/
+          if-no-files-found: error
+          retention-days: 14
