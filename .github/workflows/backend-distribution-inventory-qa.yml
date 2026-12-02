@@ -68,6 +68,13 @@ jobs:
           def inspect(path):
               result=[]
               unresolved=[]
+              shared_header_aliases=[]
+              verified_by_header={}
+              pending=[]
+              # A central-directory record can refer to exactly the same local member.
+              # Never extract an entry rejected by zipfile or change its safety settings.
+              def physical_key(e):
+                  return (e.header_offset,e.orig_filename,e.filename,e.CRC,e.file_size,e.compress_size,e.compress_type,e.flag_bits,e.extract_version,e.reserved)
               with zipfile.ZipFile(path) as z:
                   entries=z.infolist()
                   for i,entry in enumerate(entries):
@@ -81,16 +88,31 @@ jobs:
                               with z.open(entry) as f:
                                   digest=hashlib.file_digest(f,'sha256').hexdigest()
                           except (zipfile.BadZipFile,ValueError,NotImplementedError,RuntimeError) as exc:
-                              unresolved.append(dict(**meta,error=str(exc)))
+                              pending.append((entry,meta,str(exc)))
                               continue
-                          result.append(dict(**meta,sha256=digest))
-                  return dict(entries=len(entries),android_classes=sum(e.filename.startswith('android/') and e.filename.endswith('.class') for e in entries),notices=result,unresolved=unresolved)
+                          row=dict(**meta,sha256=digest,read_method='validated_zipfile')
+                          result.append(row)
+                          key=physical_key(entry)
+                          if key in verified_by_header:
+                              assert verified_by_header[key]['sha256']==digest
+                          verified_by_header[key]=row
+                  # A matching successfully read record provides evidence about the
+                  # same physical bytes, not an independent read of the rejected record.
+                  # Any overlap at different offsets, names, methods, flags or sizes
+                  # remains unresolved. Do not infer content merely from a matching CRC.
+                  for entry,meta,err in pending:
+                      verified=verified_by_header.get(physical_key(entry))
+                      if err.startswith('Overlapped entries:') and verified is not None:
+                          shared_header_aliases.append(dict(**meta,verified_ordinal=verified['ordinal'],sha256=verified['sha256'],error=err,read_method='same_physical_member_alias_not_independently_read'))
+                      else:
+                          unresolved.append(dict(**meta,error=err))
+                  return dict(entries=len(entries),android_classes=sum(e.filename.startswith('android/') and e.filename.endswith('.class') for e in entries),notices=result,shared_header_aliases=shared_header_aliases,unresolved=unresolved)
           official=inspect('official/Suwayomi-Server-v2.4.2366.jar')
           candidate=inspect('diagnostic/Suwayomi-Server-v2.4.2366.jar')
           assert official['notices'] or official['unresolved']
           assert candidate['notices'] or candidate['unresolved']
           def identities(data):
-              return collections.Counter((x['path'],x['sha256'],x['bytes']) for x in data['notices'])
+              return collections.Counter((x['path'],x['sha256'],x['bytes']) for x in data['notices']+data['shared_header_aliases'])
           a,b=identities(official),identities(candidate)
           def diff(counter):
               return [dict(path=p,sha256=h,bytes=n,count=count) for (p,h,n),count in sorted(counter.items())]
@@ -102,6 +124,7 @@ jobs:
           print('Official-only notice occurrences:',sum((a-b).values()))
           print('Candidate-only notice occurrences:',sum((b-a).values()))
           print('Android class entries official/candidate:',official['android_classes'],candidate['android_classes'])
+          print('Shared physical header aliases official/candidate:',len(official['shared_header_aliases']),len(candidate['shared_header_aliases']))
           print('Unresolved official/candidate notices:',len(official['unresolved']),len(candidate['unresolved']))
           for label,data in [('official',official),('candidate',candidate)]:
               for entry in data['unresolved']:
@@ -136,6 +159,7 @@ jobs:
           assert path.is_file(), 'Notice inventory did not complete'
           report=json.loads(path.read_text())
           assert report['unresolved_count']==0, 'Unresolved archive entries require review; distribution inventory remains incomplete'
+          print('Archive notice evidence collected; shared-header aliases are not independent extractions or redistribution approval.')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
