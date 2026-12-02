@@ -638,18 +638,28 @@ jobs:
               change('android/telephony/'+name+'.java',lambda s,n=name:insert_member(s,n,
                   'public int hashCode() { throw new RuntimeException("Stub!"); }\n'
                   'public boolean equals(java.lang.Object other) { throw new RuntimeException("Stub!"); }'))
-          # Desktop JDK supplies these platform packages. The original upstream
-          # regeneration also excludes java, javax, org/w3c and org/xml.
-          # Preserve org/xmlpull for compile-only analysis; it is not org/xml.
+          # Exclude JDK platform replacements, but retain the Android-specific
+          # OpenGL declarations for this compile-only experiment. Unlike the
+          # Java platform, the desktop JDK does not provide these packages.
+          # Preserve org/xmlpull separately; it is not org/xml.
           excluded=[]
+          retained=[]
           for package in ('java','javax','org/w3c','org/xml'):
               directory=root/package
               if directory.exists():
-                  excluded.extend(str(p.relative_to(root)) for p in directory.rglob('*.java'))
-                  shutil.rmtree(directory)
+                  for p in sorted(directory.rglob('*.java')):
+                      name=p.relative_to(root).as_posix()
+                      if name.startswith('javax/microedition/khronos/'):
+                          retained.append(name)
+                      else:
+                          excluded.append(name)
+                          p.unlink()
           excluded.sort()
+          retained.sort()
           assert excluded and any(n.startswith('java/') for n in excluded)
-          pathlib.Path('evidence/compile-normalization.json').write_text(json.dumps(dict(changes=changes,excluded_java_platform_sources=excluded,note='Throwing compile-only declarations; not runtime implementations. No original SDK class bytes used.'),indent=2))
+          assert any(n.startswith('javax/microedition/khronos/egl/') for n in retained)
+          assert any(n.startswith('javax/microedition/khronos/opengles/') for n in retained)
+          pathlib.Path('evidence/compile-normalization.json').write_text(json.dumps(dict(changes=changes,excluded_java_platform_sources=excluded,retained_android_specific_javax_sources=retained,note='Throwing compile-only declarations; not runtime implementations. No original SDK class bytes used.'),indent=2))
           print('Normalized',len(changes),'observed source defects; excluded',len(excluded),'generated JDK platform sources')
           PY
       - name: Compile normalized generated API sources using only JDK and record diagnostics
@@ -677,7 +687,9 @@ jobs:
           required={'android/content/Context.class','android/view/View.class','android/view/View$OnClickListener.class','android/content/res/Configuration.class','android/webkit/RenderProcessGoneDetail.class'}
           assert required <= names, required-names
           assert len(files)>3000
-          assert not any(n.startswith(('java/','javax/','org/w3c/','org/xml/')) for n in names), 'Generated Java platform classes must not be present'
+          assert not any(n.startswith(('java/','org/w3c/','org/xml/')) or (n.startswith('javax/') and not n.startswith('javax/microedition/khronos/')) for n in names), 'Generated Java platform classes must not be present'
+          assert 'javax/microedition/khronos/egl/EGL10.class' in names
+          assert 'javax/microedition/khronos/opengles/GL10.class' in names
           inventory=[dict(path=str(p.relative_to(root)),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
           pathlib.Path('evidence/compiled-class-inventory.json').write_text(json.dumps(inventory,indent=2))
           print('PASS: compiled',len(files),'classes from public API signature without SDK prebuilt on classpath')
