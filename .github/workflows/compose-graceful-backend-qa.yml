@@ -103,8 +103,16 @@ jobs:
             $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
             $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
             if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
-            if (!(Select-String -LiteralPath patched-compose-evidence/first-setup.log -SimpleMatch 'PASS: actual packaged managed backend seeded and read back')) { throw 'Missing verified seed evidence' }
-            if (!(Select-String -LiteralPath patched-compose-evidence/launcher.log -SimpleMatch 'PASS: actual packaged managed backend preserved')) { throw 'Missing verified restart persistence evidence' }
+            # Write-Host is not guaranteed to traverse Tee-Object as file output.
+            # The actual probe writes these files only after all identity/flag checks.
+            $seedProof = Join-Path $qa 'persistence-seed-proof.txt'
+            $restartProof = Join-Path $qa 'persistence-restart-proof.txt'
+            if (!(Test-Path -LiteralPath $seedProof) -or !(Test-Path -LiteralPath $restartProof)) { throw 'Missing verified persistence proof' }
+            $seedState = Get-Content -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Raw | ConvertFrom-Json
+            $expectedSeed = "PASS: actual packaged managed backend seeded and read back manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1"
+            $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
+            if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
+            Copy-Item -LiteralPath $seedProof,$restartProof -Destination patched-compose-evidence/
             Copy-Item -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Destination patched-compose-evidence/persistence.json
             'PASS: two actual packaged managed children exited normally through private parent pipes' | Tee-Object -FilePath patched-compose-evidence/graceful-result.txt
             'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content patched-compose-evidence/result.txt
