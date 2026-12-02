@@ -35,9 +35,10 @@ internal class ComposeBackendSession : Closeable {
     private val patchedQa = System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") == "1"
     private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"
     init {
-        if (patchedQa) require(!System.getenv(DesktopDataHome.ENV_NAME).isNullOrBlank()) {
-            "Patched backend QA requires a dedicated explicit data directory"
-        }
+        if (patchedQa) validateIsolatedBackendQaRoot(
+            System.getenv(DesktopDataHome.ENV_NAME),
+            System.getProperty("user.home") ?: error("Missing home directory"),
+        )
     }
     private val manager = SuwayomiProcessManager(
         javaExecutable = backendJava(),
@@ -100,6 +101,42 @@ internal class ComposeBackendSession : Closeable {
         closed.set(true)
         manager.close()
     }
+}
+
+// Explicit, pre-created isolation marker: never create it automatically in a
+// caller-selected folder. Canonicalize both roots so an alias cannot target
+// the default library, its descendants, or an ancestor of it.
+internal fun validateIsolatedBackendQaRoot(overrideRoot: String?, userHome: String): java.nio.file.Path {
+    require(!overrideRoot.isNullOrBlank()) { "Patched backend QA requires a dedicated explicit data directory" }
+    val root = DesktopDataHome.rootFor(overrideRoot, userHome)
+    require(java.nio.file.Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+        !java.nio.file.Files.isSymbolicLink(root)) { "QA data directory must be an existing non-symlink folder" }
+    val actual = root.toRealPath()
+    val legacy = DesktopDataHome.rootFor(null, userHome)
+    // Resolve the nearest existing ancestor even if the legacy library does not yet exist.
+    var ancestor = legacy
+    while (!java.nio.file.Files.exists(ancestor, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        ancestor = ancestor.parent ?: error("Cannot resolve the normal library root")
+    }
+    val normal = ancestor.toRealPath().resolve(ancestor.relativize(legacy)).normalize()
+    require(!actual.startsWith(normal) && !normal.startsWith(actual)) {
+        "QA data directory must not overlap the normal MihonNooir library"
+    }
+    val marker = actual.resolve(".nooir-isolated-backend-qa")
+    require(java.nio.file.Files.isRegularFile(marker, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+        java.nio.file.Files.size(marker) in 1..128 &&
+        java.nio.file.Files.readString(marker).trim() == "NOOIR_ISOLATED_BACKEND_QA_V1") {
+        "QA data directory requires an explicit isolation marker"
+    }
+    // Existing candidate-owned folders may be reused, but never follow links
+    // to a different root when the app opens its data/cache folders.
+    java.nio.file.Files.newDirectoryStream(actual).use { children ->
+        for (child in children) {
+            require(!java.nio.file.Files.isSymbolicLink(child) &&
+                child.toRealPath().startsWith(actual)) { "QA root contains an external link" }
+        }
+    }
+    return actual
 }
 
 // Candidate-only focus evidence lets the native keyboard acceptance verify
