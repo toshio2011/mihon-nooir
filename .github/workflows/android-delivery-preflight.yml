@@ -35,17 +35,29 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p diagnostic official evidence
-          gh api repos/toshio2011/mihon-nooir/actions/runs/46792959868 > evidence/test-run.json
+          gh api repos/toshio2011/mihon-nooir/actions/runs/46805810604 > evidence/test-run.json
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15569421364 > evidence/debug-artifact.json
           python3 - <<'PY'
           import json
           r=json.load(open('evidence/test-run.json'))
-          assert r['conclusion']=='success' and r['head_sha']=='18b598fadc0f3ec1ea3e8cdfafac3da5f448a1d3'
+          a=json.load(open('evidence/debug-artifact.json'))
+          frozen='b150026b4d74898f69534d5be381b5df3c7ae118'
+          assert r['id']==46805810604 and r['conclusion']=='success' and r['head_sha']==frozen
+          assert a['id']==15569421364 and a['name']=='mihon-nooir-foss-apk' and not a['expired']
+          assert a['workflow_run']['id']==r['id'] and a['workflow_run']['head_sha']==frozen
           PY
-          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15564051379/zip > diagnostic.zip
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15569421364/zip > diagnostic.zip
           unzip -tq diagnostic.zip
           unzip -q diagnostic.zip -d diagnostic
           (cd diagnostic && sha256sum -c SHA256SUMS.txt)
-          gh release download v1.0.22 --repo toshio2011/mihon-nooir --pattern app-arm64-v8a-foss.apk --dir official
+          gh release download v1.0.22 --repo toshio2011/mihon-nooir --pattern app-arm64-v8a-foss.apk --pattern SHA256SUMS.txt --dir official
+          (
+            cd official
+            awk '$2 == "app-arm64-v8a-foss.apk" || $2 == "./app-arm64-v8a-foss.apk" {print}' SHA256SUMS.txt > baseline.sha256
+            test "$(wc -l < baseline.sha256)" -eq 1
+            sha256sum --strict -c baseline.sha256
+          )
+          cp official/baseline.sha256 evidence/official-published.sha256
           sha256sum official/app-arm64-v8a-foss.apk > evidence/official-apk.sha256
           cp diagnostic/SHA256SUMS.txt evidence/debug-apk.sha256
       - name: Compare all five Android variants to published app identity
