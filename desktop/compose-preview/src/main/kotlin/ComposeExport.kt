@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 
 import androidx.compose.foundation.layout.*
@@ -72,6 +73,10 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
     LaunchedEffect(output != null) {
         if (output != null && System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_OUTPUT_READY")
     }
+    val qaCapture = System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1"
+    val qaPathFocus = remember { FocusRequester() }
+    val qaExportFocus = remember { FocusRequester() }
+    val qaPreviewFocus = remember { FocusRequester() }
     val operations = LocalOperations.current
     val sessionConversions = LocalSessionConversions.current
     val scope = rememberCoroutineScope()
@@ -130,8 +135,19 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                // Test-only keyboard focus observation; actual text entry is still
+                // performed by the native UI driver. No path or click is injected.
+                LaunchedEffect(qaCapture) {
+                    if (qaCapture) {
+                        kotlinx.coroutines.delay(500)
+                        qaPathFocus.requestFocus()
+                    }
+                }
                 OutlinedTextField(value = outputText, onValueChange = { outputText = it },
-                    modifier = Modifier.weight(1f), enabled = !busy, singleLine = true,
+                    modifier = Modifier.weight(1f).then(if (qaCapture)
+                        Modifier.focusRequester(qaPathFocus).onFocusChanged {
+                            if (it.isFocused) println("QA_EXPORT_PATH_FOCUSED")
+                        } else Modifier), enabled = !busy, singleLine = true,
                     label = { Text("Output file (.${format.extension})") })
                 OutlinedButton(onClick = {
                     val picker = JFileChooser().apply {
@@ -159,7 +175,17 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { showPreview = true }, enabled = !busy && finishedBook != null) { Text("Preview converted book") }
+            LaunchedEffect(qaCapture, output != null, busy, finishedBook != null, valid, sessionConversions.active) {
+                if (qaCapture && !busy) {
+                    kotlinx.coroutines.delay(300)
+                    if (finishedBook != null) qaPreviewFocus.requestFocus()
+                    else if (output != null && valid && !sessionConversions.active) qaExportFocus.requestFocus()
+                }
+            }
+            TextButton(onClick = { showPreview = true }, enabled = !busy && finishedBook != null,
+                modifier = if (qaCapture) Modifier.focusRequester(qaPreviewFocus).onFocusChanged {
+                    if (it.isFocused) println("QA_EXPORT_PREVIEW_FOCUSED")
+                } else Modifier) { Text("Preview converted book") }
             Spacer(Modifier.weight(1f))
             if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")!="1") TextButton(enabled=!busy && valid && output!=null,onClick={
                 val target=output ?: return@TextButton
@@ -173,7 +199,10 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                 }catch(e:Exception){result=e.message ?: "Unable to queue export"}
             }){Text("Queue & close")}
             TextButton(onClick = close, enabled = !busy) { Text("Close") }
-            Button(enabled = !busy && !sessionConversions.active && valid && output != null, onClick = {
+            Button(enabled = !busy && !sessionConversions.active && valid && output != null,
+                modifier = if (qaCapture) Modifier.focusRequester(qaExportFocus).onFocusChanged {
+                    if (it.isFocused) println("QA_EXPORT_ACTION_FOCUSED")
+                } else Modifier, onClick = {
                 val target = output ?: return@Button
                 val args = arrayOf("--mode", "export", "--manga-id", card.id.toString(),
                     "--chapters", chapters.joinToString(",") { it.id.toString() }, "--format", format.name,

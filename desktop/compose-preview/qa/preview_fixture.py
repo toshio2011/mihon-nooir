@@ -8,6 +8,17 @@ import json
 import re
 import zipfile
 from PIL import Image, ImageDraw
+from threading import Lock
+import sys
+
+# ThreadingHTTPServer handles library/category/cover requests concurrently.
+# Serialize complete marker lines so redirected stdout cannot merge them.
+_MARKER_LOCK = Lock()
+
+def evidence(marker):
+    with _MARKER_LOCK:
+        sys.stdout.write(marker + "\n")
+        sys.stdout.flush()
 
 TITLES = ["The Paper Moon", "Library of Clouds", "Garden of Stars",
           "The Quiet Robot", "Mountain Post", "Little Lantern"]
@@ -77,17 +88,17 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/v1/manga/([1-6])/thumbnail", self.path)
         if match:
             self.reply(200, COVERS[int(match.group(1))], "image/png")
-            print("COVER_OK " + match.group(1), flush=True)
+            evidence("COVER_OK " + match.group(1))
             return
         page = re.fullmatch(r"/api/v1/manga/1/chapter/1/page/([0-2])", self.path)
         if page:
             index = int(page.group(1))
             self.reply(200, PAGES[index], "image/png")
-            print(f"PAGE_OK {index}", flush=True)
+            evidence(f"PAGE_OK {index}")
             return
         if self.path == "/api/v1/chapter/101/download?markAsRead=false":
             self.reply(200, CBZ, "application/zip")
-            print("CBZ_OK 101", flush=True)
+            evidence("CBZ_OK 101")
             return
         self.reply(404, b"not found", "text/plain")
 
@@ -151,11 +162,11 @@ class Handler(BaseHTTPRequestHandler):
             }}}
             marker = "READER_OK 101"
         else:
-            print("REJECTED_OPERATION", flush=True)
+            evidence("REJECTED_OPERATION")
             self.reply(400, b"unsupported fixture operation", "text/plain")
             return
         self.reply(200, json.dumps(data).encode(), "application/json")
-        print(marker, flush=True)
+        evidence(marker)
 
 if __name__ == "__main__":
     ThreadingHTTPServer(("127.0.0.1", 4567), Handler).serve_forever()

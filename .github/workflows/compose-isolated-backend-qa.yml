@@ -1,0 +1,138 @@
+name: Packaged Compose isolated backend QA
+on:
+  pull_request:
+    branches: [qa/packaged-graceful-backend-20261202]
+    paths: ['.github/workflows/compose-isolated-backend-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packaged-managed-backend:
+    if: github.head_ref == 'qa/isolated-final-candidate-20261202'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application baseline and isolated changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=6e779e34d648c0e835ddcaa4fc2aa635761680fa
+          git merge-base --is-ancestor "$base" HEAD
+          diff=$(git diff --name-only "$base" HEAD)
+          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-isolated-backend-qa|desktop-preview)\.yml|desktop/compose-preview/(build\.gradle\.kts|src/main/kotlin/Compose(Backend|Export)\.kt|qa/(capture-library\.sh|preview_fixture\.py))|tests/ComposeBackendIsolationSmoke\.kt)$' || true)
+          test -z "$unexpected"
+          test "$(cat config/version.txt)" = '1.0.22'
+          test "$(cat desktop/windows-version.txt)" = '1.0.22'
+          git diff --exit-code "$base" HEAD -- overlay config tools .github/workflows/build-apk.yml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-repair-QA-only-NOT-FOR-INSTALLATION
+          run-id: 46614944464
+          github-token: ${{ github.token }}
+          path: diagnostic
+      - name: Build exact Compose portable image and verify fresh setup and cached restart
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jar = (Resolve-Path 'diagnostic/Suwayomi-Server-v2.4.2366.jar').Path
+          $expected = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
+          if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Diagnostic artifact differs from successful migration and bounded restore run' }
+          gradle -p desktop/compose-preview qaBackendIsolation --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate isolation contract failed' }
+          gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw 'Verified local backend import regression failed' }
+          gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw 'Compose build failed' }
+          $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
+          $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Missing packaged launcher' }
+          Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+          New-Item -ItemType Directory -Path "$image/backend-repair" -Force | Out-Null
+          Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+          foreach ($name in @('source.patch','upstream-commit.txt','UPSTREAM-MPL-2.0.txt','SHA256SUMS')) {
+            if (!(Test-Path -LiteralPath "diagnostic/$name")) { throw "Missing provenance $name" }
+            Copy-Item -LiteralPath "diagnostic/$name" -Destination "$image/backend-repair/$name"
+          }
+          if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled backend checksum mismatch' }
+
+          if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
+          if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
+          $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
+          $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          'NOOIR_ISOLATED_BACKEND_QA_V1' | Set-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa')
+          $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
+          'existing cache must remain untouched' | Set-Content -LiteralPath $marker
+          $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+          $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+          New-Item -ItemType Directory -Path patched-compose-evidence -Force | Out-Null
+          try {
+            $title = 'MihonNooir · 1.0.22-preview · Compose experiment'
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup 2>&1 | Tee-Object -FilePath patched-compose-evidence/cancel-setup.log
+            Copy-Item -LiteralPath (Join-Path $qa 'setup-focus.log') -Destination patched-compose-evidence/cancel-focus.log
+            if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup unexpectedly populated cache' }
+            # The fixture lives only inside this newly allocated runner data root.
+            Add-Type -AssemblyName System.Drawing
+            foreach ($chapter in 1..2) {
+              $folder = Join-Path $qa ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+              New-Item -ItemType Directory -Path $folder -Force | Out-Null
+              foreach ($page in 1..2) {
+                $bitmap = [System.Drawing.Bitmap]::new(64,96)
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                try {
+                  $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+                  $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+              }
+            }
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence 2>&1 | Tee-Object -FilePath patched-compose-evidence/first-setup.log
+            if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence 2>&1 | Tee-Object -FilePath patched-compose-evidence/launcher.log
+            if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
+            if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
+            $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
+            if (!(Test-Path -LiteralPath $serverLog)) { throw 'Missing owned backend log' }
+            $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
+            $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
+            if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
+            # Write-Host is not guaranteed to traverse Tee-Object as file output.
+            # The actual probe writes these files only after all identity/flag checks.
+            $seedProof = Join-Path $qa 'persistence-seed-proof.txt'
+            $restartProof = Join-Path $qa 'persistence-restart-proof.txt'
+            if (!(Test-Path -LiteralPath $seedProof) -or !(Test-Path -LiteralPath $restartProof)) { throw 'Missing verified persistence proof' }
+            $seedState = Get-Content -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Raw | ConvertFrom-Json
+            $expectedSeed = "PASS: actual packaged managed backend seeded and read back manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1"
+            $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
+            if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
+            Copy-Item -LiteralPath $seedProof,$restartProof -Destination patched-compose-evidence/
+            Copy-Item -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Destination patched-compose-evidence/persistence.json
+            'PASS: two actual packaged managed children exited normally through private parent pipes' | Tee-Object -FilePath patched-compose-evidence/graceful-result.txt
+            'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content patched-compose-evidence/result.txt
+          } finally {
+            Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+            $focusLog = Join-Path $qa 'setup-focus.log'
+            if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination patched-compose-evidence/setup-focus.log }
+            $log = Join-Path $qa 'managed-suwayomi/server-output.log'
+            if (Test-Path -LiteralPath $log) {
+              Get-Content -LiteralPath $log -Tail 160 | Set-Content patched-compose-evidence/server.log
+              Get-Content -LiteralPath $log -Tail 80 | Write-Host
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaged-isolated-backend-QA-evidence
+          path: patched-compose-evidence/
+          if-no-files-found: warn
+          retention-days: 7

@@ -209,8 +209,12 @@ sleep 2
 import -window root "$out/compose-export-dialog.png"
 test -s "$out/compose-export-dialog.png"
 # Enter a real output path through the visible field and trigger the actual Export button.
-# Fixed footer geometry is checked by the readiness/complete diagnostics, not filenames alone.
-xdotool mousemove 480 528 click 1
+# Wait for actual text-field focus instead of guessing modal coordinates.
+for i in {1..20}; do
+  if grep -Fxq 'QA_EXPORT_PATH_FOCUSED' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_EXPORT_PATH_FOCUSED' "$out/application.log"
 xdotool type --clearmodifiers --delay 1 "$out/compose-gui-export.xtc"
 for i in {1..15}; do
   if grep -Fxq 'QA_OUTPUT_READY' "$out/application.log"; then break; fi
@@ -219,7 +223,12 @@ done
 grep -Fxq 'QA_OUTPUT_READY' "$out/application.log"
 sleep 1
 import -window root "$out/compose-export-ready.png"
-xdotool mousemove 785 658 click 1
+for i in {1..20}; do
+  if grep -Fxq 'QA_EXPORT_ACTION_FOCUSED' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_EXPORT_ACTION_FOCUSED' "$out/application.log"
+xdotool key space
 for i in {1..90}; do
   if grep -Fxq 'QA_EXPORT_COMPLETE' "$out/application.log"; then break; fi
   sleep 1
@@ -227,7 +236,12 @@ done
 grep -Fxq 'QA_EXPORT_COMPLETE' "$out/application.log"
 test -s "$out/compose-gui-export.xtc"
 import -window root "$out/compose-export-complete.png"
-xdotool mousemove 402 658 click 1
+for i in {1..20}; do
+  if grep -Fxq 'QA_EXPORT_PREVIEW_FOCUSED' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_EXPORT_PREVIEW_FOCUSED' "$out/application.log"
+xdotool key space
 for i in {1..20}; do
   if grep -Fq 'QA_CONVERTED_FRAME page=1 count=' "$out/application.log"; then break; fi
   sleep 1
