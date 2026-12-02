@@ -146,3 +146,11 @@ tasks.register<JavaExec>("qaBackendCacheImport") {
     args(providers.gradleProperty("qaBackendJar").orElse("").get())
     systemProperty("java.awt.headless", "true")
 }
+
+
+tasks.register<JavaExec>("qaBackendIsolation") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposeBackendIsolationSmokeKt")
+    systemProperty("java.awt.headless", "true")
+}
