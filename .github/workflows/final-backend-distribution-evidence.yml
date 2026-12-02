@@ -328,7 +328,14 @@ jobs:
                   assert len(releases)==1, (kind,releases)
                   release=releases[0]
                   prefix=release.rsplit('/',1)[0]+'/'
-                  assert prefix+'bin/java.exe' in entries, kind
+                  # Compose jpackage's private runtime can omit native commands.
+                  # Its actual launcher loads the JVM DLL; backend-java is a
+                  # separate executable JDK and must retain java.exe.
+                  has_java=prefix+'bin/java.exe' in entries
+                  has_jvm=prefix+'bin/server/jvm.dll' in entries
+                  assert has_jvm, f'{kind}: missing JVM library'
+                  if kind=='backend-java':
+                      assert has_java, 'backend-java: missing Java executable'
                   def read(n):
                       i=entries[n]
                       assert not i.is_dir() and i.file_size<=8*1024*1024
@@ -348,7 +355,7 @@ jobs:
                           data=read(n)
                           rows.append(dict(path=rel,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
                   assert rows, f'No legal notices found in {kind}'
-                  result[kind]=dict(prefix=prefix,release=props,release_sha256=hashlib.sha256(raw).hexdigest(),notices=rows)
+                  result[kind]=dict(prefix=prefix,release=props,release_sha256=hashlib.sha256(raw).hexdigest(),has_java_exe=has_java,has_jvm_dll=has_jvm,notices=rows)
                   print(kind,props.get('JAVA_VERSION'),props.get('IMPLEMENTOR'),len(rows),'notice-pattern files')
           (root/'java-runtime-inventory.json').write_text(json.dumps(result,indent=2))
           print('PASS: exact ordinary Windows archive identity and both packaged Java inventories')
