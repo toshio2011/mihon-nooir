@@ -94,15 +94,16 @@ function Assert-OwnedQaListener($Launcher) {
   $parents += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Launcher.Id)" | ForEach-Object { [int]$_.ProcessId })
   if (!$server -or $parents -notcontains [int]$server.ParentProcessId) { throw 'Refusing writes to a backend not owned by the test launcher' }
 }
-function Test-PackagedPersistence([string]$Home, [bool]$Seed) {
+function Test-PackagedPersistence([string]$FixtureDataRoot, [bool]$Seed) {
   $title = 'Nooir Packaged Persistence Contract'
-  $state = Join-Path $Home 'packaged-persistence.json'
+  $state = Join-Path $FixtureDataRoot 'packaged-persistence.json'
+  Write-Host "Packaged persistence phase: $(if ($Seed) { 'seed' } else { 'verify read-only restart' })"
   if ($Seed) {
     if (Test-Path -LiteralPath $state) { throw 'Persistence seed must be fresh' }
     $discovered = Invoke-ManagedQaGraphql ('mutation { fetchSourceManga(input: { source: "0", type: SEARCH, page: 1, query: "'+$title+'" }) { mangas { id title } } }')
-    $matches = @($discovered.fetchSourceManga.mangas | Where-Object { $_.title -eq $title })
-    if ($matches.Count -ne 1 -or [int]$matches[0].id -le 0) { throw 'Synthetic local manga not found exactly once' }
-    $mid = [int]$matches[0].id
+    $discoveredMatches = @($discovered.fetchSourceManga.mangas | Where-Object { $_.title -eq $title })
+    if ($discoveredMatches.Count -ne 1 -or [int]$discoveredMatches[0].id -le 0) { throw 'Synthetic local manga not found exactly once' }
+    $mid = [int]$discoveredMatches[0].id
     $refresh = Invoke-ManagedQaGraphql ('mutation { fetchMangaAndChapters(input: { id: '+$mid+', fetchManga: true, fetchChapters: true }) { manga { id } } }')
     if ([int]$refresh.fetchMangaAndChapters.manga.id -ne $mid) { throw 'Manga refresh identity mismatch' }
     $added = Invoke-ManagedQaGraphql ('mutation { updateManga(input: { id: '+$mid+', patch: { inLibrary: true } }) { manga { id inLibrary } } }')
