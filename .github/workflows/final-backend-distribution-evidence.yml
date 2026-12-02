@@ -80,12 +80,16 @@ jobs:
           echo 'PASS: exact final corresponding source patch reconstructed, original license matched'
           # Do not retain the patch a second time; inventory evidence only.
           rm evidence/reconstructed.patch
-      - uses: actions/download-artifact@v4
-        with:
-          name: backend-distribution-review-evidence-only
-          run-id: 46787378635
-          github-token: ${{ github.token }}
-          path: inventory
+      - name: Retrieve exact successful inventory artifact, not failed attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > inventory.zip
+          test -s inventory.zip
+          mkdir inventory
+          unzip -tq inventory.zip
+          unzip -q inventory.zip -d inventory
       - name: Cross-check successful independent archive and dependency evidence
         run: |
           set -euo pipefail
