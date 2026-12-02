@@ -397,3 +397,60 @@ jobs:
           path: runtime-evidence/
           if-no-files-found: error
           retention-days: 14
+
+  android-stub-source-notice-review:
+    if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Retrieve pinned AOSP prebuilt source metadata, not SDK binary
+        run: |
+          set -euo pipefail
+          mkdir -p stub-review
+          python3 - <<'PY'
+          import base64,hashlib,json,pathlib,urllib.request
+          revision='6cd31be5e4e25901aadf838120d71a79b46d9add'
+          root='https://android.googlesource.com/platform/prebuilts/sdk'
+          output=pathlib.Path('stub-review')
+          def fetch(url):
+              req=urllib.request.Request(url,headers={'User-Agent':'MihonNooir-source-notice-review'})
+              with urllib.request.urlopen(req,timeout=60) as response:
+                  data=response.read(16*1024*1024+1)
+                  assert len(data)<=16*1024*1024
+                  return data
+          def getjson(path):
+              raw=fetch(root+path)
+              assert raw.startswith(b")]}\'")
+              return json.loads(raw.split(b'\n',1)[1])
+          commit=getjson('/+/'+revision+'?format=JSON')
+          assert commit['commit']==revision
+          (output/'pinned-commit.json').write_text(json.dumps(commit,indent=2))
+          tree=getjson('/+/'+revision+'/?format=JSON')
+          entries={x['name']:x for x in tree['entries']}
+          records=[]
+          for name in ('NOTICE','Android.bp','LICENSE','METADATA','MODULE_LICENSE_APACHE2'):
+              entry=entries.get(name)
+              if entry is None:
+                  records.append(dict(path=name,present=False))
+                  continue
+              assert entry['type']=='blob', (name,entry)
+              data=base64.b64decode(fetch(root+'/+/'+revision+'/'+name+'?format=TEXT'),validate=False)
+              oid=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+              assert oid==entry['id'], (name,oid,entry)
+              (output/name).write_bytes(data)
+              records.append(dict(path=name,present=True,git_blob=oid,sha256=hashlib.sha256(data).hexdigest()))
+          assert any(x['path']=='NOTICE' and x['present'] for x in records)
+          sdk_tree=getjson('/+/'+revision+'/30/public/?format=JSON')
+          jar=[x for x in sdk_tree['entries'] if x['name']=='android.jar']
+          assert len(jar)==1 and jar[0]['type']=='blob'
+          (output/'prebuilt-provenance.json').write_text(json.dumps(dict(revision=revision,path='30/public/android.jar',git_blob=jar[0]['id'],metadata=records,note='No SDK binary downloaded or distributed. Repository-level notices do not determine every retained class license.'),indent=2))
+          print('PASS: pinned AOSP source commit, root notices and SDK blob identity verified')
+          print('Special licensing review remains mandatory; this is not redistribution approval.')
+          PY
+          (cd stub-review && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinned-aosp-sdk-notice-review-only
+          path: stub-review/
+          if-no-files-found: error
+          retention-days: 14
