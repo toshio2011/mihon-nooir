@@ -259,3 +259,104 @@ jobs:
           path: evidence/
           if-no-files-found: warn
           retention-days: 14
+
+  windows-runtime-inventory:
+    if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve exact previously accepted ordinary Windows archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=toshio2011/mihon-nooir
+          mkdir -p runtime-evidence
+          gh api "repos/$repo/actions/runs/46805810628" > runtime-evidence/workflow.json
+          gh api "repos/$repo/actions/artifacts/15569266589" > runtime-evidence/artifact.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('runtime-evidence')
+          run=json.loads((root/'workflow.json').read_text())
+          artifact=json.loads((root/'artifact.json').read_text())
+          frozen='b150026b4d74898f69534d5be381b5df3c7ae118'
+          assert run['id']==46805810628 and run['head_sha']==frozen and run['conclusion']=='success'
+          assert artifact['id']==15569266589 and not artifact['expired']
+          assert artifact['name']=='mihonnooir-compose-versioned-candidate'
+          assert artifact['workflow_run']['id']==run['id'] and artifact['workflow_run']['head_sha']==frozen
+          PY
+          gh api "repos/$repo/actions/artifacts/15569266589/zip" > windows-outer.zip
+          printf '%s  %s\n' e8f979025d8b516495f38c9a47698e6aaeeaa15ead8efc611a0ec69bbcd8c334 windows-outer.zip | sha256sum -c -
+      - name: Inventory exact packaged Java runtimes without executing or redistributing them
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,re,shutil,zipfile
+          from pathlib import Path,PurePosixPath
+
+          root=Path('runtime-evidence')
+          name='MihonNooir-Compose-Windows-1.0.22-x64.zip'
+          def safe_names(z):
+              entries={}
+              for i in z.infolist():
+                  n=i.filename
+                  p=PurePosixPath(n)
+                  assert not p.is_absolute() and '..' not in p.parts and '\\' not in n
+                  assert n not in entries, f'Duplicate archive entry: {n}'
+                  entries[n]=i
+              return entries
+
+          with zipfile.ZipFile('windows-outer.zip') as outer:
+              entries=safe_names(outer)
+              assert set(entries)=={name,'SHA256SUMS-compose-windows.txt'}
+              manifest=outer.read('SHA256SUMS-compose-windows.txt').decode('ascii').strip()
+              digest,expected_name=manifest.split(maxsplit=1)
+              assert expected_name==name and re.fullmatch('[a-f0-9]{64}',digest)
+              assert entries[name].file_size<1024*1024*1024
+              with outer.open(name) as source,open('windows-inner.zip','wb') as output:
+                  shutil.copyfileobj(source,output)
+          with open('windows-inner.zip','rb') as file:
+              assert hashlib.file_digest(file,'sha256').hexdigest()==digest
+          (root/'windows-inner.sha256').write_text(f'{digest}  {name}\n')
+
+          result={}
+          with zipfile.ZipFile('windows-inner.zip') as archive:
+              entries=safe_names(archive)
+              for kind in ('runtime','backend-java'):
+                  releases=[n for n in entries if n.endswith('/'+kind+'/release')]
+                  assert len(releases)==1, (kind,releases)
+                  release=releases[0]
+                  prefix=release.rsplit('/',1)[0]+'/'
+                  assert prefix+'bin/java.exe' in entries, kind
+                  def read(n):
+                      i=entries[n]
+                      assert not i.is_dir() and i.file_size<=8*1024*1024
+                      data=archive.read(i)
+                      assert len(data)==i.file_size
+                      return data
+                  raw=read(release)
+                  props=dict(re.findall(r'^([A-Z_]+)="([^"\r\n]*)"$',raw.decode('utf-8').replace('\r\n','\n'),re.M))
+                  assert props.get('JAVA_VERSION') and props.get('IMPLEMENTOR'), (kind,props)
+                  rows=[]
+                  for n,i in sorted(entries.items()):
+                      if not n.startswith(prefix) or i.is_dir():
+                          continue
+                      rel=n[len(prefix):]
+                      base=PurePosixPath(rel).name.upper()
+                      if rel.startswith('legal/') or base.startswith(('LICENSE','NOTICE','COPYING','ASSEMBLY_EXCEPTION','ADDITIONAL_LICENSE')):
+                          data=read(n)
+                          rows.append(dict(path=rel,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
+                  assert rows, f'No legal notices found in {kind}'
+                  result[kind]=dict(prefix=prefix,release=props,release_sha256=hashlib.sha256(raw).hexdigest(),notices=rows)
+                  print(kind,props.get('JAVA_VERSION'),props.get('IMPLEMENTOR'),len(rows),'notice-pattern files')
+          (root/'java-runtime-inventory.json').write_text(json.dumps(result,indent=2))
+          print('PASS: exact ordinary Windows archive identity and both packaged Java inventories')
+          print('Metadata only; no legal clearance or final repaired bundle claim.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-windows-java-runtime-inventory-only
+          path: runtime-evidence/
+          if-no-files-found: error
+          retention-days: 14
