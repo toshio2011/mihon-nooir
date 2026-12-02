@@ -165,7 +165,33 @@ jobs:
           test -z "$(git -C upstream diff --name-only)"
           printf '%s\n' "$tree" > review/modified-source-tree.txt
           git -C upstream ls-tree -r -z "$tree" > "$RUNNER_TEMP/nooir-source-tree.bin"
-          git -C upstream archive --format=tar --prefix=Suwayomi-Server-repaired/ "$tree" | gzip -n > review/Suwayomi-Server-repaired-source.tar.gz
+          # git archive applies upstream eol attributes (including CRLF for
+          # PowerShell). Read raw blobs so every archived byte retains its OID.
+          python3 - <<'PY'
+          import gzip,io,os,pathlib,subprocess,tarfile
+          raw=pathlib.Path(os.environ['RUNNER_TEMP'],'nooir-source-tree.bin').read_bytes()
+          target=pathlib.Path('review/Suwayomi-Server-repaired-source.tar.gz')
+          with target.open('wb') as output, gzip.GzipFile(filename='',mode='wb',fileobj=output,mtime=0) as compressed, tarfile.open(fileobj=compressed,mode='w|',format=tarfile.PAX_FORMAT) as archive:
+              for row in raw.split(b'\0'):
+                  if not row:
+                      continue
+                  meta,path=row.split(b'\t',1)
+                  mode,kind,oid=meta.split()
+                  assert kind==b'blob' and mode in (b'100644',b'100755',b'120000')
+                  name=path.decode('utf-8')
+                  assert not name.startswith('/') and all(p not in ('','..','.') for p in name.split('/'))
+                  data=subprocess.check_output(['git','-C','upstream','cat-file','blob',oid.decode()])
+                  member=tarfile.TarInfo('Suwayomi-Server-repaired/'+name)
+                  member.mode=0o755 if mode==b'100755' else 0o644
+                  if mode==b'120000':
+                      member.type=tarfile.SYMTYPE
+                      member.linkname=data.decode('utf-8')
+                      member.mode=0o777
+                      archive.addfile(member)
+                  else:
+                      member.size=len(data)
+                      archive.addfile(member,io.BytesIO(data))
+          PY
           python3 - <<'PY'
           import hashlib,json,os,pathlib,tarfile
           root=pathlib.Path('review')
