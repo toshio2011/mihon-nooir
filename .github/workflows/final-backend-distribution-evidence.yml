@@ -542,7 +542,7 @@ jobs:
   generate-source-stub-experiment:
     if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -745,6 +745,36 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :AndroidCompat:compileKotlin :AndroidCompat:compileJava 2>&1 | tee ../evidence/androidcompat-compile.log
           echo 'PASS: actual upstream AndroidCompat compiled against the experimental generated subset; runtime and server acceptance still required.'
+
+      - name: Build complete experimental Suwayomi server and verify generated class provenance
+        run: |
+          set -euo pipefail
+          cd upstream
+          ./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :server:shadowJar 2>&1 | tee ../evidence/server-build.log
+          cd ..
+          python3 - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          expected=pathlib.Path('upstream/AndroidCompat/lib/android.jar')
+          candidates=list(pathlib.Path('upstream/server/build').glob('Suwayomi-Server-*.jar'))
+          assert len(candidates)==1,candidates
+          server=candidates[0]
+          with zipfile.ZipFile(expected) as src,zipfile.ZipFile(server) as dst:
+              assert dst.testzip() is None
+              entries=dst.namelist()
+              assert 'META-INF/MANIFEST.MF' in entries
+              assert b'Main-Class:' in dst.read('META-INF/MANIFEST.MF')
+              missing=[]
+              mismatch=[]
+              for name in src.namelist():
+                  if entries.count(name)!=1:
+                      missing.append(name)
+                  elif src.read(name)!=dst.read(name):
+                      mismatch.append(name)
+              report=dict(server_sha256=hashlib.sha256(server.read_bytes()).hexdigest(),server_bytes=server.stat().st_size,expected_generated_classes=len(src.namelist()),missing_or_duplicate=missing,changed=mismatch,note='Runner-only experimental server. No server binary uploaded. Not a runtime, distribution or release approval.')
+              pathlib.Path('evidence/server-build-provenance.json').write_text(json.dumps(report,indent=2))
+              assert not missing and not mismatch,(missing[:20],mismatch[:20])
+          print('PASS: complete server shadow JAR contains exactly the selected generated class bytes')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
