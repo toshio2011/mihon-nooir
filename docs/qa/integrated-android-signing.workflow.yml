@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
           ref: b150026b4d74898f69534d5be381b5df3c7ae118
 
-      - name: Require isolated v1.0.22 signing test branch
+      - name: Verify frozen candidate identity and Android source
         shell: bash
         run: |
           set -euo pipefail
@@ -39,23 +39,6 @@ jobs:
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
           git diff --exit-code 18b598fadc0f3ec1ea3e8cdfafac3da5f448a1d3 HEAD -- overlay config tools .github/scripts .github/workflows/build-apk.yml
           echo 'Candidate-only signing; read-only GitHub permissions; no publishing.'
-      - name: Verify stable Android signing credentials before starting any build
-        shell: bash
-        env:
-          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ALIAS_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$KEY_B64" || -z "$KEY_PASS" || -z "$KEY_ALIAS" || -z "$ALIAS_PASS" ]]; then
-            echo 'Persistent Android signing credentials are missing. Release blocked; no debug APK may be published.' >&2
-            exit 1
-          fi
-          umask 077
-          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/nooir-release.keystore"
-          test -s "$RUNNER_TEMP/nooir-release.keystore"
-
       - name: Validate host tests and offline diagnostic inspector
         shell: bash
         run: |
@@ -100,6 +83,23 @@ jobs:
           python3 tools/secure_android_installers.py upstream
           python3 tools/enable_self_update_qa.py upstream
 
+      - name: Verify stable Android signing credentials immediately before the approved signed build
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ALIAS_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEY_B64" || -z "$KEY_PASS" || -z "$KEY_ALIAS" || -z "$ALIAS_PASS" ]]; then
+            echo 'Persistent Android signing credentials are missing. Release blocked; no debug APK may be published.' >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/nooir-release.keystore"
+          test -s "$RUNNER_TEMP/nooir-release.keystore"
+
       - name: Compile persistent-key-signed Android FOSS APK variants
         working-directory: upstream
         env:
@@ -109,6 +109,11 @@ jobs:
           keyAlias: ${{ secrets.ANDROID_KEY_ALIAS }}
           keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash ./gradlew :app:assembleFoss -Pdist=foss -Pinclude-telemetry=false --no-daemon --stacktrace
+
+      - name: Remove signing keystore immediately after compilation
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/nooir-release.keystore"
 
       - name: Block debug signatures, mismatched certificates or bad APK identity
         shell: bash
