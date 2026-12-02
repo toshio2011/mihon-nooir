@@ -1,8 +1,10 @@
 <div align="center">
 
-# MihonNooir
+# Nooir Hub (formerly MihonNooir)
 
-**Your Mihon manga library, plus tools to prepare books for an e-reader.**
+**Read. Convert. Connect.**
+
+> Rebrand development preview: the released v1.0.22 application is still named MihonNooir. Existing download URLs and installation instructions remain valid. See the [rebranding and upgrade compatibility plan](docs/NOOIR_HUB_REBRAND.md).
 
 Read manga on Android · Choose chapters · Convert books · Send to XTEink over Wi-Fi
 

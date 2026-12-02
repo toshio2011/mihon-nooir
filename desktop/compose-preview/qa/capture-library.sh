@@ -23,7 +23,7 @@ setsid env NOOIR_COMPOSE_QA_CAPTURE=1 gradle -p desktop/compose-preview run --no
 app_pid=$!
 window=""
 for i in {1..300}; do
-  window="$(xdotool search --onlyvisible --name 'MihonNooir.*Compose experiment' 2>/dev/null | head -n 1 || true)"
+  window="$(xdotool search --onlyvisible --name '^Nooir Hub.*Compose experiment$' 2>/dev/null | head -n 1 || true)"
   if [[ -n "$window" ]] && grep -Fxq LIBRARY_OK "$out/fixture.log" &&
      [[ "$(grep -c '^COVER_OK ' "$out/fixture.log" || true)" -ge 4 ]]; then
     break

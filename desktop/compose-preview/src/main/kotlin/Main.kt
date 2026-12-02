@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -984,7 +985,8 @@ fun main() = application {
                 finally { exitApplication() }
             }
         }
-    }, title = "MihonNooir · "+desktopPreviewLabel()+" · Compose experiment",
+    }, title = "Nooir Hub · "+desktopPreviewLabel()+" · Compose experiment",
+        icon = painterResource("nooir-hub.svg"),
         state = windowState) {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
@@ -1003,11 +1005,11 @@ fun main() = application {
         MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
-                text = { Text("Finish the active operation before closing MihonNooir. For a batch, use Pause after current.") },
+                text = { Text("Finish the active operation before closing Nooir Hub. For a batch, use Pause after current.") },
                 confirmButton = { TextButton(onClick = { closeBlocked = false }) { Text("OK") } })
             Surface(Modifier.fillMaxSize()) {
                 if (closing) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Closing MihonNooir…") }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Closing Nooir Hub…") }
                 } else if (backendState !is BackendState.Ready) {
                     ComposeBackendSetup(backend, backendState, { backendState = it }) { setupRevision++ }
                 } else Row(Modifier.fillMaxSize()) {
@@ -1066,7 +1068,7 @@ fun main() = application {
                                 if(downloadsOpen) ComposeDownloads(client){downloadsOpen=false}
                                 val connection = backendState as? BackendState.Ready
                                 ListItem(headlineContent = { Text("Reading service") },
-                                    supportingContent = { Text(if (connection?.owned == true) "Managed by MihonNooir" else "Connected to existing local service") },
+                                    supportingContent = { Text(if (connection?.owned == true) "Managed by Nooir Hub" else "Connected to existing local service") },
                                     trailingContent = { TextButton(onClick = { if (!operations.active) setupRevision++ }, enabled = !operations.active && !sessionConversions.active) { Text("Reconnect") } })
                                 if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
                                     System.getProperty("os.arch") in listOf("amd64", "x86_64")) {
