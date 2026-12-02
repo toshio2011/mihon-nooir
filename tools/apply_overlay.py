@@ -545,7 +545,7 @@ replace_once(i18n, '<string name="app_name" translatable="false">Mihon</string>'
 # The existing resource name remains stable for splash and header references.
 logo_header = upstream / "app/src/main/java/eu/kanade/presentation/more/LogoHeader.kt"
 if logo_header.is_file():
-    replace_once(logo_header, "import androidx.compose.material3.MaterialTheme\\n", "import androidx.compose.ui.graphics.Color\\n")
+    replace_once(logo_header, "import androidx.compose.material3.MaterialTheme\n", "import androidx.compose.ui.graphics.Color\n")
     replace_once(logo_header, "tint = MaterialTheme.colorScheme.onSurface,", "tint = Color.Unspecified,")
 # New WorkManager worker needs Metro graph injection just as Mihon's own workers do.
 app_graph = upstream / "app/src/main/java/mihon/app/di/AppGraph.kt"

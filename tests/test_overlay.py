@@ -42,6 +42,7 @@ class TestOverlay(unittest.TestCase):
             )
             morescreen = root/'app/src/main/java/eu/kanade/presentation/more'
             morescreen.mkdir(parents=True)
+            (morescreen/'LogoHeader.kt').write_text("import androidx.compose.material3.MaterialTheme\n    tint = MaterialTheme.colorScheme.onSurface,\n")
             (morescreen/'MoreScreen.kt').write_text(
                 "    onClickDownloadQueue: () -> Unit,\n"
                 "            item {\n"
@@ -210,6 +211,10 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
             self.assertIn('onClickExport = onExportClicked', (presentation/'MangaScreen.kt').read_text())
             self.assertIn('Export to XTEink', (components/'MangaToolbar.kt').read_text())
             self.assertIn('<string name="app_name" translatable="false">Nooir Hub</string>', (strings/'strings.xml').read_text())
+            header = (morescreen/'LogoHeader.kt').read_text()
+            self.assertIn("import androidx.compose.ui.graphics.Color\n", header)
+            self.assertIn("tint = Color.Unspecified,", header)
+            self.assertNotIn("MaterialTheme", header)
             import xml.etree.ElementTree as ET
             for relative in ('main/res/drawable/ic_launcher_foreground.xml', 'main/res/drawable/ic_launcher_background.xml', 'main/res/drawable/ic_launcher_monochrome.xml', 'main/res/drawable/ic_mihon.xml', 'debug/res/drawable/ic_launcher_foreground.xml', 'debug/res/drawable/ic_launcher_background.xml'):
                 asset = root/'app/src'/relative
