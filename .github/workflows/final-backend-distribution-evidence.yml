@@ -344,7 +344,26 @@ jobs:
                       return data
                   raw=read(release)
                   props=dict(re.findall(r'^([A-Z_]+)="([^"\r\n]*)"$',raw.decode('utf-8').replace('\r\n','\n'),re.M))
-                  assert props.get('JAVA_VERSION') and props.get('IMPLEMENTOR'), (kind,props)
+                  assert re.fullmatch(r'21(?:\.[0-9]+)+(?:[+\-][A-Za-z0-9.\-]+)?',props.get('JAVA_VERSION','')), (kind,props)
+                  if kind=='backend-java':
+                      assert props.get('IMPLEMENTOR'), (kind,props)
+                  else:
+                      # jlink-generated release files may contain only version
+                      # and module list. Do not invent missing vendor metadata.
+                      assert 'java.base' in props.get('MODULES','').split(), (kind,props)
+                  (root/(kind+'-release.txt')).write_bytes(raw)
+                  def binary_digest(n):
+                      i=entries[n]
+                      assert not i.is_dir() and 0<i.file_size<=128*1024*1024
+                      h=hashlib.sha256()
+                      total=0
+                      with archive.open(i) as stream:
+                          for chunk in iter(lambda:stream.read(1024*1024),b''):
+                              total+=len(chunk)
+                              h.update(chunk)
+                      assert total==i.file_size
+                      return h.hexdigest()
+                  jvm_sha=binary_digest(prefix+'bin/server/jvm.dll')
                   rows=[]
                   for n,i in sorted(entries.items()):
                       if not n.startswith(prefix) or i.is_dir():
@@ -355,8 +374,19 @@ jobs:
                           data=read(n)
                           rows.append(dict(path=rel,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
                   assert rows, f'No legal notices found in {kind}'
-                  result[kind]=dict(prefix=prefix,release=props,release_sha256=hashlib.sha256(raw).hexdigest(),has_java_exe=has_java,has_jvm_dll=has_jvm,notices=rows)
+                  result[kind]=dict(prefix=prefix,release=props,release_sha256=hashlib.sha256(raw).hexdigest(),has_java_exe=has_java,has_jvm_dll=has_jvm,jvm_dll_sha256=jvm_sha,notices=rows)
                   print(kind,props.get('JAVA_VERSION'),props.get('IMPLEMENTOR'),len(rows),'notice-pattern files')
+          a,b=result['runtime'],result['backend-java']
+          same_jvm=a['jvm_dll_sha256']==b['jvm_dll_sha256']
+          result['comparison']=dict(
+              same_java_version=a['release']['JAVA_VERSION']==b['release']['JAVA_VERSION'],
+              identical_jvm_dll=same_jvm,
+              private_runtime_vendor_metadata=a['release'].get('IMPLEMENTOR'),
+              backend_vendor_metadata=b['release']['IMPLEMENTOR'],
+              note='Matching JVM bytes identify that component only; not full runtime provenance or redistribution clearance.'
+          )
+          print('Private runtime vendor field:',a['release'].get('IMPLEMENTOR','absent'))
+          print('Exact JVM DLL match:',same_jvm)
           (root/'java-runtime-inventory.json').write_text(json.dumps(result,indent=2))
           print('PASS: exact ordinary Windows archive identity and both packaged Java inventories')
           print('Metadata only; no legal clearance or final repaired bundle claim.')
