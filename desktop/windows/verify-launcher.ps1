@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$ExePath, [string]$ExistingQaDataDir,
-  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend, [switch]$InstallManagedBackend, [switch]$CancelManagedSetup)
+  [string]$ExpectedTitle = 'MihonNooir — Desktop preview', [string]$FixtureLog, [switch]$RequireManagedBackend, [switch]$InstallManagedBackend, [switch]$CancelManagedSetup, [switch]$SeedManagedPersistence, [switch]$VerifyManagedPersistence)
 $ErrorActionPreference = 'Stop'
 # Enumerate native top-level Swing windows by owning PID. The .NET
 # MainWindowHandle heuristic can pick an unrelated hidden JVM window.
@@ -73,6 +73,76 @@ function Send-OwnedSetupKey([string]$Key, [IntPtr]$Main, [int[]]$Ids) {
   Add-Type -AssemblyName System.Windows.Forms
   if (![NooirWindowProbe]::FocusOwned($Main,$Ids)) { throw 'Refusing to send keys to unrelated foreground window' }
   [System.Windows.Forms.SendKeys]::SendWait($Key)
+}
+# Only the isolated packaged QA instance may receive synthetic writes.
+if ($SeedManagedPersistence -or $VerifyManagedPersistence) {
+  if (!$RequireManagedBackend -or !$ExistingQaDataDir -or $env:MIHONNOOIR_PATCHED_BACKEND_QA -ne '1' -or
+      ($SeedManagedPersistence -and $VerifyManagedPersistence) -or ($SeedManagedPersistence -and !$InstallManagedBackend)) {
+    throw 'Persistence probes require the isolated owned patched QA launcher and explicit phase'
+  }
+}
+function Invoke-ManagedQaGraphql([string]$Query) {
+  $data = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:4567/api/graphql' -ContentType 'application/json' -Body (@{query=$Query} | ConvertTo-Json -Compress) -TimeoutSec 30
+  if ($data.errors -or !$data.data) { throw ('Synthetic GraphQL request failed: ' + ($data.errors | ConvertTo-Json -Depth 6 -Compress)) }
+  return $data.data
+}
+function Assert-OwnedQaListener($Launcher) {
+  $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort 4567 -State Listen -ErrorAction Stop)
+  if ($listeners.Count -ne 1) { throw 'Expected exactly one loopback test listener' }
+  $server = Get-CimInstance Win32_Process -Filter "ProcessId=$($listeners[0].OwningProcess)"
+  $parents = @([int]$Launcher.Id)
+  $parents += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Launcher.Id)" | ForEach-Object { [int]$_.ProcessId })
+  if (!$server -or $parents -notcontains [int]$server.ParentProcessId) { throw 'Refusing writes to a backend not owned by the test launcher' }
+}
+function Test-PackagedPersistence([string]$FixtureDataRoot, [bool]$Seed) {
+  $title = 'Nooir Packaged Persistence Contract'
+  $state = Join-Path $FixtureDataRoot 'packaged-persistence.json'
+  Write-Host "Packaged persistence phase: $(if ($Seed) { 'seed' } else { 'verify read-only restart' })"
+  if ($Seed) {
+    if (Test-Path -LiteralPath $state) { throw 'Persistence seed must be fresh' }
+    $discovered = Invoke-ManagedQaGraphql ('mutation { fetchSourceManga(input: { source: "0", type: SEARCH, page: 1, query: "'+$title+'" }) { mangas { id title } } }')
+    $discoveredMatches = @($discovered.fetchSourceManga.mangas | Where-Object { $_.title -eq $title })
+    if ($discoveredMatches.Count -ne 1 -or [int]$discoveredMatches[0].id -le 0) { throw 'Synthetic local manga not found exactly once' }
+    $mid = [int]$discoveredMatches[0].id
+    $refresh = Invoke-ManagedQaGraphql ('mutation { fetchMangaAndChapters(input: { id: '+$mid+', fetchManga: true, fetchChapters: true }) { manga { id } } }')
+    if ([int]$refresh.fetchMangaAndChapters.manga.id -ne $mid) { throw 'Manga refresh identity mismatch' }
+    $added = Invoke-ManagedQaGraphql ('mutation { updateManga(input: { id: '+$mid+', patch: { inLibrary: true } }) { manga { id inLibrary } } }')
+    if (!$added.updateManga.manga.inLibrary -or [int]$added.updateManga.manga.id -ne $mid) { throw 'Library seed rejected' }
+    $manga = Invoke-ManagedQaGraphql ('{ manga(id: '+$mid+') { id chapters { nodes { id } } } }')
+    $chapters = @($manga.manga.chapters.nodes)
+    if ($chapters.Count -ne 2) { throw 'Expected two synthetic chapters' }
+    $cid = [int]$chapters[0].id
+    if ($cid -le 0) { throw 'Invalid chapter identity' }
+    $flags = Invoke-ManagedQaGraphql ('mutation { updateChapters(input: { ids: ['+$cid+'], patch: { isBookmarked: true } }) { chapters { id mangaId isBookmarked } } }')
+    $changed = @($flags.updateChapters.chapters)
+    if ($changed.Count -ne 1 -or [int]$changed[0].id -ne $cid -or [int]$changed[0].mangaId -ne $mid -or !$changed[0].isBookmarked) { throw 'Bookmark seed rejected' }
+    $opened = Invoke-ManagedQaGraphql ('mutation { fetchChapterPages(input: { chapterId: '+$cid+' }) { pages chapter { id mangaId pageCount lastPageRead } syncConflict { deviceName remotePage } } }')
+    if ($opened.fetchChapterPages.syncConflict -or [int]$opened.fetchChapterPages.chapter.id -ne $cid -or [int]$opened.fetchChapterPages.chapter.mangaId -ne $mid -or [int]$opened.fetchChapterPages.chapter.pageCount -ne 2 -or @($opened.fetchChapterPages.pages).Count -ne 2) { throw 'Synthetic chapter did not open with exactly two pages' }
+    $saved = Invoke-ManagedQaGraphql ('mutation { updateChapter(input: { id: '+$cid+', patch: { lastPageRead: 1 } }) { chapter { id mangaId lastPageRead } } }')
+    if ([int]$saved.updateChapter.chapter.id -ne $cid -or [int]$saved.updateChapter.chapter.mangaId -ne $mid -or [int]$saved.updateChapter.chapter.lastPageRead -ne 1) { throw 'Progress seed rejected' }
+  } else {
+    if (!(Test-Path -LiteralPath $state)) { throw 'Missing original synthetic identity evidence' }
+    $original = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+    $mid = [int]$original.mangaId
+    $cid = [int]$original.chapterId
+    if ($mid -le 0 -or $cid -le 0) { throw 'Invalid saved synthetic identity' }
+  }
+  # Read back, without mutation on the restart phase. A later write must not hide lost progress.
+  $snapshot = Invoke-ManagedQaGraphql ('{ manga(id: '+$mid+') { id title inLibrary chapters { nodes { id isBookmarked lastPageRead } } } }')
+  $rows = @($snapshot.manga.chapters.nodes | Where-Object { [int]$_.id -eq $cid })
+  if ([int]$snapshot.manga.id -ne $mid -or $snapshot.manga.title -ne $title -or !$snapshot.manga.inLibrary -or $rows.Count -ne 1 -or !$rows[0].isBookmarked -or $null -eq $rows[0].lastPageRead -or [int]$rows[0].lastPageRead -ne 1) {
+    throw ('Synthetic persistence contract failed: ' + ($snapshot | ConvertTo-Json -Depth 8 -Compress))
+  }
+  if ($Seed) {
+    @{mangaId=$mid;chapterId=$cid;lastPageRead=1;bookmarked=$true} | ConvertTo-Json | Set-Content -LiteralPath $state
+    $proof = "PASS: actual packaged managed backend seeded and read back manga=$mid chapter=$cid bookmark=true page=1"
+    Set-Content -LiteralPath (Join-Path $FixtureDataRoot 'persistence-seed-proof.txt') -Value $proof
+    Write-Host $proof
+  } else {
+    $proof = "PASS: actual packaged managed backend preserved manga=$mid chapter=$cid bookmark=true page=1 across restart"
+    Set-Content -LiteralPath (Join-Path $FixtureDataRoot 'persistence-restart-proof.txt') -Value $proof
+    Write-Host $proof
+  }
 }
 $oldHome = $env:MIHONNOOIR_DATA_DIR
 $oldFocusLog = $env:MIHONNOOIR_SETUP_FOCUS_LOG
@@ -171,8 +241,20 @@ try {
       Write-Host 'PASS: confirmed fresh packaged setup started its verified backend'
     } else { Write-Host 'PASS: actual packaged Compose app started its cached patched backend' }
   }
+  if ($SeedManagedPersistence -or $VerifyManagedPersistence) {
+    Assert-OwnedQaListener $process
+    Test-PackagedPersistence $qaHome ([bool]$SeedManagedPersistence)
+  }
   if (![NooirWindowProbe]::Close($handle)) { throw 'WM_CLOSE to owned window failed' }
-  if (!$process.WaitForExit(15000)) { throw 'Owned launcher failed to exit after normal close' }
+  # Match the opt-in manager's 60-second graceful deadline plus bounded cleanup.
+  $closeTimeoutMs = if ($RequireManagedBackend -and $env:MIHONNOOIR_PATCHED_BACKEND_QA -eq '1') { 85000 } else { 15000 }
+  $closeWatch = [Diagnostics.Stopwatch]::StartNew()
+  if (!$process.WaitForExit($closeTimeoutMs)) {
+    $log = Join-Path $qaHome 'managed-suwayomi/server-output.log'
+    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 | Write-Host }
+    throw "Owned launcher failed to exit after normal close ($closeTimeoutMs ms)"
+  }
+  Write-Host "Owned launcher close elapsed $($closeWatch.ElapsedMilliseconds) ms"
   if ($process.ExitCode -ne 0) { throw "Launcher exited with $($process.ExitCode)" }
   if ($RequireManagedBackend) {
     $deadline = [DateTime]::UtcNow.AddSeconds(25)

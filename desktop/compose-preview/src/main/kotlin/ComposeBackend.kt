@@ -42,6 +42,7 @@ internal class ComposeBackendSession : Closeable {
     private val manager = SuwayomiProcessManager(
         javaExecutable = backendJava(),
         expectedJarSha256 = if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
+        gracefulOwnedShutdown = patchedQa,
     )
 
     // jpackage can strip native launch commands from its UI runtime.
