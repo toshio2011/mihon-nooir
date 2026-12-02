@@ -23,7 +23,10 @@ jobs:
           tested=18b598fadc0f3ec1ea3e8cdfafac3da5f448a1d3
           git merge-base --is-ancestor "$base" HEAD
           git merge-base --is-ancestor "$tested" HEAD
-          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/android-delivery-preflight.yml'
+          changed=$(git diff --name-only "$base" HEAD)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/android-delivery-preflight\.yml|docs/qa/(integrated-android-signing\.workflow\.yml|verify-integrated-android-upgrade\.sh))$' || true)
+          test -z "$unexpected"
+          bash -n docs/qa/verify-integrated-android-upgrade.sh
           git diff --exit-code "$tested" HEAD -- overlay config tools .github/scripts .github/workflows/build-apk.yml .github/workflows/release-apk.yml
           test "$(cat config/version.txt)" = '1.0.22'
       - name: Retrieve exact debug artifact and published reference
