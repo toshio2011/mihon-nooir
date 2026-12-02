@@ -47,6 +47,9 @@ compose.desktop {
             description = "Nooir Hub desktop preview"
             vendor = "Nooir Hub"
             includeAllModules = true
+            windows {
+                iconFile.set(project.file("branding/nooir-hub.ico"))
+            }
         }
     }
 }

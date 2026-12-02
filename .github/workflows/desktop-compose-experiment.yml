@@ -127,6 +127,25 @@ jobs:
             if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Old app marker changed' }
             $exe = Join-Path $dest 'MihonNooir-Compose-Preview.exe'
             if (!(Test-Path -LiteralPath $exe)) { throw 'Extracted package launcher missing' }
+            # Read the embedded PE icon from the extracted executable, not just the source ICO.
+            Add-Type -AssemblyName System.Drawing
+            $ico = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path -LiteralPath $exe).Path)
+            if ($null -eq $ico) { throw 'Native executable icon missing' }
+            $bitmap = $ico.ToBitmap()
+            try {
+              $bitmap.Save((Join-Path $logs 'nooir-hub-native-icon.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+              $pink = 0; $plum = 0
+              for ($y=0; $y -lt $bitmap.Height; $y++) {
+                for ($x=0; $x -lt $bitmap.Width; $x++) {
+                  $c = $bitmap.GetPixel($x,$y)
+                  if ($c.A -gt 200 -and $c.R -gt 190 -and $c.G -lt 135 -and $c.B -gt 95 -and $c.R -gt ($c.G+65)) { $pink++ }
+                  if ($c.A -gt 200 -and $c.R -ge 75 -and $c.R -lt 175 -and $c.G -lt 85 -and $c.B -lt 120 -and $c.R -gt ($c.G+35)) { $plum++ }
+                }
+              }
+              if ($pink -lt 4 -or $plum -lt 4) { throw "Native launcher icon did not contain both reviewed brand colours: pink=$pink plum=$plum" }
+              "PASS: native executable icon $($bitmap.Width)x$($bitmap.Height), pink=$pink plum=$plum" | Tee-Object -FilePath (Join-Path $logs 'native-icon.txt')
+            } finally { $bitmap.Dispose(); $ico.Dispose() }
+
             $fixtureScript = (Resolve-Path desktop/compose-preview/qa/preview_fixture.py).Path
             $fixtureLog = Join-Path $logs 'fixture.log'
             $fixture = Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-u', ('"' + $fixtureScript + '"')) -RedirectStandardOutput $fixtureLog -RedirectStandardError (Join-Path $logs 'fixture-error.log') -PassThru

@@ -14,7 +14,7 @@ Nooir Hub is the new public-facing identity planned for MihonNooir (Android and 
 
 ## Approved visual direction
 
-Raspberry pink (#E83B83), deep plum (#811344), blush (#FFF0F6), rounded NH monogram with orbit, e-reader outline, book and sparkles. The app assets are a simplified flat-vector reconstruction of the selected concept for small-size legibility, not the original raster concept. The Android launcher, monochrome icon and existing splash/header resource are replaced; Compose has a new SVG window icon. Native Windows executable icon, full wordmark and visual verification remain pending. The debug icon has a darker blush background to distinguish it from production.
+Raspberry pink (#E83B83), deep plum (#811344), blush (#FFF0F6), rounded NH monogram with orbit, e-reader outline, book and sparkles. The app assets are a simplified flat-vector reconstruction of the selected concept for small-size legibility, not the original raster concept. The Android launcher, monochrome icon and existing splash/header resource are replaced; Compose has a new SVG window icon. A seven-size Windows ICO (16, 24, 32, 48, 64, 128 and 256 px) is rasterized from the same NH vector geometry, with a rounded blush backdrop. The Compose jpackage configuration uses the ICO while retaining its original package/EXE name. The package QA extracts the icon from the actual EXE and checks pink/plum pixels. Full wordmark and visual verification remain pending. The legacy Swing preview executable is not rebranded by this change. The debug icon has a darker blush background to distinguish it from production.
 
 ## Implementation checklist
 
