@@ -753,42 +753,86 @@ jobs:
           ./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :server:shadowJar 2>&1 | tee ../evidence/server-build.log
           cd ..
           python3 - <<'PY'
-          import hashlib,json,pathlib,zipfile
+          import collections,hashlib,json,pathlib,shutil,zipfile
           expected=pathlib.Path('upstream/AndroidCompat/lib/android.jar')
           candidates=list(pathlib.Path('upstream/server/build').glob('Suwayomi-Server-*.jar'))
           assert len(candidates)==1,candidates
           server=candidates[0]
+          normalized=server.with_name('experimental-normalized.jar')
+          assert not normalized.exists()
+          def digest(path):
+              with path.open('rb') as stream:
+                  return hashlib.file_digest(stream,'sha256').hexdigest()
+          # The producer emitted redundant central-directory records at shared
+          # offsets. Prove aliases are identical before constructing a separate
+          # QA archive. Never edit zipfile's offsets or disable overlap/CRC checks.
+          def metadata(entry):
+              return (entry.filename,entry.CRC,entry.file_size,entry.compress_size,
+                      entry.compress_type,entry.flag_bits,entry.date_time,
+                      entry.extra,entry.comment,entry.external_attr,entry.internal_attr,
+                      entry.create_system,entry.create_version,entry.extract_version)
+          evidence=pathlib.Path('evidence')
           with zipfile.ZipFile(expected) as src,zipfile.ZipFile(server) as dst:
-              # Shadow retains duplicate third-party entries. testzip() opens
-              # by filename, which can select a different duplicate member.
-              # Read every exact ZipInfo to EOF, verifying its own CRC.
-              from collections import Counter
-              entries=dst.namelist()
-              counts=Counter(entries)
-              duplicates={name:count for name,count in counts.items() if count>1}
-              bad=[]
+              groups=collections.defaultdict(list)
               for entry in dst.infolist():
-                  try:
-                      with dst.open(entry) as member:
-                          while member.read(1024*1024):
-                              pass
-                  except (zipfile.BadZipFile,OSError,RuntimeError) as exc:
-                      bad.append(dict(path=entry.filename,offset=entry.header_offset,error=str(exc)))
-              pathlib.Path('evidence/server-zip-integrity.json').write_text(json.dumps(dict(entries=len(entries),duplicate_names=duplicates,corrupt_members=bad),indent=2))
-              assert not bad,bad[:20]
-              assert 'META-INF/MANIFEST.MF' in entries
+                  groups[entry.header_offset].append(entry)
+              aliases=[]
+              physical=[]
+              for offset,group in groups.items():
+                  assert all(metadata(entry)==metadata(group[0]) for entry in group),('conflicting central directory records',offset,[e.filename for e in group])
+                  # Python assigns an empty end range to redundant aliases.
+                  # Select the original ZipInfo with a nonempty range; its
+                  # standard ZipFile.open overlap and CRC checks remain active.
+                  usable=[entry for entry in group if entry._end_offset>offset]
+                  assert len(usable)==1,('ambiguous physical entry',offset)
+                  physical.append(usable[0])
+                  if len(group)>1:
+                      aliases.append(dict(name=group[0].filename,offset=offset,count=len(group),crc=group[0].CRC,bytes=group[0].file_size))
+              counts=collections.Counter(e.filename for e in physical)
+              raw_counts=collections.Counter(e.filename for e in dst.infolist())
+              alias_report=dict(raw_entries=len(dst.infolist()),physical_entries=len(physical),redundant_aliases=aliases,distinct_duplicate_names={n:c for n,c in counts.items() if c>1})
+              (evidence/'server-zip-aliases.json').write_text(json.dumps(alias_report,indent=2))
+              assert not any(e.filename.upper().startswith('META-INF/') and e.filename.upper().endswith(('.SF','.RSA','.DSA','.EC')) for e in physical),'Refusing to reconstruct a signed JAR'
+              assert counts['META-INF/MANIFEST.MF']==1
               assert b'Main-Class:' in dst.read('META-INF/MANIFEST.MF')
-              missing=[]
-              mismatch=[]
-              for name in src.namelist():
-                  if counts[name]!=1:
-                      missing.append(name)
-                  elif src.read(name)!=dst.read(name):
-                      mismatch.append(name)
-              report=dict(server_sha256=hashlib.sha256(server.read_bytes()).hexdigest(),server_bytes=server.stat().st_size,expected_generated_classes=len(src.namelist()),missing_or_duplicate=missing,changed=mismatch,note='Runner-only experimental server. No server binary uploaded. Not a runtime, distribution or release approval.')
-              pathlib.Path('evidence/server-build-provenance.json').write_text(json.dumps(report,indent=2))
+              selected=set(src.namelist())
+              assert len(selected)==len(src.namelist())
+              assert all(raw_counts[n]==1 for n in selected),'Generated classes must occur exactly once even before normalization'
+              # Preserve central-directory ordering of first occurrence of each
+              # physical record and every distinct notice/resource, including
+              # differing duplicate filenames. No license files are discarded.
+              before=[]
+              with zipfile.ZipFile(normalized,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as out:
+                  for entry in physical:
+                      # A new ZipInfo avoids altering the source reader's metadata.
+                      target=zipfile.ZipInfo(entry.filename,entry.date_time)
+                      target.compress_type=zipfile.ZIP_STORED if entry.is_dir() else zipfile.ZIP_DEFLATED
+                      target.external_attr=entry.external_attr
+                      target.internal_attr=entry.internal_attr
+                      target.create_system=entry.create_system
+                      target.comment=entry.comment
+                      sha=hashlib.sha256()
+                      count=0
+                      with dst.open(entry) as member,out.open(target,'w',force_zip64=entry.file_size>=2**31) as writer:
+                          while block:=member.read(1024*1024):
+                              sha.update(block)
+                              writer.write(block)
+                              count+=len(block)
+                      assert count==entry.file_size
+                      before.append((entry.filename,count,sha.hexdigest()))
+              with zipfile.ZipFile(normalized) as verified:
+                  assert len(verified.infolist())==len(physical)
+                  assert len({entry.header_offset for entry in verified.infolist()})==len(physical)
+                  for entry,record in zip(verified.infolist(),before):
+                      with verified.open(entry) as member:
+                          sha=hashlib.file_digest(member,'sha256').hexdigest()
+                      assert (entry.filename,entry.file_size,sha)==record,entry.filename
+                  missing=[n for n in selected if counts[n]!=1]
+                  mismatch=[n for n in selected if counts[n]==1 and src.read(n)!=verified.read(n)]
+              report=dict(original_server_sha256=digest(server),normalized_server_sha256=digest(normalized),normalized_bytes=normalized.stat().st_size,expected_generated_classes=len(selected),missing_or_duplicate=missing,changed=mismatch,verified_physical_entries=len(physical),note='Runner-only normalized QA archive, original retained for comparison. No executable uploaded. No distribution or runtime approval.')
+              (evidence/'server-build-provenance.json').write_text(json.dumps(report,indent=2))
               assert not missing and not mismatch,(missing[:20],mismatch[:20])
-          print('PASS: complete server shadow JAR contains exactly the selected generated class bytes')
+          print('PASS: every distinct physical member and generated class verified in separate normalized archive')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
