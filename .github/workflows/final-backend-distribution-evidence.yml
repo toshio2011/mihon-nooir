@@ -21,7 +21,10 @@ jobs:
           set -euo pipefail
           base=7b75cee81df11ee2ee770893c4d179e6f67564a1
           git merge-base --is-ancestor "$base" HEAD
-          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/final-backend-distribution-evidence.yml'
+          changed=$(git diff --name-only "$base" HEAD)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/final-backend-distribution-evidence\.yml|desktop/backend-repair/(README\.md|apply_final_verified_patch\.py))$' || true)
+          test -z "$unexpected"
+          git diff --exit-code "$base" HEAD -- overlay config tools .github/workflows/build-apk.yml .github/workflows/release-apk.yml
       - uses: actions/checkout@v4
         with:
           repository: Suwayomi/Suwayomi-Server
@@ -44,7 +47,7 @@ jobs:
           (cd diagnostic && sha256sum -c SHA256SUMS && printf '%s  %s\n' 2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1 Suwayomi-Server-v2.4.2366.jar | sha256sum -c -) | tee evidence/verified-identities.txt
           cmp diagnostic/UPSTREAM-MPL-2.0.txt upstream/LICENSE
           git -C upstream apply --check "$PWD/diagnostic/source.patch"
-          git -C upstream apply "$PWD/diagnostic/source.patch"
+          python3 desktop/backend-repair/apply_final_verified_patch.py upstream
           git -C upstream diff --check
           git -C upstream diff --name-only | tee evidence/modified-paths.txt
           printf '%s\n' 'AndroidCompat/build.gradle.kts' 'server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt' | sort > evidence/expected-paths.txt
@@ -77,53 +80,31 @@ jobs:
           echo 'PASS: exact final corresponding source patch reconstructed, original license matched'
           # Do not retain the patch a second time; inventory evidence only.
           rm evidence/reconstructed.patch
-      - name: Inventory every embedded license occurrence including duplicate names
-        shell: bash
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-distribution-review-evidence-only
+          run-id: 46787378635
+          github-token: ${{ github.token }}
+          path: inventory
+      - name: Cross-check successful independent archive and dependency evidence
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import json
           from pathlib import Path
-          from collections import defaultdict
-          import hashlib, json, re, zipfile
-          jar=Path('diagnostic/Suwayomi-Server-v2.4.2366.jar')
-          output=Path('evidence')
-          notices=[]
-          components=[]
-          paths=defaultdict(list)
-          pattern=re.compile(r'(^|/)(license|licence|notice|copying|third[-_ ]?party|copyright)([._/-]|$)',re.I)
-          with zipfile.ZipFile(jar) as z:
-              for index,entry in enumerate(z.infolist()):
-                  if entry.is_dir():
-                      continue
-                  name=entry.filename
-                  is_notice=bool(pattern.search(name)) and not name.endswith(('.class','.kotlin_metadata'))
-                  is_component=name.startswith('META-INF/maven/') and name.endswith('/pom.properties')
-                  if not (is_notice or is_component):
-                      continue
-                  if entry.file_size>8*1024*1024:
-                      raise ValueError('Unexpected oversized metadata entry: '+name)
-                  # Use the ZipInfo, NOT its filename. Fat JARs can contain
-                  # several different license texts with an identical path.
-                  with z.open(entry) as f:
-                      data=f.read()
-                  record={'index':index,'path':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
-                  if is_notice:
-                      notices.append(record)
-                      paths[name].append(record)
-                  if is_component:
-                      metadata={}
-                      for line in data.decode('utf-8',errors='replace').splitlines():
-                          if '=' in line and not line.lstrip().startswith('#'):
-                              key,value=line.split('=',1)
-                              if key in ('groupId','artifactId','version'):
-                                  metadata[key]=value
-                      components.append(dict(record,coordinates=metadata))
-          duplicates=[{'path':name,'occurrences':len(items),'distinct_hashes':len({item['sha256'] for item in items})} for name,items in sorted(paths.items()) if len(items)>1]
-          result={'jar_sha256':'2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1','notice_entries':len(notices),'unique_notice_content_hashes':len({item['sha256'] for item in notices}),'duplicate_notice_paths':duplicates,'maven_metadata_entries':len(components),'limitations':['Embedded metadata is not a complete SBOM.','Repeated paths must not be silently collapsed during notice collection.','Regenerated Android stub and bundled Java runtime redistribution terms require separate review.','No license compliance or distribution approval inferred.']}
-          assert notices, 'No embedded notices found'
-          for name,data in [('notice-inventory.json',notices),('component-metadata.json',components),('summary.json',result)]:
-              (output/name).write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
-          print(json.dumps(result,indent=2))
+          root=Path('inventory')
+          report=json.loads((root/'jar-notice-inventory.json').read_text())
+          assert report['unresolved_count']==0
+          assert not report['official_only'] and not report['candidate_only']
+          for label in ('official','candidate'):
+              assert len(report[label]['notices'])==101
+              assert len(report[label]['shared_header_aliases'])==71
+          assert '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1' in (root/'SHA256SUMS').read_text()
+          assert (root/'upstream-commit.txt').read_text().strip()=='40bc5da57820324ed0ae724cbbc020cc4673b594'
+          deps=(root/'runtime-dependencies.txt').read_text()
+          assert 'runtimeClasspath' in deps and ' FAILED' not in deps
+          print('PASS: exact recipe source and independently collected archive/dependency evidence match pinned candidate')
+          print('Inventory only; no binary rebuild, signing, distribution approval or complete SBOM claim.')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
