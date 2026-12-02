@@ -597,6 +597,37 @@ jobs:
           print('PASS: generated',len(files),'Java source files from pinned public API signature, no SDK jar input')
           print('Generation only: not compiled, not behavior-compatible, not licensed for distribution by this experiment.')
           PY
+
+      - name: Compile complete generated API sources using only JDK and record diagnostics
+        run: |
+          set -euo pipefail
+          mkdir -p experiment/classes
+          find experiment/generated -type f -name '*.java' | LC_ALL=C sort > experiment/java-sources.txt
+          test "$(wc -l < experiment/java-sources.txt)" -eq 3267
+          javac -version 2>&1 | tee evidence/javac-version.txt
+          set +e
+          javac --release 8 -encoding UTF-8 -proc:none -Xmaxerrs 300 -Xmaxwarns 50 -classpath experiment/classes -d experiment/classes @experiment/java-sources.txt > evidence/javac.log 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" > evidence/javac-exit-code.txt
+          tail -120 evidence/javac.log
+          if [ "$rc" -ne 0 ]; then
+            echo 'Compilation incomplete; no replacement binary or compatibility claim.'
+            exit "$rc"
+          fi
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path('experiment/classes')
+          files=sorted(root.rglob('*.class'))
+          names={str(p.relative_to(root)) for p in files}
+          required={'android/content/Context.class','android/view/View.class','android/view/View$OnClickListener.class','android/content/res/Configuration.class','android/webkit/RenderProcessGoneDetail.class'}
+          assert required <= names, required-names
+          assert len(files)>3000
+          inventory=[dict(path=str(p.relative_to(root)),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
+          pathlib.Path('evidence/compiled-class-inventory.json').write_text(json.dumps(inventory,indent=2))
+          print('PASS: compiled',len(files),'classes from public API signature without SDK prebuilt on classpath')
+          print('Compilation alone does not establish binary API, runtime, extension or license compatibility.')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
