@@ -70,6 +70,16 @@ jobs:
             unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/compose-preview/src/main/kotlin/(ComposeLiveSample|ComposeExport|ComposeConverter|ComposeQueue|ComposeBackup|Main)\.kt|desktop/compose-preview/src/test/kotlin/Compose(Export|Backup)Smoke\.kt|desktop/suwayomi/DesktopBackup(Inspector|Transport)\.kt|desktop/compose-preview/qa/capture-library\.sh|overlay/app/src/main/java/dev/nooir/mangabridge/(AndroidPageSource|NooirExportDialog)\.kt|docs/(WINDOWS_COMPOSE_PREVIEW_GUIDE|GETTING_STARTED|UPSTREAM_REVIEW_20261130)\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected preview changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: reviewed preview, reader, library, queue and backup scope'
+          elif [[ "${GITHUB_HEAD_REF:-}" == "qa/isolated-final-candidate-20261202" ]]; then
+            candidate=6e779e34d648c0e835ddcaa4fc2aa635761680fa
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(cat config/version.txt)" = '1.0.22'
+            test "$(cat desktop/windows-version.txt)" = '1.0.22'
+            git diff --exit-code "$candidate" HEAD -- overlay config tools .github/workflows/build-apk.yml .github/workflows/release-apk.yml
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/(desktop-preview|compose-isolated-backend-qa)\.yml|desktop/compose-preview/(build\.gradle\.kts|src/main/kotlin/ComposeBackend\.kt)|tests/ComposeBackendIsolationSmoke\.kt|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected isolation changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: reviewed packaged graceful baseline retained except enumerated isolation files'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/packaged-graceful-backend-20261202" ]]; then
             candidate=7b75cee81df11ee2ee770893c4d179e6f67564a1
             git merge-base --is-ancestor "$candidate" HEAD
