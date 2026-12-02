@@ -24,7 +24,7 @@ jobs:
           git merge-base --is-ancestor "$base" HEAD
           git merge-base --is-ancestor "$tested" HEAD
           changed=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/android-delivery-preflight\.yml|docs/qa/(integrated-android-signing\.workflow\.yml|verify-integrated-android-upgrade\.sh))$' || true)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/android-delivery-preflight\.yml|docs/qa/(integrated-android-signing\.workflow\.yml|verify-integrated-android-upgrade\.sh|INTEGRATED_DELIVERY_CHECKPOINT\.md))$' || true)
           test -z "$unexpected"
           bash -n docs/qa/verify-integrated-android-upgrade.sh
           git diff --exit-code "$tested" HEAD -- overlay config tools .github/scripts .github/workflows/build-apk.yml .github/workflows/release-apk.yml
