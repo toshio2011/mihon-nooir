@@ -1,14 +1,14 @@
-name: Packaged Compose isolated backend QA
+name: Exact Windows archive rehearsal (internal QA only)
 on:
   pull_request:
-    branches: [qa/packaged-graceful-backend-20261202]
+    branches: [qa/isolated-final-candidate-20261202]
     paths: ['.github/workflows/compose-isolated-backend-qa.yml']
 permissions:
   contents: read
   actions: read
 jobs:
   packaged-managed-backend:
-    if: github.head_ref == 'qa/isolated-final-candidate-20261202'
+    if: github.head_ref == 'qa/exact-windows-archive-rehearsal-20261202'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -16,48 +16,74 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact application baseline and isolated changes
+      - name: Freeze application and prior acceptance scripts
         shell: bash
         run: |
           set -euo pipefail
-          base=6e779e34d648c0e835ddcaa4fc2aa635761680fa
+          base=b150026b4d74898f69534d5be381b5df3c7ae118
           git merge-base --is-ancestor "$base" HEAD
-          diff=$(git diff --name-only "$base" HEAD)
-          unexpected=$(printf '%s\n' "$diff" | grep -v -E '^(\.github/workflows/(compose-isolated-backend-qa|desktop-preview)\.yml|desktop/compose-preview/(build\.gradle\.kts|src/main/kotlin/Compose(Backend|Export)\.kt|qa/(capture-library\.sh|preview_fixture\.py))|tests/ComposeBackendIsolationSmoke\.kt)$' || true)
-          test -z "$unexpected"
+          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/compose-isolated-backend-qa.yml'
           test "$(cat config/version.txt)" = '1.0.22'
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
-          git diff --exit-code "$base" HEAD -- overlay config tools .github/workflows/build-apk.yml
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.12.1'
+      - name: Download exact accepted ordinary Windows package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p archive-input patched-compose-evidence
+          gh api repos/toshio2011/mihon-nooir/actions/runs/46805810628 > archive-input/run.json
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15569266589 > archive-input/artifact.json
+          python - <<'PY'
+          import json
+          r=json.load(open('archive-input/run.json'))
+          a=json.load(open('archive-input/artifact.json'))
+          frozen='b150026b4d74898f69534d5be381b5df3c7ae118'
+          assert r['id']==46805810628 and r['conclusion']=='success' and r['head_sha']==frozen
+          assert a['id']==15569266589 and a['name']=='mihonnooir-compose-versioned-candidate' and not a['expired']
+          assert a['workflow_run']['id']==r['id'] and a['workflow_run']['head_sha']==frozen
+          PY
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15569266589/zip > archive-input/ordinary-outer.zip
+          printf '%s  %s\n' e8f979025d8b516495f38c9a47698e6aaeeaa15ead8efc611a0ec69bbcd8c334 archive-input/ordinary-outer.zip | sha256sum -c -
       - uses: actions/download-artifact@v4
         with:
           name: backend-repair-QA-only-NOT-FOR-INSTALLATION
           run-id: 46614944464
           github-token: ${{ github.token }}
           path: diagnostic
-      - name: Build exact Compose portable image and verify fresh setup and cached restart
+      - name: Rehearse archive assembly, extraction and real isolated persistence
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $jar = (Resolve-Path 'diagnostic/Suwayomi-Server-v2.4.2366.jar').Path
           $expected = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
           if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Diagnostic artifact differs from successful migration and bounded restore run' }
-          gradle -p desktop/compose-preview qaBackendIsolation --no-daemon --stacktrace
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate isolation contract failed' }
-          gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
-          if ($LASTEXITCODE -ne 0) { throw 'Verified local backend import regression failed' }
-          gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
-          if ($LASTEXITCODE -ne 0) { throw 'Compose build failed' }
-          $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
+          # This rehearsal uses the exact previously tested ZIP, not a fresh build.
+          $scratch = Join-Path $env:RUNNER_TEMP ('nooir-archive-rehearsal-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $outerDir = Join-Path $scratch 'outer'
+          Expand-Archive -LiteralPath archive-input/ordinary-outer.zip -DestinationPath $outerDir
+          $name = 'MihonNooir-Compose-Windows-1.0.22-x64.zip'
+          $ordinary = Join-Path $outerDir $name
+          $sum = (Get-Content -LiteralPath (Join-Path $outerDir 'SHA256SUMS-compose-windows.txt') -Raw).Trim()
+          if ($sum -cnotmatch '^([a-f0-9]{64})  MihonNooir-Compose-Windows-1\.0\.22-x64\.zip$') { throw 'Invalid inner checksum manifest' }
+          $ordinarySha = $Matches[1]
+          if ((Get-FileHash -LiteralPath $ordinary -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ordinarySha) { throw 'Ordinary archive checksum mismatch' }
+          $stage = Join-Path $scratch 'stage'
+          Expand-Archive -LiteralPath $ordinary -DestinationPath $stage
+          $image = Join-Path $stage 'MihonNooir-Compose-Preview'
           $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
-          if (!(Test-Path -LiteralPath $exe)) { throw 'Missing packaged launcher' }
-          Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+          if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath "$image/backend-java/bin/java.exe")) { throw 'Missing extracted launcher or backend runtime' }
+          if (Test-Path -LiteralPath "$image/backend-repair") { throw 'Ordinary package unexpectedly contains repaired backend' }
+          function Get-TreeIdentity([string]$RootPath) {
+            $absolute = (Resolve-Path -LiteralPath $RootPath).Path
+            @(Get-ChildItem -LiteralPath $absolute -Recurse -Force -File | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($absolute, $_.FullName).Replace('\','/')
+              "$rel $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+            } | Sort-Object -CaseSensitive)
+          }
+          $ordinaryFiles = @(Get-TreeIdentity $image)
+          if ($ordinaryFiles.Count -lt 100) { throw 'Unexpectedly small ordinary file inventory' }
           New-Item -ItemType Directory -Path "$image/backend-repair" -Force | Out-Null
           Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
           foreach ($name in @('source.patch','upstream-commit.txt','UPSTREAM-MPL-2.0.txt','SHA256SUMS')) {
@@ -66,6 +92,26 @@ jobs:
           }
           if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled backend checksum mismatch' }
 
+          # Stage only in the disposable runner. Never upload or publish the bundle.
+          $stagedFiles = @(Get-TreeIdentity $image)
+          $baseFiles = @($stagedFiles | Where-Object { $_ -cnotmatch '^backend-repair/' })
+          if (Compare-Object -ReferenceObject $ordinaryFiles -DifferenceObject $baseFiles -CaseSensitive) { throw 'Ordinary package files changed while staging' }
+          if ($stagedFiles.Count -ne ($ordinaryFiles.Count + 5)) { throw 'Unexpected staged file count' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $rehearsal = Join-Path $scratch 'INTERNAL-QA-NOT-FOR-DISTRIBUTION.zip'
+          [IO.Compression.ZipFile]::CreateFromDirectory($stage,$rehearsal,[IO.Compression.CompressionLevel]::Optimal,$false)
+          $rehearsalSha = (Get-FileHash -LiteralPath $rehearsal -Algorithm SHA256).Hash.ToLowerInvariant()
+          $extracted = Join-Path $scratch 'extracted'
+          Expand-Archive -LiteralPath $rehearsal -DestinationPath $extracted
+          $image = Join-Path $extracted 'MihonNooir-Compose-Preview'
+          $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+          $extractedFiles = @(Get-TreeIdentity $image)
+          if (Compare-Object -ReferenceObject $stagedFiles -DifferenceObject $extractedFiles -CaseSensitive) { throw 'Rehearsal extraction changed file identities' }
+          if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Extracted repaired backend mismatch' }
+          @{"ordinaryArchiveSha256"=$ordinarySha;"rehearsalArchiveSha256"=$rehearsalSha;"ordinaryFileCount"=$ordinaryFiles.Count;"extractedFileCount"=$extractedFiles.Count;"backendSha256"=$expected;"distributable"=$false} | ConvertTo-Json | Set-Content -LiteralPath patched-compose-evidence/archive-rehearsal.json
+          'PASS: all ordinary package files preserved; five repair files added; extracted rehearsal bytes match staged tree' | Set-Content -LiteralPath patched-compose-evidence/archive-rehearsal-proof.txt
+          # No executable or candidate ZIP survives artifact upload. The remaining
+          # test runs from this extracted image, not the staging directory.
           if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
           if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
           $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
@@ -132,7 +178,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: packaged-isolated-backend-QA-evidence
+          name: exact-windows-archive-rehearsal-evidence-only
           path: patched-compose-evidence/
           if-no-files-found: warn
           retention-days: 7
