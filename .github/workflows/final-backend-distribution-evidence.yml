@@ -759,14 +759,29 @@ jobs:
           assert len(candidates)==1,candidates
           server=candidates[0]
           with zipfile.ZipFile(expected) as src,zipfile.ZipFile(server) as dst:
-              assert dst.testzip() is None
+              # Shadow retains duplicate third-party entries. testzip() opens
+              # by filename, which can select a different duplicate member.
+              # Read every exact ZipInfo to EOF, verifying its own CRC.
+              from collections import Counter
               entries=dst.namelist()
+              counts=Counter(entries)
+              duplicates={name:count for name,count in counts.items() if count>1}
+              bad=[]
+              for entry in dst.infolist():
+                  try:
+                      with dst.open(entry) as member:
+                          while member.read(1024*1024):
+                              pass
+                  except (zipfile.BadZipFile,OSError,RuntimeError) as exc:
+                      bad.append(dict(path=entry.filename,offset=entry.header_offset,error=str(exc)))
+              pathlib.Path('evidence/server-zip-integrity.json').write_text(json.dumps(dict(entries=len(entries),duplicate_names=duplicates,corrupt_members=bad),indent=2))
+              assert not bad,bad[:20]
               assert 'META-INF/MANIFEST.MF' in entries
               assert b'Main-Class:' in dst.read('META-INF/MANIFEST.MF')
               missing=[]
               mismatch=[]
               for name in src.namelist():
-                  if entries.count(name)!=1:
+                  if counts[name]!=1:
                       missing.append(name)
                   elif src.read(name)!=dst.read(name):
                       mismatch.append(name)
