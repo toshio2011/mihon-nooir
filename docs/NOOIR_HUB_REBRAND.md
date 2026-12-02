@@ -12,6 +12,10 @@ Nooir Hub is the new public-facing identity planned for MihonNooir (Android and 
 - Keep Mihon and Suwayomi attribution, license and notice files and applicable source obligations. Replace inherited branding with independently designed Nooir Hub launcher icons, splash artwork and visible app labels. No new backend distribution approval is implied.
 - Defer repository rename until existing updater, links, guides and integrations have been tested. Preserve the frozen application/QA branch and backend experiment separately.
 
+## Approved visual direction
+
+Raspberry pink (#E83B83), deep plum (#811344), blush (#FFF0F6), rounded NH monogram with orbit, e-reader outline, book and sparkles. The app assets are a simplified flat-vector reconstruction of the selected concept for small-size legibility, not the original raster concept. The Android launcher, monochrome icon and existing splash/header resource are replaced; Compose has a new SVG window icon. Native Windows executable icon, full wordmark and visual verification remain pending. The debug icon has a darker blush background to distinguish it from production.
+
 ## Implementation checklist
 
 - [ ] Inventory build overlay scripts, resource labels and icons, splash assets, desktop Compose titles/icons/packaging and visible documentation. Classify each reference as branding, attribution, history or compatibility-critical.

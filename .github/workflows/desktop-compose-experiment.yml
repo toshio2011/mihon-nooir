@@ -141,7 +141,7 @@ jobs:
             }
             if (!$healthy) { throw 'Loopback fixture not ready' }
             $baseline = (Get-Content config/version.txt -Raw).Trim()
-            $title = "MihonNooir · $baseline-preview · Compose experiment"
+            $title = "Nooir Hub · $baseline-preview · Compose experiment"
             & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -FixtureLog $fixtureLog 2>&1 | Tee-Object -FilePath (Join-Path $logs 'launcher.log')
             if (@(Get-Content -LiteralPath $fixtureLog) -contains 'REJECTED_OPERATION') { throw 'Unexpected fixture operation' }
             if ($fixture.HasExited) { throw 'App incorrectly terminated the externally owned fixture' }

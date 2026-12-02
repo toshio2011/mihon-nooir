@@ -13,7 +13,10 @@ def replace_once(path: Path, old: str, new: str):
         raise RuntimeError(f"Anchor changed in {path}: expected once, got {source.count(old)} for {old[:70]!r}")
     path.write_text(source.replace(old, new, 1))
 
-for source in (root / "overlay").rglob("*.kt"):
+# Only reviewed branding resource XML files are copied along with Kotlin sources.
+branding = sorted((root / "overlay/app/src").glob("*/res/drawable/ic_*.xml"))
+assert len(branding) == 6, "Expected six reviewed branding resources"
+for source in sorted((root / "overlay").rglob("*.kt")) + branding:
     destination = upstream / source.relative_to(root / "overlay")
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
@@ -538,7 +541,12 @@ toolbar.write_text(toolbar_text)
 # Both the launcher label and the app's UI translation use the same Moko resource.
 i18n = upstream / "i18n/src/commonMain/moko-resources/base/strings.xml"
 replace_once(i18n, '<string name="app_name" translatable="false">Mihon</string>',
-    '<string name="app_name" translatable="false">MihonNooir</string>')
+    '<string name="app_name" translatable="false">Nooir Hub</string>')
+# The existing resource name remains stable for splash and header references.
+logo_header = upstream / "app/src/main/java/eu/kanade/presentation/more/LogoHeader.kt"
+if logo_header.is_file():
+    replace_once(logo_header, "import androidx.compose.material3.MaterialTheme\\n", "import androidx.compose.ui.graphics.Color\\n")
+    replace_once(logo_header, "tint = MaterialTheme.colorScheme.onSurface,", "tint = Color.Unspecified,")
 # New WorkManager worker needs Metro graph injection just as Mihon's own workers do.
 app_graph = upstream / "app/src/main/java/mihon/app/di/AppGraph.kt"
 replace_once(app_graph, "import eu.kanade.tachiyomi.data.download.DownloadWorker\n",
