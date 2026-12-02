@@ -542,7 +542,7 @@ jobs:
   generate-source-stub-experiment:
     if: github.head_ref == 'qa/final-backend-distribution-evidence-20261202'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -833,6 +833,69 @@ jobs:
               (evidence/'server-build-provenance.json').write_text(json.dumps(report,indent=2))
               assert not missing and not mismatch,(missing[:20],mismatch[:20])
           print('PASS: every distinct physical member and generated class verified in separate normalized archive')
+          PY
+      - name: Retrieve exact previously verified migration harness and app baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-inputs
+          # Download exact immutable artifact IDs, verify outer archive digests
+          # before extracting, and keep the test candidate on this runner only.
+          gh api repos/${{ github.repository }}/actions/artifacts/15518038470/zip > runtime-inputs/harness.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15445081508/zip > runtime-inputs/baseline.zip
+          (cd runtime-inputs && printf '%s  %s\n' 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045 harness.zip 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -)
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile,stat
+          for name in ('harness','baseline'):
+              root=Path('runtime-inputs',name).resolve()
+              root.mkdir()
+              with zipfile.ZipFile(Path('runtime-inputs',name+'.zip')) as archive:
+                  assert archive.testzip() is None
+                  assert len(archive.namelist())==len(set(archive.namelist()))
+                  for entry in archive.infolist():
+                      assert root in (root/entry.filename).resolve().parents
+                      assert not stat.S_ISLNK(entry.external_attr>>16)
+                  archive.extractall(root)
+          PY
+          (cd runtime-inputs/harness && sha256sum -c SHA256SUMS)
+          test -s runtime-inputs/baseline/mihonnooir-desktop-preview.jar
+      - name: Run isolated Linux migration, bounds, backup and rollback smoke on generated backend
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-inputs/official runtime-inputs/candidate
+          curl --fail --location --retry 3 --max-time 360 'https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2366/Suwayomi-Server-v2.4.2366.jar' -o runtime-inputs/official/Suwayomi-Server-v2.4.2366.jar
+          (cd runtime-inputs/official && printf '%s  %s\n' af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd Suwayomi-Server-v2.4.2366.jar | sha256sum -c -)
+          cp upstream/server/build/experimental-normalized.jar runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,os,socket,subprocess
+          root=Path('runtime-inputs').resolve()
+          evidence=Path('evidence')
+          candidate=root/'candidate'/'Suwayomi-Server-v2.4.2366.jar'
+          official=root/'official'/'Suwayomi-Server-v2.4.2366.jar'
+          harness=root/'harness'
+          baseline=root/'baseline'
+          app=baseline/'mihonnooir-desktop-preview.jar'
+          with candidate.open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          assert digest==json.loads((evidence/'server-build-provenance.json').read_text())['normalized_server_sha256']
+          cp=os.pathsep.join(map(str,[harness/'smoke.jar',app,baseline/'lib'/'*']))
+          java=Path(os.environ['JAVA_HOME'])/'bin'/'java'
+          with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+              probe.bind(('127.0.0.1',0))
+              port=probe.getsockname()[1]
+          log=evidence/'generated-backend-runtime.log'
+          with log.open('wb') as out:
+              run=subprocess.run([str(java),'-Djava.awt.headless=true',f'-Dnooir.qa.port={port}',f'-Dnooir.qa.official={official}',f'-Dnooir.qa.launcher={harness / "managed-launcher.jar"}','-cp',cp,'dev.nooir.desktop.suwayomi.RealSuwayomiServerSmoke',str(candidate)],stdout=out,stderr=subprocess.STDOUT,timeout=600)
+          body=log.read_text(encoding='utf-8',errors='replace')
+          print(body,flush=True)
+          assert run.returncode==0,'Generated backend runtime regression failed'
+          for marker in ('PASS: real desktop-produced backup reimport, digest-bound review, stale rejection and source immutability','PASS: MihonNooir shut down only its own managed Suwayomi server',f'PASS: isolated server port {port} released after shutdown','PASS: synthetic official-created database preserved through patched','PASS: synthetic official-created database preserved through official rollback','PASS: rejected empty upload without restore ticket','PASS: rejected oversized compressed upload without restore ticket','PASS: rejected oversized expanded upload without restore ticket','NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown'):
+              assert marker in body,marker
+          assert body.count('PASS: owned child exited normally through private stdin pipe')==4
+          (evidence/'generated-backend-runtime.json').write_text(json.dumps(dict(candidate_sha256=digest,platform='linux-x64',cycles=1,normal_exits=4,passed=True,note='Synthetic local fixture only. No external extension test, cross-platform acceptance, binary distribution or production trust change.'),indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
