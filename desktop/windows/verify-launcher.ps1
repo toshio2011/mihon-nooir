@@ -135,9 +135,13 @@ function Test-PackagedPersistence([string]$FixtureDataRoot, [bool]$Seed) {
   }
   if ($Seed) {
     @{mangaId=$mid;chapterId=$cid;lastPageRead=1;bookmarked=$true} | ConvertTo-Json | Set-Content -LiteralPath $state
-    Write-Host "PASS: actual packaged managed backend seeded and read back manga=$mid chapter=$cid bookmark=true page=1"
+    $proof = "PASS: actual packaged managed backend seeded and read back manga=$mid chapter=$cid bookmark=true page=1"
+    Set-Content -LiteralPath (Join-Path $FixtureDataRoot 'persistence-seed-proof.txt') -Value $proof
+    Write-Host $proof
   } else {
-    Write-Host "PASS: actual packaged managed backend preserved manga=$mid chapter=$cid bookmark=true page=1 across restart"
+    $proof = "PASS: actual packaged managed backend preserved manga=$mid chapter=$cid bookmark=true page=1 across restart"
+    Set-Content -LiteralPath (Join-Path $FixtureDataRoot 'persistence-restart-proof.txt') -Value $proof
+    Write-Host $proof
   }
 }
 $oldHome = $env:MIHONNOOIR_DATA_DIR
