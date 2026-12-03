@@ -1,0 +1,185 @@
+name: Nooir Hub candidate signing preflight (no signing key)
+on:
+  pull_request:
+    branches: [feature/nooir-hub-native-icon-20261202]
+    paths: ['.github/workflows/nooir-hub-delivery-preflight.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  preflight:
+    if: github.head_ref == 'qa/nooir-hub-delivery-preflight-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Freeze Android source against the successful emulator candidate
+        run: |
+          set -euo pipefail
+          base=fbfbb2885c9a35af1298ee894642bcb0e4179856
+          git merge-base --is-ancestor "$base" HEAD
+          changed=$(git diff --name-only "$base" HEAD)
+          unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/nooir-hub-delivery-preflight\.yml|docs/qa/(nooir-hub-signing\.workflow\.yml|verify-nooir-hub-upgrade\.sh|NOOIR_HUB_DELIVERY_CHECKPOINT\.md))$' || true)
+          test -z "$unexpected"
+          bash -n docs/qa/verify-nooir-hub-upgrade.sh
+          git diff --exit-code "$base" HEAD -- overlay config tools .github/scripts .github/workflows/build-apk.yml .github/workflows/release-apk.yml
+          test "$(cat config/version.txt)" = '1.0.22'
+          test "$(cat desktop/windows-version.txt)" = '1.0.22'
+      - name: Retrieve exact debug artifact and published reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostic official evidence
+          gh api repos/toshio2011/mihon-nooir/actions/runs/46885800816 > evidence/test-run.json
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15606582736 > evidence/debug-artifact.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('evidence/test-run.json'))
+          a=json.load(open('evidence/debug-artifact.json'))
+          frozen='fbfbb2885c9a35af1298ee894642bcb0e4179856'
+          assert r['id']==46885800816 and r['conclusion']=='success' and r['head_sha']==frozen
+          assert a['id']==15606582736 and a['name']=='mihon-nooir-foss-apk' and not a['expired']
+          assert a['workflow_run']['id']==r['id'] and a['workflow_run']['head_sha']==frozen
+          PY
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15606582736/zip > diagnostic.zip
+          printf '%s  %s\n' 64e90282df2ef854a472ff419a090f56381682363be712514d91ef3000b94734 diagnostic.zip | sha256sum -c -
+          unzip -tq diagnostic.zip
+          unzip -q diagnostic.zip -d diagnostic
+          (cd diagnostic && sha256sum -c SHA256SUMS.txt)
+          gh release download v1.0.22 --repo toshio2011/mihon-nooir --pattern app-arm64-v8a-foss.apk --pattern SHA256SUMS.txt --dir official
+          (
+            cd official
+            awk '$2 == "app-arm64-v8a-foss.apk" || $2 == "./app-arm64-v8a-foss.apk" {print}' SHA256SUMS.txt > baseline.sha256
+            test "$(wc -l < baseline.sha256)" -eq 1
+            sha256sum --strict -c baseline.sha256
+          )
+          cp official/baseline.sha256 evidence/official-published.sha256
+          sha256sum official/app-arm64-v8a-foss.apk > evidence/official-apk.sha256
+          cp diagnostic/SHA256SUMS.txt evidence/debug-apk.sha256
+      - name: Compare all five Android variants to published app identity
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          tools_dir=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$tools_dir/apksigner" && test -x "$tools_dir/aapt"
+          inspect() {
+            local apk="$1" out="$2"
+            unzip -tq "$apk"
+            "$tools_dir/apksigner" verify --verbose --print-certs "$apk" > "$out.signer"
+            "$tools_dir/aapt" dump badging "$apk" > "$out.badging"
+            "$tools_dir/aapt" dump permissions "$apk" > "$out.permissions"
+            "$tools_dir/aapt" dump xmltree "$apk" AndroidManifest.xml > "$out.manifest"
+          }
+          inspect official/app-arm64-v8a-foss.apk evidence/official
+          shopt -s nullglob
+          apks=(diagnostic/*-foss.apk)
+          test "${#apks[@]}" -eq 5
+          for apk in "${apks[@]}"; do
+            inspect "$apk" "evidence/$(basename "$apk")"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,json
+          root=Path('evidence')
+          def inspect(prefix, label):
+              s=Path(str(prefix)+'.signer').read_text()
+              b=Path(str(prefix)+'.badging').read_text()
+              p=Path(str(prefix)+'.permissions').read_text()
+              m=Path(str(prefix)+'.manifest').read_text()
+              assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in s
+              ids=set(re.findall(r'(?im)^\s*(?:v2\s+signer|signer\s*#\s*1)\s*:?\s*certificate\s+SHA[-\s]*256\s+digest\s*:\s*([a-f0-9]{64})\s*$',s))
+              assert len(ids)==1, prefix
+              assert "name='dev.nooir.mihontrial.foss'" in b
+              assert "versionCode='1000022'" in b and "versionName='1.0.22'" in b
+              assert f"application-label:'{label}'" in b
+              assert not any(x in m for x in ('ShizukuProvider','ExtensionInstallService','ExtensionInstallActivity'))
+              permissions=set(re.findall(r"uses-permission:\s+name='([^']+)'",p))
+              assert 'android.permission.REQUEST_INSTALL_PACKAGES' in permissions
+              assert not permissions.intersection({'android.permission.REQUEST_DELETE_PACKAGES','android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'})
+              return dict(cert=next(iter(ids)).lower(),debug='CN=Android Debug' in s,permissions=sorted(permissions))
+          stable=inspect(root/'official','MihonNooir')
+          assert not stable['debug']
+          result={}
+          for p in sorted(root.glob('app-*-foss.apk.signer')):
+              name=p.name.removesuffix('.signer')
+              item=inspect(root/name,'Nooir Hub')
+              assert item['debug'] and item['cert']!=stable['cert']
+              item['addedPermissions']=sorted(set(item['permissions'])-set(stable['permissions']))
+              item['removedPermissions']=sorted(set(stable['permissions'])-set(item['permissions']))
+              assert not item['addedPermissions'], (name,item['addedPermissions'])
+              result[name]=item
+          assert len(result)==5
+          assert len({x['cert'] for x in result.values()})==1
+          (root/'preflight.json').write_text(json.dumps(dict(status='DEBUG ONLY — DO NOT INSTALL OVER STABLE',expectedStableSigner=stable['cert'],official=stable,variants=result),indent=2))
+          print('PASS: five Nooir Hub debug variants retain published package/version, no added permissions, stable certificate reference recorded')
+          print('BLOCKED: actual stable-key signing and signed upgrade acceptance still require owner-approved execution')
+          PY
+          # Evidence only. No APK, keystore, signing credentials or publish action.
+      - name: Exercise exact signed-delivery permission gate without signing
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          tools_dir=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$tools_dir/aapt"
+          # Extract the literal Python block from the inactive signing template.
+          # Do not execute any other signing workflow step or access credentials.
+          python3 - <<'PY'
+          from pathlib import Path
+          import textwrap
+          template = Path('docs/qa/nooir-hub-signing.workflow.yml').read_text()
+          section = template.split('      - name: Verify final signed APK permission parity and exact variant set\n')
+          assert len(section) == 2
+          step = section[1].split('      - name:', 1)[0]
+          code = step.split("<<'PY'\n", 1)[1].split('\n          PY\n', 1)[0]
+          script = textwrap.dedent(code)
+          compile(script, 'signed-permission-gate.py', 'exec')
+          Path('signed-permission-gate.py').write_text(script)
+          PY
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          mkdir -p "$scratch/upstream/app/build/outputs/apk/foss"
+          for apk in diagnostic/*.apk; do
+            cp "$apk" "$scratch/upstream/app/build/outputs/apk/foss/"
+          done
+          script="$PWD/signed-permission-gate.py"
+          official="$PWD/official/app-arm64-v8a-foss.apk"
+          evidence="$PWD/evidence"
+          cd "$scratch"
+          python3 "$script" "$tools_dir/aapt" "$official" | tee "$evidence/signed-gate-positive.txt"
+          variants=upstream/app/build/outputs/apk/foss
+          mv "$variants/app-universal-foss.apk" "$scratch/held.apk"
+          if python3 "$script" "$tools_dir/aapt" "$official" > "$evidence/signed-gate-missing.txt" 2>&1; then
+            echo 'FAIL: gate accepted a missing variant' >&2
+            exit 1
+          fi
+          grep -Fq 'Unexpected signed variant set:' "$evidence/signed-gate-missing.txt"
+          mv "$scratch/held.apk" "$variants/app-universal-foss.apk"
+          # A controlled aapt proxy adds a synthetic permission to one APK.
+          # Positive acceptance above uses actual unmodified aapt and APK bytes.
+          cat > "$scratch/aapt-negative" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          "$REAL_AAPT" "$@"
+          if [[ "${3##*/}" == app-universal-foss.apk ]]; then
+            echo "uses-permission: name='dev.nooir.qa.SYNTHETIC_ADDED_PERMISSION'"
+          fi
+          SH
+          chmod +x "$scratch/aapt-negative"
+          if REAL_AAPT="$tools_dir/aapt" python3 "$script" "$scratch/aapt-negative" "$official" > "$evidence/signed-gate-added-permission.txt" 2>&1; then
+            echo 'FAIL: gate accepted a synthetic added permission' >&2
+            exit 1
+          fi
+          grep -Fq 'added permissions:' "$evidence/signed-gate-added-permission.txt"
+          grep -Fq 'dev.nooir.qa.SYNTHETIC_ADDED_PERMISSION' "$evidence/signed-gate-added-permission.txt"
+          echo 'PASS: exact template gate accepts five real debug APKs and rejects missing variant and added permission.'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-hub-delivery-preflight-evidence-only
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
