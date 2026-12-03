@@ -1,8 +1,7 @@
-name: Verify signed Nooir Hub 1.0.22 (runner only)
-# Manual main-only verification, never creates a Release or uploads an APK.
+name: Verify and deliver signed Nooir Hub 1.0.22 private test candidate
+# Manual main-only verification. Never creates a GitHub Release or uploads plaintext APKs.
 # Uses the existing persistent signer after owner approval in android-candidate-signing.
-# Exact frozen source, certificate parity and package-manager upgrade are mandatory.
-# GitHub-hosted disposable runner only. No downloadable candidate is produced.
+# Only password-encrypted ARM64 QA archive uploaded after all upgrade gates pass.
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 170
     steps:
+      - name: Require private archive password and encryption tool before signing
+        shell: bash
+        env:
+          ARCHIVE_PASSWORD: ${{ secrets.NOOIR_QA_ARCHIVE_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [[ ! "$ARCHIVE_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ ]]; then
+            echo 'Set NOOIR_QA_ARCHIVE_PASSWORD to a password-manager-generated 24-128 character alphanumeric URL-safe password in the protected environment.' >&2
+            exit 1
+          fi
+          command -v 7z >/dev/null || command -v 7zz >/dev/null
       - name: Checkout frozen release source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -361,7 +372,51 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash upgrade-contract/docs/qa/verify-nooir-hub-upgrade.sh
 
-      - name: Record successful runner-only verification (no APK attachment)
+      - name: Encrypt and verify ARM64 candidate for private owner download
+        shell: bash
+        env:
+          ARCHIVE_PASSWORD: ${{ secrets.NOOIR_QA_ARCHIVE_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          [[ "$ARCHIVE_PASSWORD" =~ ^[A-Za-z0-9_-]{24,128}$ ]]
+          tool=$(command -v 7z || command -v 7zz)
+          work=$(mktemp -d "$RUNNER_TEMP/nooir-encrypt.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          mkdir -p "$work/input" "$work/verify" "$RUNNER_TEMP/nooir-encrypted-delivery"
+          cp candidate-v1.0.22/app-arm64-v8a-foss.apk "$work/input/"
+          (
+            cd "$work/input"
+            sha256sum app-arm64-v8a-foss.apk > SHA256SUMS.txt
+          )
+          out="$RUNNER_TEMP/nooir-encrypted-delivery/Nooir-Hub-1.0.22-private-test.7z"
+          test ! -e "$out"
+          (
+            cd "$work/input"
+            "$tool" a -t7z -mhe=on -p"$ARCHIVE_PASSWORD" "$out" app-arm64-v8a-foss.apk SHA256SUMS.txt >/dev/null
+          )
+          if "$tool" l -p'INVALID-PASSWORD-FOR-QA' "$out" >/dev/null 2>&1; then
+            echo 'Archive header encryption verification failed' >&2
+            exit 1
+          fi
+          "$tool" t -p"$ARCHIVE_PASSWORD" "$out" >/dev/null
+          "$tool" x -p"$ARCHIVE_PASSWORD" -o"$work/verify" "$out" >/dev/null
+          (cd "$work/verify" && sha256sum -c SHA256SUMS.txt)
+          cmp "$work/input/app-arm64-v8a-foss.apk" "$work/verify/app-arm64-v8a-foss.apk"
+          test "$(find "$RUNNER_TEMP/nooir-encrypted-delivery" -maxdepth 1 -type f | wc -l)" -eq 1
+          echo 'Verified encrypted archive round-trip. Plaintext remains on disposable runner only.'
+
+      - name: Upload only verified encrypted archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nooir-hub-private-encrypted-android-test
+          path: ${{ runner.temp }}/nooir-encrypted-delivery/Nooir-Hub-1.0.22-private-test.7z
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Record successful private-candidate verification
         shell: bash
         run: |
           set -euo pipefail
@@ -369,8 +424,8 @@ jobs:
             echo '### Signed Nooir Hub 1.0.22 verification'
             echo 'All five signed variants passed certificate/identity and permission checks.'
             echo 'Emulator in-place package-manager upgrade passed with retained UID.'
-            echo 'Not a real-library or updater UI acceptance test. No APK uploaded or released.'
-            echo 'Candidate file SHA-256 (diagnostic, not downloadable):'
+            echo 'Not a real-library or updater UI acceptance test. Only the encrypted ARM64 archive was uploaded; no plaintext APK or Release.'
+            echo 'Candidate file SHA-256 (ARM64 archive is encrypted with the owner password):'
             echo '~~~'
             cat candidate-v1.0.22/SHA256SUMS.txt
             echo '~~~'
@@ -382,4 +437,4 @@ jobs:
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/nooir-release.keystore"
-          rm -rf candidate-v1.0.22 upstream/app/build/outputs/apk/foss
+          rm -rf candidate-v1.0.22 upstream/app/build/outputs/apk/foss "$RUNNER_TEMP/nooir-encrypted-delivery"
