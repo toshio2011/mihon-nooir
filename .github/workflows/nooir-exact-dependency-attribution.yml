@@ -1,0 +1,245 @@
+name: Nooir exact desktop dependency attribution review
+on:
+  pull_request:
+    branches: [qa/nooir-hub-delivery-preflight-20261203]
+    paths: ['.github/workflows/nooir-exact-dependency-attribution.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  attribution:
+    if: github.head_ref == 'qa/nooir-exact-dependency-attribution-20261204'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - uses: actions/checkout@v4
+        with:
+          ref: fbfbb2885c9a35af1298ee894642bcb0e4179856
+          path: frozen
+          persist-credentials: false
+      - name: Retrieve verified immutable package inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p review
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15746508472/zip > evidence.zip
+          printf '%s  %s\n' 30212001341eaeb07f485d077edc448dfac899700b82e19f64d326f4e3f90126 evidence.zip | sha256sum -c -
+          python - <<'PY'
+          import json,pathlib,zipfile
+          with zipfile.ZipFile('evidence.zip') as z:
+              assert z.testzip() is None
+              name='exact-package-distribution-inventory.json'
+              assert z.namelist().count(name)==1
+              pathlib.Path('review',name).write_bytes(z.read(name))
+              pathlib.Path('review','rebranded-package-tree-sha256.txt').write_bytes(z.read('rebranded-package-tree-sha256.txt'))
+          PY
+      - name: Resolve frozen Windows runtime classpath and publisher POMs
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = fbfbb2885c9a35af1298ee894642bcb0e4179856
+          cat > frozen/desktop/compose-preview/attribution.init.gradle <<'EOF'
+          import groovy.json.JsonOutput
+          import java.security.MessageDigest
+          import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+          import org.gradle.maven.MavenModule
+          import org.gradle.maven.MavenPomArtifact
+          gradle.projectsEvaluated {
+              def p = gradle.rootProject
+              p.tasks.register('nooirAttributionReview') {
+                  doLast {
+                      def out = new File(System.getenv('NOOIR_ATTRIBUTION_DIR'))
+                      def pomDir = new File(out,'publisher-poms')
+                      pomDir.mkdirs()
+                      def sha = { File f -> MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
+                      def rows = []
+                      p.configurations.runtimeClasspath.incoming.artifacts.artifacts.each { a ->
+                          def id = a.id.componentIdentifier
+                          if (!(id instanceof ModuleComponentIdentifier)) throw new GradleException('Unexpected artifact: '+id.displayName)
+                          rows.add([group:id.group,module:id.module,version:id.version,file:a.file.name,sha256:sha(a.file)])
+                          if (id.group=='org.jetbrains.skiko' && id.module=='skiko-awt-runtime-windows-x64' && id.version=='0.9.4.2') {
+                              def scratch=new File(out.parentFile,'publisher-skiko.jar')
+                              scratch.bytes=a.file.bytes
+                          }
+                      }
+                      def ids = p.configurations.runtimeClasspath.incoming.resolutionResult.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }.unique()
+                      def query = p.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule,MavenPomArtifact).execute()
+                      def poms = []
+                      query.resolvedComponents.each { c ->
+                          def id=c.id
+                          c.getArtifacts(MavenPomArtifact).findAll { it instanceof org.gradle.api.artifacts.result.ResolvedArtifactResult }.each { a ->
+                              def hash=sha(a.file)
+                              def target=new File(pomDir,hash+'.pom')
+                              if (!target.exists()) target.bytes=a.file.bytes
+                              poms.add([group:id.group,module:id.module,version:id.version,sha256:hash,file:target.name])
+                          }
+                      }
+                      new File(out,'resolved-runtime.json').text=JsonOutput.prettyPrint(JsonOutput.toJson(rows))
+                      new File(out,'resolved-poms.json').text=JsonOutput.prettyPrint(JsonOutput.toJson(poms))
+                  }
+              }
+          }
+          EOF
+          export NOOIR_ATTRIBUTION_DIR="$(pwd -W)/review"
+          gradle -p frozen/desktop/compose-preview --init-script attribution.init.gradle --no-daemon --console=plain nooirAttributionReview
+      - name: Map exact shipped bytes to coordinates and direct POM license declarations
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import collections,hashlib,json,pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path('review')
+          read=lambda n:json.loads((root/n).read_text())
+          inv=read('exact-package-distribution-inventory.json')
+          assert len(inv['jars'])==48 and len(inv['notices'])==567
+          bysha=collections.defaultdict(list)
+          for row in read('resolved-runtime.json'): bysha[row['sha256']].append(row)
+          byid=collections.defaultdict(list)
+          for row in read('resolved-poms.json'): byid[(row['group'],row['module'],row['version'])].append(row)
+          rows=[]
+          for jar in inv['jars']:
+              if not jar['path'].startswith('app/'): continue
+              row=dict(jar)
+              if pathlib.PurePosixPath(jar['path']).name.startswith('mihonnooir-compose-preview-'):
+                  row.update(status='local-application',source_commit='fbfbb2885c9a35af1298ee894642bcb0e4179856')
+              else:
+                  matches=bysha[jar['sha256']]
+                  row.update(status='byte-matched' if len(matches)==1 else 'unresolved-or-ambiguous',matches=matches,publisher_metadata=[])
+                  for m in matches:
+                      coordinate=(m['group'],m['module'],m['version'])
+                      for pom in byid[coordinate]:
+                          raw=(root/'publisher-poms'/pom['file']).read_bytes()
+                          assert hashlib.sha256(raw).hexdigest()==pom['sha256']
+                          doc=ET.fromstring(raw)
+                          for e in doc.iter(): e.tag=e.tag.split('}')[-1]
+                          licenses=[dict(name=x.findtext('name'),url=x.findtext('url')) for x in doc.findall('licenses/license')]
+                          parent=doc.find('parent')
+                          row['publisher_metadata'].append(dict(coordinate=coordinate,pom_sha256=pom['sha256'],licenses=licenses,scm_url=doc.findtext('scm/url'),parent={k:parent.findtext(k) for k in ('groupId','artifactId','version')} if parent is not None else None))
+              rows.append(row)
+          counts=collections.Counter(r['status'] for r in rows)
+          assert len(rows)==45 and counts['local-application']==1
+          (root/'attribution-map.json').write_text(json.dumps(dict(status_counts=counts,rows=rows,note='Direct publisher POM declarations only; inherited, shaded and native notices and source obligations remain open. Byte matches are not legal clearance.'),indent=2))
+          print('Attribution status:',dict(counts))
+          for row in rows:
+              if row['status']=='unresolved-or-ambiguous': print('UNRESOLVED:',row['path'])
+          PY
+      - name: Verify Skiko unpacked native files against exact publisher artifact
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          root=pathlib.Path('review')
+          inv=json.loads((root/'exact-package-distribution-inventory.json').read_text())
+          rows=json.loads((root/'resolved-runtime.json').read_text())
+          tree={}
+          for line in (root/'rebranded-package-tree-sha256.txt').read_text(encoding='utf-8-sig').splitlines():
+              path,sha=line.rsplit(' ',1)
+              assert path not in tree
+              tree[path]=sha
+          source=pathlib.Path('publisher-skiko.jar')
+          source_sha=hashlib.sha256(source.read_bytes()).hexdigest()
+          expected=[r for r in rows if r['group']=='org.jetbrains.skiko' and r['module']=='skiko-awt-runtime-windows-x64' and r['version']=='0.9.4.2']
+          assert len(expected)==1 and expected[0]['sha256']==source_sha
+          assert source_sha=='fc6b476a4f46659f95390f4c65ad547ecafb6c10c177e0a45d5f6d1db12203ec'
+          original=[r for r in inv['jars'] if r['path'].startswith('app/skiko-awt-runtime-windows-x64-0.9.4.2-')]
+          assert len(original)==1 and original[0]['sha256']=='397d3a892fd52a27babca78148932b28290bc302bcd46e4add609887a0cb4dd1'
+          extracted={}
+          remaining=[]
+          with zipfile.ZipFile(source) as z:
+              assert z.testzip() is None
+              assert len(set(z.namelist()))==len(z.namelist())
+              # Compose v1.8.2 AbstractJPackageTask.unpackSkikoForCurrentOS
+              # checks entry name minus .sha256 against the Windows native files.
+              for entry in z.infolist():
+                  if entry.filename.removesuffix('.sha256') in ('skiko-windows-x64.dll','icudtl.dat'):
+                      data=z.read(entry)
+                      digest=hashlib.sha256(data).hexdigest()
+                      path='app/'+pathlib.PurePosixPath(entry.filename).name
+                      assert tree[path]==digest,(path,tree[path],digest)
+                      extracted[path]=dict(sha256=digest,bytes=len(data))
+                  elif not entry.is_dir():
+                      remaining.append(dict(name=entry.filename,sha256=hashlib.sha256(z.read(entry)).hexdigest(),bytes=entry.file_size))
+          assert {'app/skiko-windows-x64.dll','app/skiko-windows-x64.dll.sha256'}<=set(extracted)
+          report=dict(publisher_sha256=source_sha,packaged_jar=original[0],native_files_exact_match=extracted,expected_remaining_members=remaining,compose_source='https://github.com/JetBrains/compose-multiplatform/blob/v1.8.2/gradle-plugins/compose/src/main/kotlin/org/jetbrains/compose/desktop/application/tasks/AbstractJPackageTask.kt',compose_source_blob='d1935673dbd10ab02b48868d5ca95c33e6374704',note='Native file bytes matched against original runner-only package tree. Compose extracts DLL and sidecar and rewrites remaining JAR. The transformed JAR itself was not retained and its member content is not independently verified by this check; native/shaded licensing remains open.')
+          (root/'skiko-native-provenance.json').write_text(json.dumps(report,indent=2))
+          print('PASS: exact shipped Skiko native files match publisher:',len(extracted))
+          PY
+      - name: Resolve seven missing direct license declarations through exact parent POMs
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,re,urllib.request,urllib.error,xml.etree.ElementTree as ET
+          root=pathlib.Path('review')
+          parent_dir=root/'publisher-parent-poms'
+          parent_dir.mkdir()
+          mapping=json.loads((root/'attribution-map.json').read_text())
+          cache={}
+          def get_parent(c):
+              if c in cache: return cache[c]
+              group,artifact,version=c
+              assert all(re.fullmatch(r'[A-Za-z0-9_.-]+',x) and x not in ('.','..') for x in c),c
+              assert all(re.fullmatch(r'[A-Za-z0-9_-]+',x) for x in group.split('.'))
+              url='https://repo.maven.apache.org/maven2/'+group.replace('.','/')+'/'+artifact+'/'+version+'/'+artifact+'-'+version+'.pom'
+              req=urllib.request.Request(url,headers={'User-Agent':'Nooir-license-review/1'})
+              with urllib.request.urlopen(req,timeout=45) as response:
+                  raw=response.read(2*1024*1024+1)
+              assert len(raw)<=2*1024*1024
+              sha=hashlib.sha256(raw).hexdigest()
+              (parent_dir/(sha+'.pom')).write_bytes(raw)
+              doc=ET.fromstring(raw)
+              for node in doc.iter(): node.tag=node.tag.split('}')[-1]
+              parent=doc.find('parent')
+              inherited=tuple(parent.findtext(k) for k in ('groupId','artifactId','version')) if parent is not None else None
+              actual=(doc.findtext('groupId') or (inherited or (None,None,None))[0],doc.findtext('artifactId'),doc.findtext('version') or (inherited or (None,None,None))[2])
+              assert actual==c,(c,actual)
+              result=dict(coordinate=c,url=url,sha256=sha,licenses=[dict(name=x.findtext('name'),url=x.findtext('url')) for x in doc.findall('licenses/license')],parent=inherited)
+              cache[c]=result
+              return result
+          rows=[]
+          for row in mapping['rows']:
+              if row['status']!='byte-matched' or any(p['licenses'] for p in row['publisher_metadata']): continue
+              record=dict(path=row['path'],status='unresolved',chains=[])
+              for p in row['publisher_metadata']:
+                  parent=p['parent']
+                  chain=[]
+                  seen=set()
+                  try:
+                      while parent and len(chain)<8:
+                          c=tuple(parent[k] for k in ('groupId','artifactId','version')) if isinstance(parent,dict) else tuple(parent)
+                          assert c not in seen,c
+                          seen.add(c)
+                          data=get_parent(c)
+                          chain.append(data)
+                          if data['licenses']:
+                              record['status']='parent-declaration-found'
+                              break
+                          parent=data['parent']
+                  except (AssertionError,TypeError,urllib.error.URLError,ET.ParseError) as exc:
+                      record['error']=str(exc)
+                  record['chains'].append(chain)
+              rows.append(record)
+          assert len(rows)==7,len(rows)
+          (root/'inherited-license-declarations.json').write_text(json.dumps(dict(rows=rows,note='Exact publisher parent POM declarations; not a complete Maven effective model or final redistribution clearance. Profiles, placeholders, shaded dependencies, copyright texts and native components need review.'),indent=2))
+          print('Inherited license declarations:',sum(r['status']=='parent-declaration-found' for r in rows),'of',len(rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-exact-dependency-attribution-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 14
