@@ -921,7 +921,7 @@ jobs:
           assert body.count('PASS: owned child exited normally through private stdin pipe')==4
           (evidence/'generated-backend-runtime.json').write_text(json.dumps(dict(candidate_sha256=digest,platform=os.environ['NOOIR_QA_PLATFORM'],cycles=1,normal_exits=4,passed=True,note='Synthetic local fixture only. Independently rebuilt runner-local binary, not a byte-identical cross-platform package claim. No external extension test, binary distribution or production trust change.'),indent=2))
           PY
-      - name: Verify actual external legacy extension JAR installation and source execution
+      - name: Verify actual external legacy extension JAR and Linux APK installation and source execution
         shell: bash
         run: |
           set -euo pipefail
@@ -991,9 +991,47 @@ jobs:
           with zipfile.ZipFile(fixture) as z:
               assert z.testzip() is None
               assert set(z.namelist())=={'AndroidManifest.xml','dev/nooir/qa/extension/LegacyFixture.class'}
+          # Exercise real Android APK ingestion and dex2jar on Linux first.
+          # No stable signing credentials or third-party APKs are used.
+          fixtures=[('jar',fixture)]
+          if os.environ['NOOIR_QA_PLATFORM']=='linux-x64':
+              sdk=pathlib.Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+              tools=[p for p in (sdk/'build-tools').iterdir() if all((p/n).is_file() for n in ('aapt2','d8','apksigner'))]
+              assert tools,'No installed Android build tools'
+              tools=sorted(tools,key=lambda p:tuple(int(x) for x in p.name.split('-')[0].split('.') if x.isdigit()))[-1]
+              platforms=[p/'android.jar' for p in (sdk/'platforms').iterdir() if (p/'android.jar').is_file() and p.name.removeprefix('android-').isdigit()]
+              assert platforms,'No installed Android platform'
+              platform=max(platforms,key=lambda p:int(p.parent.name.removeprefix('android-')))
+              manifest_file=work/'AndroidManifest.xml'
+              manifest_file.write_text(manifest.replace('<uses-feature','<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/><uses-feature',1),encoding='utf-8')
+              raw=work/'unsigned-fixture.apk'
+              subprocess.run([str(tools/'aapt2'),'link','-I',str(platform),'--manifest',str(manifest_file),'-o',str(raw)],check=True)
+              dex=work/'dex'
+              dex.mkdir()
+              subprocess.run([str(tools/'d8'),'--min-api','23','--no-desugaring','--lib',str(platform),'--output',str(dex),str(classes/'dev/nooir/qa/extension/LegacyFixture.class')],check=True)
+              assert (dex/'classes.dex').read_bytes().startswith(b'dex\n')
+              with zipfile.ZipFile(raw,'a',compression=zipfile.ZIP_DEFLATED) as apk:
+                  assert 'classes.dex' not in apk.namelist()
+                  apk.write(dex/'classes.dex','classes.dex')
+              key=work/'ephemeral-fixture.p12'
+              keytool=java.with_name('keytool')
+              subprocess.run([str(keytool),'-genkeypair','-keystore',str(key),'-storetype','PKCS12','-storepass','nooir-fixture-only','-keypass','nooir-fixture-only','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','2','-dname','CN=Nooir synthetic fixture only'],check=True)
+              apk=work/'nooir-legacy-fixture-1.4.1.apk'
+              try:
+                  subprocess.run([str(tools/'apksigner'),'sign','--ks',str(key),'--ks-pass','pass:nooir-fixture-only','--key-pass','pass:nooir-fixture-only','--ks-key-alias','fixture','--v1-signing-enabled','true','--v2-signing-enabled','true','--out',str(apk),str(raw)],check=True)
+                  subprocess.run([str(tools/'apksigner'),'verify','--verbose',str(apk)],check=True)
+              finally:
+                  key.unlink(missing_ok=True)
+              with zipfile.ZipFile(apk) as z:
+                  assert z.testzip() is None
+                  assert z.read('AndroidManifest.xml')[:2]==b'\x03\x00'
+                  assert z.read('classes.dex')==(dex/'classes.dex').read_bytes()
+              fixtures.append(('apk',apk))
+              (evidence/'synthetic-apk-build.json').write_text(json.dumps(dict(sha256=digest(apk),sdk_platform=platform.parent.name,build_tools=tools.name,fixture_only=True),indent=2))
           results=[]
-          for phase,jar in [('official',official),('generated',candidate)]:
-              data=work/phase
+          for kind,fixture in fixtures:
+            for phase,jar in [('official',official),('generated',candidate)]:
+              data=work/(kind+'-'+phase)
               data.mkdir()
               with socket.socket() as probe:
                   probe.bind(('127.0.0.1',0))
@@ -1007,7 +1045,7 @@ jobs:
                   return result['data']
               def query(q):
                   return request(json.dumps({'query':q}).encode())
-              log=evidence/f'legacy-extension-{phase}.log'
+              log=evidence/f'legacy-extension-{kind}-{phase}.log'
               with log.open('wb') as out:
                   proc=subprocess.Popen([str(java),'-Djava.awt.headless=true',f'-Dsuwayomi.tachidesk.config.server.rootDir={data}',f'-Dsuwayomi.tachidesk.config.server.port={port}','-Dsuwayomi.tachidesk.config.server.ip=127.0.0.1','-Dsuwayomi.tachidesk.config.server.systemTrayEnabled=false','-Dsuwayomi.tachidesk.config.server.initialOpenInBrowserEnabled=false','-cp',os.pathsep.join([str(jar),str(harness)]),'NooirManagedQaLauncher',str(jar)],cwd=data,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT)
                   try:
@@ -1043,8 +1081,8 @@ jobs:
                       cid=int(chapters[0]['id'])
                       pages=query(f'mutation {{fetchChapterPages(input:{{chapterId:{cid}}}){{pages chapter{{id pageCount}}}}}}')['fetchChapterPages']
                       assert len(pages['pages'])==2 and pages['chapter']['pageCount']==2,pages
-                      results.append(dict(phase=phase,source_id=sid,manga_count=1,chapter_count=1,page_locations=2))
-                      print('PASS: actual external legacy 1.4 fixture JAR installed, source search, chapter and page manifest executed:',phase,flush=True)
+                      results.append(dict(format=kind,phase=phase,source_id=sid,manga_count=1,chapter_count=1,page_locations=2))
+                      print('PASS: actual external legacy 1.4 fixture installed, source search, chapter and page manifest executed:',kind,phase,flush=True)
                   finally:
                       proc.stdin.close()
                       try:
@@ -1055,8 +1093,8 @@ jobs:
                           raise AssertionError('Forced shutdown is a failure')
                   assert proc.returncode==0,proc.returncode
               assert 'NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown' in log.read_text(encoding='utf-8',errors='replace')
-          assert len(results)==2 and results[0]['source_id']==results[1]['source_id']
-          (evidence/'legacy-extension-contract.json').write_text(json.dumps(dict(fixture_sha256=digest(fixture),compiled_against='official v2.4.2366',results=results,note='Original synthetic JAR fixture using legacy Rx API. No third-party extension APK, dex conversion, real website, image fetch or universal compatibility claim.'),indent=2))
+          assert len(results)==2*len(fixtures) and len({x['source_id'] for x in results})==1
+          (evidence/'legacy-extension-contract.json').write_text(json.dumps(dict(fixture_sha256={kind:digest(p) for kind,p in fixtures},compiled_against='official v2.4.2366',results=results,note='Original synthetic legacy Rx fixture JAR on Windows and Linux, plus real signed synthetic APK/dex ingestion on Linux. No external publisher extensions, real website, image fetch or universal compatibility claim.'),indent=2))
           PY
       - uses: actions/checkout@v4
         if: runner.os == 'Windows'
