@@ -692,6 +692,22 @@ jobs:
           mkdir -p experiment/classes
           find experiment/compile-source -type f -name '*.java' | LC_ALL=C sort > experiment/java-sources.txt
           test "$(wc -l < experiment/java-sources.txt)" -gt 1000
+          python - <<'PY'
+          import hashlib,json,pathlib
+          base=pathlib.Path('experiment/compile-source')
+          ev=pathlib.Path('evidence')
+          originals=json.loads((ev/'generated-source-inventory.json').read_text())
+          normalization=json.loads((ev/'compile-normalization.json').read_text())
+          expected={x['path'] for x in originals}-set(normalization['excluded_java_platform_sources'])
+          files=sorted(base.rglob('*.java'))
+          actual={p.relative_to(base).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          assert set(actual)==expected,(len(expected),len(actual),sorted(expected-set(actual))[:20],sorted(set(actual)-expected)[:20])
+          listed={pathlib.Path(p).relative_to(base).as_posix() for p in pathlib.Path('experiment/java-sources.txt').read_text().splitlines()}
+          assert listed==expected
+          assert len(actual)>1000
+          (ev/'normalized-java-input-manifest.json').write_text(json.dumps(actual,sort_keys=True,indent=2))
+          print('PASS: exact normalized javac source input manifest:',len(actual),'files')
+          PY
           javac -version 2>&1 | tee evidence/javac-version.txt
           set +e
           javac --release 21 -encoding UTF-8 -proc:none -Xmaxerrs 300 -Xmaxwarns 50 -classpath experiment/classes -sourcepath experiment/compile-source -d experiment/classes @experiment/java-sources.txt > evidence/javac.log 2>&1
@@ -1335,20 +1351,31 @@ jobs:
           for name in ('api.txt','settings.gradle','build.gradle'):
               shutil.copyfile(pathlib.Path('experiment')/name,generated/name)
           assert hashlib.sha256((generated/'api.txt').read_bytes()).hexdigest()=='6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418'
-          files=sorted(pathlib.Path('experiment/compile-source').rglob('*.java'))
-          assert len(files)>3000
-          with (generated/'normalized-java-source.tar.gz').open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|') as archive:
+          base=pathlib.Path('experiment/compile-source')
+          files=sorted(base.rglob('*.java'))
+          compile_manifest=json.loads((ev/'normalized-java-input-manifest.json').read_text())
+          assert {p.relative_to(base).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in files}==compile_manifest
+          generated_archive=generated/'normalized-java-source.tar.gz'
+          with generated_archive.open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|') as archive:
               for p in files:
-                  name=p.relative_to('experiment/compile-source').as_posix()
+                  name=p.relative_to(base).as_posix()
                   data=p.read_bytes()
                   member=tarfile.TarInfo(name)
                   member.size=len(data)
                   member.mode=0o644
                   archive.addfile(member,io.BytesIO(data))
+          seen_generated={}
+          with tarfile.open(generated_archive,'r:gz') as archive:
+              for member in archive:
+                  assert member.isfile() and member.name not in seen_generated and member.name in compile_manifest
+                  with archive.extractfile(member) as stream:
+                      seen_generated[member.name]=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert seen_generated==compile_manifest
+          print('PASS: source archive matches every normalized javac input byte:',len(seen_generated))
           shutil.copyfile(root/'LICENSE',review/'UPSTREAM-MPL-2.0.txt')
           shutil.copyfile('recipe/.github/workflows/final-backend-distribution-evidence.yml',review/'build-and-verification-recipe.yml')
           shutil.copyfile('recipe/desktop/backend-repair/apply_final_verified_patch.py',review/'apply_final_verified_patch.py')
-          for name in ('generator-dependencies.txt','generated-source-inventory.json','compiled-class-inventory.json','backend-compile-input.json','startup-order-experiment.json','startup-order-experiment.patch','server-build-provenance.json','generated-backend-runtime.json','legacy-extension-contract.json'):
+          for name in ('generator-dependencies.txt','generated-source-inventory.json','compile-normalization.json','normalized-java-input-manifest.json','compiled-class-inventory.json','backend-compile-input.json','startup-order-experiment.json','startup-order-experiment.patch','server-build-provenance.json','generated-backend-runtime.json','legacy-extension-contract.json'):
               shutil.copyfile(ev/name,review/name)
           provenance=json.loads((review/'server-build-provenance.json').read_text())
           runtime=json.loads((review/'generated-backend-runtime.json').read_text())
