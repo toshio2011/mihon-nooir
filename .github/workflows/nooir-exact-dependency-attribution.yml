@@ -47,6 +47,7 @@ jobs:
               name='exact-package-distribution-inventory.json'
               assert z.namelist().count(name)==1
               pathlib.Path('review',name).write_bytes(z.read(name))
+              pathlib.Path('review','rebranded-package-tree-sha256.txt').write_bytes(z.read('rebranded-package-tree-sha256.txt'))
           PY
       - name: Resolve frozen Windows runtime classpath and publisher POMs
         run: |
@@ -71,6 +72,10 @@ jobs:
                           def id = a.id.componentIdentifier
                           if (!(id instanceof ModuleComponentIdentifier)) throw new GradleException('Unexpected artifact: '+id.displayName)
                           rows.add([group:id.group,module:id.module,version:id.version,file:a.file.name,sha256:sha(a.file)])
+                          if (id.group=='org.jetbrains.skiko' && id.module=='skiko-awt-runtime-windows-x64' && id.version=='0.9.4.2') {
+                              def scratch=new File(out.parentFile,'publisher-skiko.jar')
+                              scratch.bytes=a.file.bytes
+                          }
                       }
                       def ids = p.configurations.runtimeClasspath.incoming.resolutionResult.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }.unique()
                       def query = p.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule,MavenPomArtifact).execute()
@@ -131,6 +136,47 @@ jobs:
           print('Attribution status:',dict(counts))
           for row in rows:
               if row['status']=='unresolved-or-ambiguous': print('UNRESOLVED:',row['path'])
+          PY
+      - name: Verify Skiko unpacked native files against exact publisher artifact
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          root=pathlib.Path('review')
+          inv=json.loads((root/'exact-package-distribution-inventory.json').read_text())
+          rows=json.loads((root/'resolved-runtime.json').read_text())
+          tree={}
+          for line in (root/'rebranded-package-tree-sha256.txt').read_text(encoding='utf-8-sig').splitlines():
+              path,sha=line.rsplit(' ',1)
+              assert path not in tree
+              tree[path]=sha
+          source=pathlib.Path('publisher-skiko.jar')
+          source_sha=hashlib.sha256(source.read_bytes()).hexdigest()
+          expected=[r for r in rows if r['group']=='org.jetbrains.skiko' and r['module']=='skiko-awt-runtime-windows-x64' and r['version']=='0.9.4.2']
+          assert len(expected)==1 and expected[0]['sha256']==source_sha
+          assert source_sha=='fc6b476a4f46659f95390f4c65ad547ecafb6c10c177e0a45d5f6d1db12203ec'
+          original=[r for r in inv['jars'] if r['path'].startswith('app/skiko-awt-runtime-windows-x64-0.9.4.2-')]
+          assert len(original)==1 and original[0]['sha256']=='397d3a892fd52a27babca78148932b28290bc302bcd46e4add609887a0cb4dd1'
+          extracted={}
+          remaining=[]
+          with zipfile.ZipFile(source) as z:
+              assert z.testzip() is None
+              assert len(set(z.namelist()))==len(z.namelist())
+              # Compose v1.8.2 AbstractJPackageTask.unpackSkikoForCurrentOS
+              # checks entry name minus .sha256 against the Windows native files.
+              for entry in z.infolist():
+                  if entry.name.removesuffix('.sha256') in ('skiko-windows-x64.dll','icudtl.dat'):
+                      data=z.read(entry)
+                      digest=hashlib.sha256(data).hexdigest()
+                      path='app/'+pathlib.PurePosixPath(entry.name).name
+                      assert tree[path]==digest,(path,tree[path],digest)
+                      extracted[path]=dict(sha256=digest,bytes=len(data))
+                  elif not entry.is_dir():
+                      remaining.append(dict(name=entry.name,sha256=hashlib.sha256(z.read(entry)).hexdigest(),bytes=entry.file_size))
+          assert {'app/skiko-windows-x64.dll','app/skiko-windows-x64.dll.sha256'}<=set(extracted)
+          report=dict(publisher_sha256=source_sha,packaged_jar=original[0],native_files_exact_match=extracted,expected_remaining_members=remaining,compose_source='https://github.com/JetBrains/compose-multiplatform/blob/v1.8.2/gradle-plugins/compose/src/main/kotlin/org/jetbrains/compose/desktop/application/tasks/AbstractJPackageTask.kt',compose_source_blob='d1935673dbd10ab02b48868d5ca95c33e6374704',note='Native file bytes matched against original runner-only package tree. Compose extracts DLL and sidecar and rewrites remaining JAR. The transformed JAR itself was not retained and its member content is not independently verified by this check; native/shaded licensing remains open.')
+          (root/'skiko-native-provenance.json').write_text(json.dumps(report,indent=2))
+          print('PASS: exact shipped Skiko native files match publisher:',len(extracted))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
