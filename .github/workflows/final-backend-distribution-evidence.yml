@@ -921,6 +921,143 @@ jobs:
           assert body.count('PASS: owned child exited normally through private stdin pipe')==4
           (evidence/'generated-backend-runtime.json').write_text(json.dumps(dict(candidate_sha256=digest,platform=os.environ['NOOIR_QA_PLATFORM'],cycles=1,normal_exits=4,passed=True,note='Synthetic local fixture only. Independently rebuilt runner-local binary, not a byte-identical cross-platform package claim. No external extension test, binary distribution or production trust change.'),indent=2))
           PY
+      - name: Verify actual external legacy extension JAR installation and source execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,pathlib,socket,subprocess,tempfile,time,urllib.request,uuid,zipfile
+          root=pathlib.Path('runtime-inputs').resolve()
+          evidence=pathlib.Path('evidence').resolve()
+          official=root/'official'/'Suwayomi-Server-v2.4.2366.jar'
+          candidate=root/'candidate'/'Suwayomi-Server-v2.4.2366.jar'
+          harness=root/'harness'/'managed-launcher.jar'
+          java=pathlib.Path(os.environ['JAVA_HOME'])/'bin'/('java.exe' if os.name=='nt' else 'java')
+          javac=java.with_name('javac.exe' if os.name=='nt' else 'javac')
+          def digest(p):
+              with p.open('rb') as stream:
+                  return hashlib.file_digest(stream,'sha256').hexdigest()
+          assert digest(official)=='af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd'
+          assert digest(candidate)==json.loads((evidence/'generated-backend-runtime.json').read_text())['candidate_sha256']
+          work=root/'extension-fixture'
+          work.mkdir()
+          src=work/'LegacyFixture.java'
+          src.write_text(r'''
+          package dev.nooir.qa.extension;
+          import eu.kanade.tachiyomi.source.online.HttpSource;
+          import eu.kanade.tachiyomi.source.model.*;
+          import rx.Observable;
+          import java.util.*;
+          // Original synthetic extension, no external website or content.
+          public final class LegacyFixture extends HttpSource {
+              public String getName(){ return "Nooir Legacy Contract"; }
+              public String getLang(){ return "en"; }
+              public String getBaseUrl(){ return "http://127.0.0.1:1"; }
+              public boolean getSupportsLatest(){ return true; }
+              private SManga item(){
+                  SManga m=SManga.Companion.create();
+                  m.setTitle("Nooir Original Fixture");
+                  m.setUrl("/original-fixture");
+                  m.setAuthor("Nooir QA");
+                  m.setInitialized(true);
+                  return m;
+              }
+              private MangasPage listing(){ return new MangasPage(Collections.singletonList(item()),false); }
+              public Observable<MangasPage> fetchPopularManga(int page){ return Observable.just(listing()); }
+              public Observable<MangasPage> fetchLatestUpdates(int page){ return Observable.just(listing()); }
+              public Observable<MangasPage> fetchSearchManga(int page,String query,FilterList filters){ return Observable.just(listing()); }
+              public Observable<SManga> fetchMangaDetails(SManga manga){ return Observable.just(item()); }
+              public Observable<List<SChapter>> fetchChapterList(SManga manga){
+                  SChapter c=SChapter.Companion.create();
+                  c.setName("Original Chapter 1");
+                  c.setUrl("/original-fixture/chapter-1");
+                  c.setChapter_number(1f);
+                  return Observable.just(Collections.singletonList(c));
+              }
+              public Observable<List<Page>> fetchPageList(SChapter chapter){
+                  return Observable.just(Arrays.asList(new Page(0,"","http://127.0.0.1:1/page0.png",null),new Page(1,"","http://127.0.0.1:1/page1.png",null)));
+              }
+          }
+          ''',encoding='utf-8')
+          classes=work/'classes'
+          classes.mkdir()
+          subprocess.run([str(javac),'--release','8','-encoding','UTF-8','-cp',str(official),'-d',str(classes),str(src)],check=True)
+          fixture=work/'nooir-legacy-fixture-1.4.1.jar'
+          manifest="""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.nooir.qa.extension" android:versionCode="1" android:versionName="1.4.1"><uses-feature android:name="tachiyomi.extension"/><application android:label="Tachiyomi: Nooir Legacy Contract"><meta-data android:name="tachiyomi.extension.class" android:value=".LegacyFixture"/><meta-data android:name="tachiyomi.extension.nsfw" android:value="0"/></application></manifest>"""
+          with zipfile.ZipFile(fixture,'w',compression=zipfile.ZIP_DEFLATED) as z:
+              z.writestr('AndroidManifest.xml',manifest)
+              for p in classes.rglob('*.class'):
+                  z.write(p,p.relative_to(classes).as_posix())
+          with zipfile.ZipFile(fixture) as z:
+              assert z.testzip() is None
+              assert set(z.namelist())=={'AndroidManifest.xml','dev/nooir/qa/extension/LegacyFixture.class'}
+          results=[]
+          for phase,jar in [('official',official),('generated',candidate)]:
+              data=work/phase
+              data.mkdir()
+              with socket.socket() as probe:
+                  probe.bind(('127.0.0.1',0))
+                  port=probe.getsockname()[1]
+              endpoint=f'http://127.0.0.1:{port}/api/graphql'
+              def request(payload,content_type='application/json'):
+                  req=urllib.request.Request(endpoint,data=payload,headers={'Content-Type':content_type},method='POST')
+                  with urllib.request.urlopen(req,timeout=90) as response:
+                      result=json.load(response)
+                  assert not result.get('errors'),result
+                  return result['data']
+              def query(q):
+                  return request(json.dumps({'query':q}).encode())
+              log=evidence/f'legacy-extension-{phase}.log'
+              with log.open('wb') as out:
+                  proc=subprocess.Popen([str(java),'-Djava.awt.headless=true',f'-Dsuwayomi.tachidesk.config.server.rootDir={data}',f'-Dsuwayomi.tachidesk.config.server.port={port}','-Dsuwayomi.tachidesk.config.server.ip=127.0.0.1','-Dsuwayomi.tachidesk.config.server.systemTrayEnabled=false','-Dsuwayomi.tachidesk.config.server.initialOpenInBrowserEnabled=false','-cp',os.pathsep.join([str(jar),str(harness)]),'NooirManagedQaLauncher',str(jar)],cwd=data,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT)
+                  try:
+                      source_query='{ sources(first:100,offset:0){nodes{id name}} }'
+                      deadline=time.monotonic()+150
+                      while True:
+                          assert proc.poll() is None,'Owned server exited'
+                          try:
+                              sources=query(source_query)['sources']['nodes']
+                              break
+                          except (OSError,AssertionError):
+                              if time.monotonic()>deadline: raise
+                              time.sleep(1)
+                      assert any(str(x['id'])=='0' for x in sources)
+                      assert all(x['name']!='Nooir Legacy Contract' for x in sources)
+                      boundary='nooir-'+uuid.uuid4().hex
+                      mutation='mutation($file: Upload!){installExternalExtension(input:{extensionFile:$file}){extension{pkgName isInstalled versionName}}}'
+                      parts=[('operations',json.dumps({'query':mutation,'variables':{'file':None}}).encode()),('map',b'{"0":["variables.file"]}')]
+                      payload=b''.join((f'--{boundary}\r\nContent-Disposition: form-data; name="{n}"\r\n\r\n'.encode()+v+b'\r\n') for n,v in parts)
+                      payload+=f'--{boundary}\r\nContent-Disposition: form-data; name="0"; filename="{fixture.name}"\r\nContent-Type: application/java-archive\r\n\r\n'.encode()+fixture.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
+                      ext=request(payload,'multipart/form-data; boundary='+boundary)['installExternalExtension']['extension']
+                      assert ext=={'pkgName':'dev.nooir.qa.extension','isInstalled':True,'versionName':'1.4.1'},ext
+                      found=[x for x in query(source_query)['sources']['nodes'] if x['name']=='Nooir Legacy Contract']
+                      assert len(found)==1,found
+                      sid=str(found[0]['id'])
+                      assert sid!='0'
+                      mangas=query('mutation {fetchSourceManga(input:{source:"'+sid+'",type:SEARCH,page:1,query:"Original"}){mangas{id title author} hasNextPage}}')['fetchSourceManga']['mangas']
+                      assert len(mangas)==1 and mangas[0]['title']=='Nooir Original Fixture',mangas
+                      mid=int(mangas[0]['id'])
+                      query(f'mutation {{fetchMangaAndChapters(input:{{id:{mid},fetchManga:true,fetchChapters:true}}){{manga{{id}}}}}}')
+                      chapters=query(f'{{manga(id:{mid}){{chapters{{nodes{{id name}}}}}}}}')['manga']['chapters']['nodes']
+                      assert len(chapters)==1 and chapters[0]['name']=='Original Chapter 1',chapters
+                      cid=int(chapters[0]['id'])
+                      pages=query(f'mutation {{fetchChapterPages(input:{{chapterId:{cid}}}){{pages chapter{{id pageCount}}}}}}')['fetchChapterPages']
+                      assert len(pages['pages'])==2 and pages['chapter']['pageCount']==2,pages
+                      results.append(dict(phase=phase,source_id=sid,manga_count=1,chapter_count=1,page_locations=2))
+                      print('PASS: actual external legacy 1.4 fixture JAR installed, source search, chapter and page manifest executed:',phase,flush=True)
+                  finally:
+                      proc.stdin.close()
+                      try:
+                          proc.wait(timeout=60)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+                          raise AssertionError('Forced shutdown is a failure')
+                  assert proc.returncode==0,proc.returncode
+              assert 'NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown' in log.read_text(encoding='utf-8',errors='replace')
+          assert len(results)==2 and results[0]['source_id']==results[1]['source_id']
+          (evidence/'legacy-extension-contract.json').write_text(json.dumps(dict(fixture_sha256=digest(fixture),compiled_against='official v2.4.2366',results=results,note='Original synthetic JAR fixture using legacy Rx API. No third-party extension APK, dex conversion, real website, image fetch or universal compatibility claim.'),indent=2))
+          PY
       - uses: actions/checkout@v4
         if: runner.os == 'Windows'
         with:
