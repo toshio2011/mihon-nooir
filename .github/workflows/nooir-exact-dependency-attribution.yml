@@ -1,0 +1,141 @@
+name: Nooir exact desktop dependency attribution review
+on:
+  pull_request:
+    branches: [qa/nooir-hub-delivery-preflight-20261203]
+    paths: ['.github/workflows/nooir-exact-dependency-attribution.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  attribution:
+    if: github.head_ref == 'qa/nooir-exact-dependency-attribution-20261204'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - uses: actions/checkout@v4
+        with:
+          ref: fbfbb2885c9a35af1298ee894642bcb0e4179856
+          path: frozen
+          persist-credentials: false
+      - name: Retrieve verified immutable package inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p review
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15746508472/zip > evidence.zip
+          printf '%s  %s\n' 30212001341eaeb07f485d077edc448dfac899700b82e19f64d326f4e3f90126 evidence.zip | sha256sum -c -
+          python - <<'PY'
+          import json,pathlib,zipfile
+          with zipfile.ZipFile('evidence.zip') as z:
+              assert z.testzip() is None
+              name='exact-package-distribution-inventory.json'
+              assert z.namelist().count(name)==1
+              pathlib.Path('review',name).write_bytes(z.read(name))
+          PY
+      - name: Resolve frozen Windows runtime classpath and publisher POMs
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = fbfbb2885c9a35af1298ee894642bcb0e4179856
+          cat > frozen/desktop/compose-preview/attribution.init.gradle <<'EOF'
+          import groovy.json.JsonOutput
+          import java.security.MessageDigest
+          import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+          import org.gradle.maven.MavenModule
+          import org.gradle.maven.MavenPomArtifact
+          gradle.projectsEvaluated {
+              def p = gradle.rootProject
+              p.tasks.register('nooirAttributionReview') {
+                  doLast {
+                      def out = new File(System.getenv('NOOIR_ATTRIBUTION_DIR'))
+                      def pomDir = new File(out,'publisher-poms')
+                      pomDir.mkdirs()
+                      def sha = { File f -> MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
+                      def rows = []
+                      p.configurations.runtimeClasspath.incoming.artifacts.artifacts.each { a ->
+                          def id = a.id.componentIdentifier
+                          if (!(id instanceof ModuleComponentIdentifier)) throw new GradleException('Unexpected artifact: '+id.displayName)
+                          rows.add([group:id.group,module:id.module,version:id.version,file:a.file.name,sha256:sha(a.file)])
+                      }
+                      def ids = p.configurations.runtimeClasspath.incoming.resolutionResult.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }.unique()
+                      def query = p.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule,MavenPomArtifact).execute()
+                      def poms = []
+                      query.resolvedComponents.each { c ->
+                          def id=c.id
+                          c.getArtifacts(MavenPomArtifact).findAll { it instanceof org.gradle.api.artifacts.result.ResolvedArtifactResult }.each { a ->
+                              def hash=sha(a.file)
+                              def target=new File(pomDir,hash+'.pom')
+                              if (!target.exists()) target.bytes=a.file.bytes
+                              poms.add([group:id.group,module:id.module,version:id.version,sha256:hash,file:target.name])
+                          }
+                      }
+                      new File(out,'resolved-runtime.json').text=JsonOutput.prettyPrint(JsonOutput.toJson(rows))
+                      new File(out,'resolved-poms.json').text=JsonOutput.prettyPrint(JsonOutput.toJson(poms))
+                  }
+              }
+          }
+          EOF
+          export NOOIR_ATTRIBUTION_DIR="$(pwd -W)/review"
+          gradle -p frozen/desktop/compose-preview --init-script attribution.init.gradle --no-daemon --console=plain nooirAttributionReview
+      - name: Map exact shipped bytes to coordinates and direct POM license declarations
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import collections,hashlib,json,pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path('review')
+          read=lambda n:json.loads((root/n).read_text())
+          inv=read('exact-package-distribution-inventory.json')
+          assert len(inv['jars'])==48 and len(inv['notices'])==567
+          bysha=collections.defaultdict(list)
+          for row in read('resolved-runtime.json'): bysha[row['sha256']].append(row)
+          byid=collections.defaultdict(list)
+          for row in read('resolved-poms.json'): byid[(row['group'],row['module'],row['version'])].append(row)
+          rows=[]
+          for jar in inv['jars']:
+              if not jar['path'].startswith('app/'): continue
+              row=dict(jar)
+              if pathlib.PurePosixPath(jar['path']).name.startswith('mihonnooir-compose-preview-'):
+                  row.update(status='local-application',source_commit='fbfbb2885c9a35af1298ee894642bcb0e4179856')
+              else:
+                  matches=bysha[jar['sha256']]
+                  row.update(status='byte-matched' if len(matches)==1 else 'unresolved-or-ambiguous',matches=matches,publisher_metadata=[])
+                  for m in matches:
+                      coordinate=(m['group'],m['module'],m['version'])
+                      for pom in byid[coordinate]:
+                          raw=(root/'publisher-poms'/pom['file']).read_bytes()
+                          assert hashlib.sha256(raw).hexdigest()==pom['sha256']
+                          doc=ET.fromstring(raw)
+                          for e in doc.iter(): e.tag=e.tag.split('}')[-1]
+                          licenses=[dict(name=x.findtext('name'),url=x.findtext('url')) for x in doc.findall('licenses/license')]
+                          parent=doc.find('parent')
+                          row['publisher_metadata'].append(dict(coordinate=coordinate,pom_sha256=pom['sha256'],licenses=licenses,scm_url=doc.findtext('scm/url'),parent={k:parent.findtext(k) for k in ('groupId','artifactId','version')} if parent is not None else None))
+              rows.append(row)
+          counts=collections.Counter(r['status'] for r in rows)
+          assert len(rows)==45 and counts['local-application']==1
+          (root/'attribution-map.json').write_text(json.dumps(dict(status_counts=counts,rows=rows,note='Direct publisher POM declarations only; inherited, shaded and native notices and source obligations remain open. Byte matches are not legal clearance.'),indent=2))
+          print('Attribution status:',dict(counts))
+          for row in rows:
+              if row['status']=='unresolved-or-ambiguous': print('UNRESOLVED:',row['path'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-exact-dependency-attribution-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 14
