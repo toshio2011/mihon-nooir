@@ -1204,6 +1204,277 @@ jobs:
           }
           $staged = @(Get-TreeIdentity $image)
           if ($staged.Count -lt 100) { throw 'Incomplete package' }
+          # Capture exact package identity and raw legal text in evidence only.
+          # No runnable archives, SDK binaries or private credentials uploaded.
+          $staged | Set-Content -LiteralPath "$proof/rebranded-package-tree-sha256.txt" -Encoding utf8
+          $env:NOOIR_INVENTORY_IMAGE = $image
+          $env:NOOIR_INVENTORY_PROOF = $proof
+          try {
+          @'
+          import collections,hashlib,json,os,pathlib,re,zipfile
+          root=pathlib.Path(os.environ['NOOIR_INVENTORY_IMAGE'])
+          out=pathlib.Path(os.environ['NOOIR_INVENTORY_PROOF'])
+          legal=out/'exact-package-legal-text'
+          legal.mkdir()
+          def digest(p):
+              with p.open('rb') as f:
+                  return hashlib.file_digest(f,'sha256').hexdigest()
+          def is_notice(n):
+              parts=pathlib.PurePosixPath(n).parts
+              base=parts[-1].upper()
+              return any(p.lower()=='legal' for p in parts[:-1]) or bool(re.match(r'^(LICENSE|LICENCE|NOTICE|COPYING|COPYRIGHT|ASSEMBLY_EXCEPTION|ADDITIONAL_LICENSE|THIRD[-_ ]?PARTY)(?:[._ -]|$)',base))
+          def preserve(data):
+              sha=hashlib.sha256(data).hexdigest()
+              dest=legal/(sha+'.txt')
+              if dest.exists():
+                  assert dest.read_bytes()==data
+              else:
+                  dest.write_bytes(data)
+              return sha
+          records=[]
+          jars=[]
+          runtime={}
+          for kind in ('runtime','backend-java'):
+              base=root/kind
+              release=base/'release'
+              assert release.is_file(),kind
+              raw=release.read_bytes()
+              props=dict(re.findall(r'^([A-Z_]+)="([^"\r\n]*)"          $scratch = Join-Path $env:RUNNER_TEMP ('nooir-rebrand-qa-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $zip = Join-Path $scratch 'INTERNAL-QA-NOT-FOR-DISTRIBUTION.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($image,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+          $image = Join-Path $scratch 'extracted'
+          Expand-Archive -LiteralPath $zip -DestinationPath $image
+          if (Compare-Object -ReferenceObject $staged -DifferenceObject @(Get-TreeIdentity $image) -CaseSensitive) { throw 'Extracted package differs from staged tree' }
+          $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+          @{"archiveSha256"=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant();"files"=$staged.Count;"backendSha256"=$expected;"distributable"=$false} | ConvertTo-Json | Set-Content -LiteralPath "$proof/rebranded-archive.json"
+          Push-Location rebrand
+          try {
+            # No executable or candidate ZIP survives artifact upload. The remaining
+            # test runs from this extracted image, not the staging directory.
+            if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
+            if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
+            $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
+            $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            'NOOIR_ISOLATED_BACKEND_QA_V1' | Set-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa')
+            $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
+            'existing cache must remain untouched' | Set-Content -LiteralPath $marker
+            $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+            $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+            New-Item -ItemType Directory -Path $proof -Force | Out-Null
+            try {
+              $title = 'Nooir Hub · 1.0.22-preview · Compose experiment'
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup 2>&1 | Tee-Object -FilePath $proof/cancel-setup.log
+              Copy-Item -LiteralPath (Join-Path $qa 'setup-focus.log') -Destination $proof/cancel-focus.log
+              if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup unexpectedly populated cache' }
+              # The fixture lives only inside this newly allocated runner data root.
+              Add-Type -AssemblyName System.Drawing
+              foreach ($chapter in 1..2) {
+                $folder = Join-Path $qa ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+                New-Item -ItemType Directory -Path $folder -Force | Out-Null
+                foreach ($page in 1..2) {
+                  $bitmap = [System.Drawing.Bitmap]::new(64,96)
+                  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                  try {
+                    $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+                    $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+                  } finally { $graphics.Dispose(); $bitmap.Dispose() }
+                }
+              }
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence 2>&1 | Tee-Object -FilePath $proof/first-setup.log
+              if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence 2>&1 | Tee-Object -FilePath $proof/launcher.log
+              if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
+              if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
+              $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
+              if (!(Test-Path -LiteralPath $serverLog)) { throw 'Missing owned backend log' }
+              $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
+              $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
+              if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
+              # Write-Host is not guaranteed to traverse Tee-Object as file output.
+              # The actual probe writes these files only after all identity/flag checks.
+              $seedProof = Join-Path $qa 'persistence-seed-proof.txt'
+              $restartProof = Join-Path $qa 'persistence-restart-proof.txt'
+              if (!(Test-Path -LiteralPath $seedProof) -or !(Test-Path -LiteralPath $restartProof)) { throw 'Missing verified persistence proof' }
+              $seedState = Get-Content -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Raw | ConvertFrom-Json
+              $expectedSeed = "PASS: actual packaged managed backend seeded and read back manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1"
+              $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
+              if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
+              Copy-Item -LiteralPath $seedProof,$restartProof -Destination $proof/
+              Copy-Item -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Destination $proof/persistence.json
+              'PASS: two actual packaged managed children exited normally through private parent pipes' | Tee-Object -FilePath $proof/graceful-result.txt
+              'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content $proof/result.txt
+            } finally {
+              Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+              $focusLog = Join-Path $qa 'setup-focus.log'
+              if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination $proof/setup-focus.log }
+              $log = Join-Path $qa 'managed-suwayomi/server-output.log'
+              if (Test-Path -LiteralPath $log) {
+                Get-Content -LiteralPath $log -Tail 160 | Set-Content $proof/server.log
+                Get-Content -LiteralPath $log -Tail 80 | Write-Host
+              }
+            }
+          } finally { Pop-Location }
+      - name: Prepare matching source-only review archive for the tested generated backend
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import gzip,hashlib,io,json,os,pathlib,shutil,subprocess,tarfile
+          root=pathlib.Path('upstream')
+          ev=pathlib.Path('evidence')
+          review=pathlib.Path('generated-source-review')
+          review.mkdir()
+          git=lambda *args:subprocess.check_output(['git','-C',str(root),*args])
+          paths=['AndroidCompat/build.gradle.kts','server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt','server/src/main/kotlin/suwayomi/tachidesk/Main.kt']
+          assert git('rev-parse','HEAD').decode().strip()=='40bc5da57820324ed0ae724cbbc020cc4673b594'
+          assert set(git('diff','--name-only').decode().splitlines())==set(paths)
+          subprocess.run(['git','-C',str(root),'diff','--check'],check=True)
+          (review/'tested-source.patch').write_bytes(git('diff','--full-index','--binary'))
+          for name in paths:
+              target=review/'modified-source'/name
+              target.parent.mkdir(parents=True,exist_ok=True)
+              target.write_bytes((root/name).read_bytes())
+          subprocess.run(['git','-C',str(root),'add','--',*paths],check=True)
+          tree=git('write-tree').decode().strip()
+          assert not git('diff','--name-only').strip()
+          source=review/'Suwayomi-Server-generated-repair-source.tar.gz'
+          expected={}
+          with source.open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|',format=tarfile.PAX_FORMAT) as archive:
+              for record in git('ls-tree','-r','-z',tree).split(b'\0'):
+                  if not record: continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,oid=meta.split()
+                  name=name.decode('utf-8')
+                  assert kind==b'blob' and mode in (b'100644',b'100755',b'120000')
+                  assert all(part not in ('','.','..') for part in name.split('/'))
+                  data=git('cat-file','blob',oid.decode())
+                  assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==oid.decode()
+                  expected[name]=dict(mode=mode.decode(),git_blob=oid.decode(),sha256=hashlib.sha256(data).hexdigest())
+                  member=tarfile.TarInfo('Suwayomi-Server-generated-repair/'+name)
+                  member.mode=0o755 if mode==b'100755' else 0o644
+                  if mode==b'120000':
+                      member.type=tarfile.SYMTYPE
+                      member.linkname=data.decode()
+                      member.mode=0o777
+                      archive.addfile(member)
+                  else:
+                      member.size=len(data)
+                      archive.addfile(member,io.BytesIO(data))
+          seen=set()
+          with tarfile.open(source,'r:gz') as archive:
+              for member in archive:
+                  name=member.name.removeprefix('Suwayomi-Server-generated-repair/')
+                  assert name in expected and name not in seen
+                  record=expected[name]
+                  if record['mode']=='120000':
+                      assert member.issym()
+                      data=member.linkname.encode()
+                  else:
+                      assert member.isfile()
+                      assert bool(member.mode&0o111)==(record['mode']=='100755')
+                      with archive.extractfile(member) as stream: data=stream.read()
+                  assert hashlib.sha256(data).hexdigest()==record['sha256']
+                  seen.add(name)
+          assert seen==set(expected)
+          (review/'tracked-source-manifest.json').write_text(json.dumps(dict(tree=tree,files=expected),sort_keys=True,indent=2))
+          # Keep the actual source input and compile tree, not any SDK JAR,
+          # compiler binaries, class files or executable server.
+          generated=review/'generated-android-input'
+          generated.mkdir()
+          for name in ('api.txt','settings.gradle','build.gradle'):
+              shutil.copyfile(pathlib.Path('experiment')/name,generated/name)
+          assert hashlib.sha256((generated/'api.txt').read_bytes()).hexdigest()=='6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418'
+          base=pathlib.Path('experiment/compile-source')
+          files=sorted(base.rglob('*.java'))
+          compile_manifest=json.loads((ev/'normalized-java-input-manifest.json').read_text())
+          assert {p.relative_to(base).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in files}==compile_manifest
+          generated_archive=generated/'normalized-java-source.tar.gz'
+          with generated_archive.open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|') as archive:
+              for p in files:
+                  name=p.relative_to(base).as_posix()
+                  data=p.read_bytes()
+                  member=tarfile.TarInfo(name)
+                  member.size=len(data)
+                  member.mode=0o644
+                  archive.addfile(member,io.BytesIO(data))
+          seen_generated={}
+          with tarfile.open(generated_archive,'r:gz') as archive:
+              for member in archive:
+                  assert member.isfile() and member.name not in seen_generated and member.name in compile_manifest
+                  with archive.extractfile(member) as stream:
+                      seen_generated[member.name]=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert seen_generated==compile_manifest
+          print('PASS: source archive matches every normalized javac input byte:',len(seen_generated))
+          shutil.copyfile(root/'LICENSE',review/'UPSTREAM-MPL-2.0.txt')
+          shutil.copyfile('recipe/.github/workflows/final-backend-distribution-evidence.yml',review/'build-and-verification-recipe.yml')
+          shutil.copyfile('recipe/desktop/backend-repair/apply_final_verified_patch.py',review/'apply_final_verified_patch.py')
+          for name in ('generator-dependencies.txt','generated-source-inventory.json','compile-normalization.json','normalized-java-input-manifest.json','compiled-class-inventory.json','backend-compile-input.json','startup-order-experiment.json','startup-order-experiment.patch','server-build-provenance.json','generated-backend-runtime.json','legacy-extension-contract.json'):
+              shutil.copyfile(ev/name,review/name)
+          provenance=json.loads((review/'server-build-provenance.json').read_text())
+          runtime=json.loads((review/'generated-backend-runtime.json').read_text())
+          assert provenance['normalized_server_sha256']==runtime['candidate_sha256']
+          (review/'REVIEW-ONLY.txt').write_text('Source review only. Three modified upstream files, exact tracked tree, pinned API signature, normalized Java sources, recipe and tested JAR identity. No executable package. Third-party dependency source, generated declaration licensing and Java runtime obligations remain separate. Not redistribution clearance.\n')
+          entries=sorted(p for p in review.rglob('*') if p.is_file())
+          assert not any(p.suffix in ('.jar','.class','.apk','.exe','.dll') for p in entries)
+          (review/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(review).as_posix()+'\n' for p in entries))
+          print('PASS: exact tested three-file modified source tree and generated compile-source review archive:',len(expected),'tracked files;',len(files),'generated Java files')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-backend-corresponding-source-review-${{ matrix.platform }}
+          path: generated-source-review/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
+,raw.decode('utf-8'),re.M))
+              assert props.get('JAVA_VERSION'),kind
+              jvm=base/'bin/server/jvm.dll'
+              assert jvm.is_file()
+              runtime[kind]=dict(release=props,release_sha256=preserve(raw),jvm_sha256=digest(jvm),java_exe=(base/'bin/java.exe').is_file())
+          assert runtime['backend-java']['java_exe']
+          for p in sorted(root.rglob('*')):
+              if not p.is_file(): continue
+              rel=p.relative_to(root).as_posix()
+              if is_notice(rel):
+                  assert p.stat().st_size<=8*1024*1024,rel
+                  records.append(dict(container=rel,member=None,bytes=p.stat().st_size,sha256=preserve(p.read_bytes())))
+              if p.suffix.lower()!='.jar': continue
+              with zipfile.ZipFile(p) as z:
+                  counts=collections.Counter()
+                  names=[]
+                  for i in z.infolist():
+                      if i.is_dir(): continue
+                      counts[i.filename]+=1
+                      if not is_notice(i.filename): continue
+                      # Read by ZipInfo, preserving differing same-name notices.
+                      # Strict ZIP overlap and CRC validation remains enabled.
+                      assert i.file_size<=8*1024*1024,(rel,i.filename)
+                      data=z.read(i)
+                      assert len(data)==i.file_size
+                      records.append(dict(container=rel,member=i.filename,occurrence=counts[i.filename],bytes=len(data),sha256=preserve(data)))
+                      names.append(i.filename)
+                  jars.append(dict(path=rel,sha256=digest(p),notice_entries=len(names),duplicate_notice_names={n:c for n,c in collections.Counter(names).items() if c>1}))
+          assert jars and records
+          assert any(x['path']=='backend-repair/Suwayomi-Server-v2.4.2366.jar' and x['notice_entries']>0 for x in jars)
+          for kind in runtime:
+              assert any(x['container'].startswith(kind+'/') for x in records),kind
+          report=dict(runtime=runtime,jars=jars,notices=records,unique_notice_and_release_blobs=len(list(legal.glob('*.txt'))),note='Exact disposable package notices and metadata. Raw files preserved by hash, including duplicate names. Inventory does not establish complete dependency or legal clearance. No executable uploaded.')
+          (out/'exact-package-distribution-inventory.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+          print('PASS: exact integrated package inventory:',len(jars),'JARs;',len(records),'notice entries;',report['unique_notice_and_release_blobs'],'unique text blobs')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Exact package legal inventory failed' }
+          } finally {
+            Remove-Item Env:NOOIR_INVENTORY_IMAGE -ErrorAction SilentlyContinue
+            Remove-Item Env:NOOIR_INVENTORY_PROOF -ErrorAction SilentlyContinue
+          }
           $scratch = Join-Path $env:RUNNER_TEMP ('nooir-rebrand-qa-' + [guid]::NewGuid().ToString())
           New-Item -ItemType Directory -Path $scratch | Out-Null
           $zip = Join-Path $scratch 'INTERNAL-QA-NOT-FOR-DISTRIBUTION.zip'
