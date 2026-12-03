@@ -1266,6 +1266,105 @@ jobs:
               }
             }
           } finally { Pop-Location }
+      - name: Prepare matching source-only review archive for the tested generated backend
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import gzip,hashlib,io,json,os,pathlib,shutil,subprocess,tarfile
+          root=pathlib.Path('upstream')
+          ev=pathlib.Path('evidence')
+          review=pathlib.Path('generated-source-review')
+          review.mkdir()
+          git=lambda *args:subprocess.check_output(['git','-C',str(root),*args])
+          paths=['AndroidCompat/build.gradle.kts','server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt','server/src/main/kotlin/suwayomi/tachidesk/Main.kt']
+          assert git('rev-parse','HEAD').decode().strip()=='40bc5da57820324ed0ae724cbbc020cc4673b594'
+          assert set(git('diff','--name-only').decode().splitlines())==set(paths)
+          subprocess.run(['git','-C',str(root),'diff','--check'],check=True)
+          (review/'tested-source.patch').write_bytes(git('diff','--full-index','--binary'))
+          for name in paths:
+              target=review/'modified-source'/name
+              target.parent.mkdir(parents=True,exist_ok=True)
+              target.write_bytes((root/name).read_bytes())
+          subprocess.run(['git','-C',str(root),'add','--',*paths],check=True)
+          tree=git('write-tree').decode().strip()
+          assert not git('diff','--name-only').strip()
+          source=review/'Suwayomi-Server-generated-repair-source.tar.gz'
+          expected={}
+          with source.open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|',format=tarfile.PAX_FORMAT) as archive:
+              for record in git('ls-tree','-r','-z',tree).split(b'\0'):
+                  if not record: continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,oid=meta.split()
+                  name=name.decode('utf-8')
+                  assert kind==b'blob' and mode in (b'100644',b'100755',b'120000')
+                  assert all(part not in ('','.','..') for part in name.split('/'))
+                  data=git('cat-file','blob',oid.decode())
+                  assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==oid.decode()
+                  expected[name]=dict(mode=mode.decode(),git_blob=oid.decode(),sha256=hashlib.sha256(data).hexdigest())
+                  member=tarfile.TarInfo('Suwayomi-Server-generated-repair/'+name)
+                  member.mode=0o755 if mode==b'100755' else 0o644
+                  if mode==b'120000':
+                      member.type=tarfile.SYMTYPE
+                      member.linkname=data.decode()
+                      member.mode=0o777
+                      archive.addfile(member)
+                  else:
+                      member.size=len(data)
+                      archive.addfile(member,io.BytesIO(data))
+          seen=set()
+          with tarfile.open(source,'r:gz') as archive:
+              for member in archive:
+                  name=member.name.removeprefix('Suwayomi-Server-generated-repair/')
+                  assert name in expected and name not in seen
+                  record=expected[name]
+                  if record['mode']=='120000':
+                      assert member.issym()
+                      data=member.linkname.encode()
+                  else:
+                      assert member.isfile()
+                      assert bool(member.mode&0o111)==(record['mode']=='100755')
+                      with archive.extractfile(member) as stream: data=stream.read()
+                  assert hashlib.sha256(data).hexdigest()==record['sha256']
+                  seen.add(name)
+          assert seen==set(expected)
+          (review/'tracked-source-manifest.json').write_text(json.dumps(dict(tree=tree,files=expected),sort_keys=True,indent=2))
+          # Keep the actual source input and compile tree, not any SDK JAR,
+          # compiler binaries, class files or executable server.
+          generated=review/'generated-android-input'
+          generated.mkdir()
+          for name in ('api.txt','settings.gradle','build.gradle'):
+              shutil.copyfile(pathlib.Path('experiment')/name,generated/name)
+          assert hashlib.sha256((generated/'api.txt').read_bytes()).hexdigest()=='6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418'
+          files=sorted(pathlib.Path('experiment/compile-source').rglob('*.java'))
+          assert len(files)>3000
+          with (generated/'normalized-java-source.tar.gz').open('wb') as stream,gzip.GzipFile(filename='',fileobj=stream,mode='wb',mtime=0) as compressed,tarfile.open(fileobj=compressed,mode='w|') as archive:
+              for p in files:
+                  name=p.relative_to('experiment/compile-source').as_posix()
+                  data=p.read_bytes()
+                  member=tarfile.TarInfo(name)
+                  member.size=len(data)
+                  member.mode=0o644
+                  archive.addfile(member,io.BytesIO(data))
+          shutil.copyfile(root/'LICENSE',review/'UPSTREAM-MPL-2.0.txt')
+          shutil.copyfile('recipe/.github/workflows/final-backend-distribution-evidence.yml',review/'build-and-verification-recipe.yml')
+          shutil.copyfile('recipe/desktop/backend-repair/apply_final_verified_patch.py',review/'apply_final_verified_patch.py')
+          for name in ('generator-dependencies.txt','generated-source-inventory.json','compiled-class-inventory.json','backend-compile-input.json','startup-order-experiment.json','startup-order-experiment.patch','server-build-provenance.json','generated-backend-runtime.json','legacy-extension-contract.json'):
+              shutil.copyfile(ev/name,review/name)
+          provenance=json.loads((review/'server-build-provenance.json').read_text())
+          runtime=json.loads((review/'generated-backend-runtime.json').read_text())
+          assert provenance['normalized_server_sha256']==runtime['candidate_sha256']
+          (review/'REVIEW-ONLY.txt').write_text('Source review only. Three modified upstream files, exact tracked tree, pinned API signature, normalized Java sources, recipe and tested JAR identity. No executable package. Third-party dependency source, generated declaration licensing and Java runtime obligations remain separate. Not redistribution clearance.\n')
+          entries=sorted(p for p in review.rglob('*') if p.is_file())
+          assert not any(p.suffix in ('.jar','.class','.apk','.exe','.dll') for p in entries)
+          (review/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(review).as_posix()+'\n' for p in entries))
+          print('PASS: exact tested three-file modified source tree and generated compile-source review archive:',len(expected),'tracked files;',len(files),'generated Java files')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-backend-corresponding-source-review-${{ matrix.platform }}
+          path: generated-source-review/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
