@@ -552,7 +552,7 @@ jobs:
             platform: windows-x64
             artifact_name: source-stub-generator-experiment-windows-metadata-only
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -921,6 +921,139 @@ jobs:
           assert body.count('PASS: owned child exited normally through private stdin pipe')==4
           (evidence/'generated-backend-runtime.json').write_text(json.dumps(dict(candidate_sha256=digest,platform=os.environ['NOOIR_QA_PLATFORM'],cycles=1,normal_exits=4,passed=True,note='Synthetic local fixture only. Independently rebuilt runner-local binary, not a byte-identical cross-platform package claim. No external extension test, binary distribution or production trust change.'),indent=2))
           PY
+      - uses: actions/checkout@v4
+        if: runner.os == 'Windows'
+        with:
+          ref: fbfbb2885c9a35af1298ee894642bcb0e4179856
+          path: rebrand
+          persist-credentials: false
+      - name: Build disposable rebranded Windows application with exact tested QA backend digest
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('rebrand')
+          assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='fbfbb2885c9a35af1298ee894642bcb0e4179856'
+          assert not subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip()
+          candidate=pathlib.Path('runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar')
+          with candidate.open('rb') as stream:
+              digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          evidence=json.loads(pathlib.Path('evidence/generated-backend-runtime.json').read_text())
+          assert evidence['passed'] and evidence['platform']=='windows-x64' and evidence['candidate_sha256']==digest
+          target=root/'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
+          original=target.read_bytes()
+          anchor=b'private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"'
+          assert original.count(anchor)==1
+          target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"'))
+          assert subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).strip()=='desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
+          pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='fbfbb2885c9a35af1298ee894642bcb0e4179856',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
+          PY
+          gradle -p rebrand/desktop/compose-preview createDistributable --no-daemon --stacktrace
+      - name: Stage extract and launch runner-only Nooir Hub package with generated backend
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proof = (Resolve-Path evidence).Path
+          $expected = (Get-Content -LiteralPath "$proof/rebranded-qa-backend-pin.json" -Raw | ConvertFrom-Json).backend_sha256
+          $jar = (Resolve-Path 'runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar').Path
+          if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Runtime-tested backend digest mismatch' }
+          $image = (Resolve-Path 'rebrand/desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview').Path
+          if (!(Test-Path "$image/MihonNooir-Compose-Preview.exe")) { throw 'Missing rebranded launcher' }
+          if (Test-Path "$image/backend-repair") { throw 'Unexpected preexisting backend' }
+          Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+          New-Item -ItemType Directory -Path "$image/backend-repair" | Out-Null
+          Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+          Copy-Item -LiteralPath "$proof/server-build-provenance.json","$proof/generated-backend-runtime.json" -Destination "$image/backend-repair"
+          function Get-TreeIdentity([string]$RootPath) {
+            $absolute = (Resolve-Path -LiteralPath $RootPath).Path
+            @(Get-ChildItem -LiteralPath $absolute -Recurse -Force -File | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($absolute, $_.FullName).Replace('\','/')
+              "$rel $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+            } | Sort-Object -CaseSensitive)
+          }
+          $staged = @(Get-TreeIdentity $image)
+          if ($staged.Count -lt 100) { throw 'Incomplete package' }
+          $scratch = Join-Path $env:RUNNER_TEMP ('nooir-rebrand-qa-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $zip = Join-Path $scratch 'INTERNAL-QA-NOT-FOR-DISTRIBUTION.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($image,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+          $image = Join-Path $scratch 'extracted'
+          Expand-Archive -LiteralPath $zip -DestinationPath $image
+          if (Compare-Object -ReferenceObject $staged -DifferenceObject @(Get-TreeIdentity $image) -CaseSensitive) { throw 'Extracted package differs from staged tree' }
+          $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+          @{"archiveSha256"=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant();"files"=$staged.Count;"backendSha256"=$expected;"distributable"=$false} | ConvertTo-Json | Set-Content -LiteralPath "$proof/rebranded-archive.json"
+          Push-Location rebrand
+          try {
+            # No executable or candidate ZIP survives artifact upload. The remaining
+            # test runs from this extracted image, not the staging directory.
+            if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
+            if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
+            $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
+            $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            'NOOIR_ISOLATED_BACKEND_QA_V1' | Set-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa')
+            $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
+            'existing cache must remain untouched' | Set-Content -LiteralPath $marker
+            $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+            $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+            New-Item -ItemType Directory -Path $proof -Force | Out-Null
+            try {
+              $title = 'Nooir Hub · 1.0.22-preview · Compose experiment'
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup 2>&1 | Tee-Object -FilePath $proof/cancel-setup.log
+              Copy-Item -LiteralPath (Join-Path $qa 'setup-focus.log') -Destination $proof/cancel-focus.log
+              if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup unexpectedly populated cache' }
+              # The fixture lives only inside this newly allocated runner data root.
+              Add-Type -AssemblyName System.Drawing
+              foreach ($chapter in 1..2) {
+                $folder = Join-Path $qa ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+                New-Item -ItemType Directory -Path $folder -Force | Out-Null
+                foreach ($page in 1..2) {
+                  $bitmap = [System.Drawing.Bitmap]::new(64,96)
+                  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                  try {
+                    $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+                    $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+                  } finally { $graphics.Dispose(); $bitmap.Dispose() }
+                }
+              }
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence 2>&1 | Tee-Object -FilePath $proof/first-setup.log
+              if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fresh setup installed wrong bytes' }
+              & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence 2>&1 | Tee-Object -FilePath $proof/launcher.log
+              if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
+              if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
+              $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
+              if (!(Test-Path -LiteralPath $serverLog)) { throw 'Missing owned backend log' }
+              $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
+              $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
+              if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
+              # Write-Host is not guaranteed to traverse Tee-Object as file output.
+              # The actual probe writes these files only after all identity/flag checks.
+              $seedProof = Join-Path $qa 'persistence-seed-proof.txt'
+              $restartProof = Join-Path $qa 'persistence-restart-proof.txt'
+              if (!(Test-Path -LiteralPath $seedProof) -or !(Test-Path -LiteralPath $restartProof)) { throw 'Missing verified persistence proof' }
+              $seedState = Get-Content -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Raw | ConvertFrom-Json
+              $expectedSeed = "PASS: actual packaged managed backend seeded and read back manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1"
+              $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
+              if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
+              Copy-Item -LiteralPath $seedProof,$restartProof -Destination $proof/
+              Copy-Item -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Destination $proof/persistence.json
+              'PASS: two actual packaged managed children exited normally through private parent pipes' | Tee-Object -FilePath $proof/graceful-result.txt
+              'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content $proof/result.txt
+            } finally {
+              Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+              $focusLog = Join-Path $qa 'setup-focus.log'
+              if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination $proof/setup-focus.log }
+              $log = Join-Path $qa 'managed-suwayomi/server-output.log'
+              if (Test-Path -LiteralPath $log) {
+                Get-Content -LiteralPath $log -Tail 160 | Set-Content $proof/server.log
+                Get-Content -LiteralPath $log -Tail 80 | Write-Host
+              }
+            }
+          } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
