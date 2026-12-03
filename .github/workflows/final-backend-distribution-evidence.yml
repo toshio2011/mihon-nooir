@@ -739,6 +739,26 @@ jobs:
           gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > prior-inventory.zip
           printf '%s  %s\n' 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac prior-inventory.zip | sha256sum -c -
           python recipe/desktop/backend-repair/apply_final_verified_patch.py upstream
+          # Separate experimental startup ordering fix, NOT part of the prior
+          # two-file bounded upload repair or its original approved digest.
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('upstream')
+          name='server/src/main/kotlin/suwayomi/tachidesk/Main.kt'
+          path=root/name
+          original=path.read_bytes()
+          git=lambda *args:subprocess.check_output(['git','-C',str(root),*args],text=True)
+          assert git('hash-object',name).strip()=='13f9f36bf64cb99dc6688234b3fd0dcc079facde'
+          before=b'    // Trigger graphql schema generation as early as possible, takes multiple seconds, delaying the javalin startup otherwise\n    GraphQLSchemaProvider.init()\n    applicationSetup()\n'
+          after=b'    applicationSetup()\n    // GraphQL reflects database table metadata that depends on registered ServerConfig.\n    GraphQLSchemaProvider.init()\n'
+          assert original.count(before)==1
+          path.write_bytes(original.replace(before,after))
+          assert set(git('diff','--name-only').splitlines())=={name,'AndroidCompat/build.gradle.kts','server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/BackupMutation.kt'}
+          subprocess.run(['git','-C',str(root),'diff','--check'],check=True)
+          evidence=pathlib.Path('evidence')
+          (evidence/'startup-order-experiment.patch').write_text(git('diff','--full-index','--',name),encoding='utf-8',newline='\n')
+          (evidence/'startup-order-experiment.json').write_text(json.dumps(dict(upstream='40bc5da57820324ed0ae724cbbc020cc4673b594',path=name,old_blob='13f9f36bf64cb99dc6688234b3fd0dcc079facde',new_blob=git('hash-object',name).strip(),old_sha256=hashlib.sha256(original).hexdigest(),new_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),note='New isolated startup-order experiment: register configuration and initialize application before starting GraphQL schema reflection. Requires fresh runtime/package acceptance and updated corresponding-source review.'),indent=2))
+          PY
           mkdir -p upstream/AndroidCompat/lib
           python - <<'PY'
           import hashlib,json,pathlib,zipfile
