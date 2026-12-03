@@ -165,18 +165,76 @@ jobs:
               # Compose v1.8.2 AbstractJPackageTask.unpackSkikoForCurrentOS
               # checks entry name minus .sha256 against the Windows native files.
               for entry in z.infolist():
-                  if entry.name.removesuffix('.sha256') in ('skiko-windows-x64.dll','icudtl.dat'):
+                  if entry.filename.removesuffix('.sha256') in ('skiko-windows-x64.dll','icudtl.dat'):
                       data=z.read(entry)
                       digest=hashlib.sha256(data).hexdigest()
-                      path='app/'+pathlib.PurePosixPath(entry.name).name
+                      path='app/'+pathlib.PurePosixPath(entry.filename).name
                       assert tree[path]==digest,(path,tree[path],digest)
                       extracted[path]=dict(sha256=digest,bytes=len(data))
                   elif not entry.is_dir():
-                      remaining.append(dict(name=entry.name,sha256=hashlib.sha256(z.read(entry)).hexdigest(),bytes=entry.file_size))
+                      remaining.append(dict(name=entry.filename,sha256=hashlib.sha256(z.read(entry)).hexdigest(),bytes=entry.file_size))
           assert {'app/skiko-windows-x64.dll','app/skiko-windows-x64.dll.sha256'}<=set(extracted)
           report=dict(publisher_sha256=source_sha,packaged_jar=original[0],native_files_exact_match=extracted,expected_remaining_members=remaining,compose_source='https://github.com/JetBrains/compose-multiplatform/blob/v1.8.2/gradle-plugins/compose/src/main/kotlin/org/jetbrains/compose/desktop/application/tasks/AbstractJPackageTask.kt',compose_source_blob='d1935673dbd10ab02b48868d5ca95c33e6374704',note='Native file bytes matched against original runner-only package tree. Compose extracts DLL and sidecar and rewrites remaining JAR. The transformed JAR itself was not retained and its member content is not independently verified by this check; native/shaded licensing remains open.')
           (root/'skiko-native-provenance.json').write_text(json.dumps(report,indent=2))
           print('PASS: exact shipped Skiko native files match publisher:',len(extracted))
+          PY
+      - name: Resolve seven missing direct license declarations through exact parent POMs
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,pathlib,re,urllib.request,urllib.error,xml.etree.ElementTree as ET
+          root=pathlib.Path('review')
+          parent_dir=root/'publisher-parent-poms'
+          parent_dir.mkdir()
+          mapping=json.loads((root/'attribution-map.json').read_text())
+          cache={}
+          def get_parent(c):
+              if c in cache: return cache[c]
+              group,artifact,version=c
+              assert all(re.fullmatch(r'[A-Za-z0-9_.-]+',x) and x not in ('.','..') for x in c),c
+              assert all(re.fullmatch(r'[A-Za-z0-9_-]+',x) for x in group.split('.'))
+              url='https://repo.maven.apache.org/maven2/'+group.replace('.','/')+'/'+artifact+'/'+version+'/'+artifact+'-'+version+'.pom'
+              req=urllib.request.Request(url,headers={'User-Agent':'Nooir-license-review/1'})
+              with urllib.request.urlopen(req,timeout=45) as response:
+                  raw=response.read(2*1024*1024+1)
+              assert len(raw)<=2*1024*1024
+              sha=hashlib.sha256(raw).hexdigest()
+              (parent_dir/(sha+'.pom')).write_bytes(raw)
+              doc=ET.fromstring(raw)
+              for node in doc.iter(): node.tag=node.tag.split('}')[-1]
+              parent=doc.find('parent')
+              inherited=tuple(parent.findtext(k) for k in ('groupId','artifactId','version')) if parent is not None else None
+              actual=(doc.findtext('groupId') or (inherited or (None,None,None))[0],doc.findtext('artifactId'),doc.findtext('version') or (inherited or (None,None,None))[2])
+              assert actual==c,(c,actual)
+              result=dict(coordinate=c,url=url,sha256=sha,licenses=[dict(name=x.findtext('name'),url=x.findtext('url')) for x in doc.findall('licenses/license')],parent=inherited)
+              cache[c]=result
+              return result
+          rows=[]
+          for row in mapping['rows']:
+              if row['status']!='byte-matched' or any(p['licenses'] for p in row['publisher_metadata']): continue
+              record=dict(path=row['path'],status='unresolved',chains=[])
+              for p in row['publisher_metadata']:
+                  parent=p['parent']
+                  chain=[]
+                  seen=set()
+                  try:
+                      while parent and len(chain)<8:
+                          c=tuple(parent[k] for k in ('groupId','artifactId','version')) if isinstance(parent,dict) else tuple(parent)
+                          assert c not in seen,c
+                          seen.add(c)
+                          data=get_parent(c)
+                          chain.append(data)
+                          if data['licenses']:
+                              record['status']='parent-declaration-found'
+                              break
+                          parent=data['parent']
+                  except (AssertionError,TypeError,urllib.error.URLError,ET.ParseError) as exc:
+                      record['error']=str(exc)
+                  record['chains'].append(chain)
+              rows.append(record)
+          assert len(rows)==7,len(rows)
+          (root/'inherited-license-declarations.json').write_text(json.dumps(dict(rows=rows,note='Exact publisher parent POM declarations; not a complete Maven effective model or final redistribution clearance. Profiles, placeholders, shaded dependencies, copyright texts and native components need review.'),indent=2))
+          print('Inherited license declarations:',sum(r['status']=='parent-declaration-found' for r in rows),'of',len(rows))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
