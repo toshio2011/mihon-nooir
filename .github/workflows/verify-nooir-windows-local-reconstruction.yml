@@ -49,11 +49,13 @@ jobs:
           NOOIR_QA_ARCHIVE_DIR="$archives" bash desktop/backend-repair/build-local-nooir-windows.sh "$dest" 2>&1 | tee local-reconstruction.log
           test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe"
           test -s "$dest/delivery/Start-Nooir-Hub-Isolated-QA.ps1"
+          test ! -e "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/backend-java"
+          grep -F "PASS: isolated package uses separately installed Java 21; full backend JDK absent" "$dest/evidence/external-java-result.txt"
           test -s "$dest/delivery/generated-source-review/SHA256SUMS.txt"
           (cd "$dest/delivery/generated-source-review" && sha256sum -c SHA256SUMS.txt)
           mkdir -p local-reconstruction-evidence
           # Retain only explicit, small text proof files, never executable bytes.
-          for name in rebranded-archive.json rebranded-package-tree-sha256.txt generated-backend-runtime.json legacy-extension-contract.json persistence-seed-proof.txt persistence-restart-proof.txt graceful-result.txt result.txt; do
+          for name in rebranded-archive.json rebranded-package-tree-sha256.txt generated-backend-runtime.json legacy-extension-contract.json persistence-seed-proof.txt persistence-restart-proof.txt graceful-result.txt result.txt external-java-result.txt external-java-runtime.json external-java-qa-source.patch; do
             test -s "$dest/evidence/$name"
             cp "$dest/evidence/$name" local-reconstruction-evidence/
           done
