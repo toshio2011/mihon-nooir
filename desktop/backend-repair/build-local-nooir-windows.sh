@@ -923,7 +923,7 @@ assert provenance['normalized_server_sha256']==runtime['candidate_sha256']
 (review/'REVIEW-ONLY.txt').write_text('Source review only. Three modified upstream files, exact tracked tree, pinned API signature, normalized Java sources, recipe and tested JAR identity. No executable package. Third-party dependency source, generated declaration licensing and Java runtime obligations remain separate. Not redistribution clearance.\n')
 entries=sorted(p for p in review.rglob('*') if p.is_file())
 assert not any(p.suffix in ('.jar','.class','.apk','.exe','.dll') for p in entries)
-(review/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(review).as_posix()+'\n' for p in entries))
+(review/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(review).as_posix()+'\n' for p in entries), encoding='utf-8', newline='\n')
 print('PASS: exact tested three-file modified source tree and generated compile-source review archive:',len(expected),'tracked files;',len(files),'generated Java files')
 PY
 )
@@ -953,5 +953,7 @@ NOOIR_LAUNCH_PS
 
 cp -R generated-source-review delivery/
 cp -R evidence delivery/build-evidence
+# Verify the actual copied source-review archive before announcing completion.
+(cd delivery/generated-source-review && sha256sum --strict -c SHA256SUMS.txt)
 echo 'LOCAL BUILD COMPLETE. Open delivery/Start-Nooir-Hub-Isolated-QA.ps1 using PowerShell 7.'
 echo 'Do not distribute this QA package or overwrite the normal library. This is a locally built isolated test only.'
