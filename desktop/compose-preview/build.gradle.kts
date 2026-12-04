@@ -119,8 +119,28 @@ tasks.register<JavaExec>("qaComposeWebProjects") {
     systemProperty("java.awt.headless","true")
 }
 
+// The isolated candidate's hash is a build input, not a runtime trust override.
+// Always regenerate a resource (including official-only) to prevent stale pins.
+val qaBackendPin = providers.gradleProperty("nooirQaBackendSha256").orElse("official-only")
+val qaBackendPinFile = layout.buildDirectory.file("generated/nooir-backend/nooir-qa-backend.sha256")
+val generateQaBackendPin = tasks.register("generateQaBackendPin") {
+    inputs.property("nooirQaBackendSha256", qaBackendPin)
+    outputs.file(qaBackendPinFile)
+    doLast {
+        val value = qaBackendPin.get()
+        require(value == "official-only" || value.matches(Regex("[0-9a-f]{64}"))) {
+            "Invalid isolated QA backend build pin"
+        }
+        val output = qaBackendPinFile.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(value, Charsets.US_ASCII)
+    }
+}
+
 // Display the shared Android baseline without changing either platform's release version.
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    dependsOn(generateQaBackendPin)
+    from(qaBackendPinFile)
     from(rootProject.file("../../config/version.txt")) {
         rename { "nooir-android-baseline.txt" }
     }

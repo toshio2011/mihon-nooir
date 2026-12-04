@@ -33,16 +33,21 @@ internal class ComposeBackendSession : Closeable {
     // Candidate-only opt-in, never replace the official cache or trust pin.
     // A dedicated explicitly configured data directory is mandatory for QA.
     private val patchedQa = System.getenv("MIHONNOOIR_PATCHED_BACKEND_QA") == "1"
-    private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"
     init {
         if (patchedQa) validateIsolatedBackendQaRoot(
             System.getenv(DesktopDataHome.ENV_NAME),
             System.getProperty("user.home") ?: error("Missing home directory"),
         )
     }
+    // A build-time resource is required for isolated repaired-backend mode.
+    // Environment variables and adjacent provenance files cannot select the digest.
+    private val qaDigest = if (patchedQa) {
+        parseEmbeddedQaBackendDigest(ComposeBackendSession::class.java
+            .getResourceAsStream("/nooir-qa-backend.sha256")?.use { it.readNBytes(65) })
+    } else null
     private val manager = SuwayomiProcessManager(
         javaExecutable = backendJava(),
-        expectedJarSha256 = if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
+        expectedJarSha256 = if (patchedQa) requireNotNull(qaDigest) else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
         gracefulOwnedShutdown = patchedQa,
     )
 
@@ -66,7 +71,7 @@ internal class ComposeBackendSession : Closeable {
     }
     private val cache = if (patchedQa) OfficialSuwayomiCache(
         directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
-        expectedDigest = qaDigest,
+        expectedDigest = requireNotNull(qaDigest),
     ) else OfficialSuwayomiCache()
     // In the packaged QA image the JVM's runtime is next to the optional
     // verified backend-repair directory. Never fall back to a random JAR.
@@ -106,6 +111,13 @@ internal class ComposeBackendSession : Closeable {
         closed.set(true)
         manager.close()
     }
+}
+
+internal fun parseEmbeddedQaBackendDigest(bytes: ByteArray?): String {
+    require(bytes != null && bytes.size == 64) { "No verified repaired-backend pin in this build" }
+    val digest = String(bytes, Charsets.US_ASCII)
+    require(digest.matches(Regex("[0-9a-f]{64}"))) { "Invalid embedded repaired-backend SHA-256" }
+    return digest
 }
 
 internal fun resolveExternalQaJava(raw: String, packageRoot: java.nio.file.Path): java.nio.file.Path {

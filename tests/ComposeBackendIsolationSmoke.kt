@@ -50,6 +50,18 @@ fun main() {
             check(resolveExternalQaJava(alias.toString(), image) == externalJava.toRealPath())
         }
         println("PASS: external Java path accepted; relative, missing, bundled, wrong-name and directory paths refused")
+        val pin = "0123456789abcdef".repeat(4)
+        check(parseEmbeddedQaBackendDigest(pin.toByteArray(Charsets.US_ASCII)) == pin)
+        for (bytes in listOf(null, ByteArray(0), "official-only".toByteArray(),
+            pin.dropLast(1).toByteArray(), (pin + "\n").toByteArray(),
+            pin.uppercase().toByteArray(), ("g" + pin.drop(1)).toByteArray(),
+            ByteArray(64) { 0xff.toByte() })) {
+            check(runCatching { parseEmbeddedQaBackendDigest(bytes) }.isFailure) {
+                "Invalid or absent embedded QA pin accepted"
+            }
+        }
+        println("PASS: exact embedded SHA-256 accepted; missing, malformed and official-only pins refused")
+
 
     } finally {
         Files.walk(sandbox).use { paths -> paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
