@@ -1,0 +1,75 @@
+name: Verify Nooir Hub local Windows reconstruction
+on:
+  push:
+    branches: [qa/nooir-windows-local-reconstruction-20261204]
+    paths:
+      - '.github/workflows/verify-nooir-windows-local-reconstruction.yml'
+      - 'desktop/backend-repair/build-local-nooir-windows.sh'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nooir-local-windows-reconstruction
+  cancel-in-progress: false
+jobs:
+  native-windows:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/qa/nooir-windows-local-reconstruction-20261204'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Verify actual local build wrapper and pinned inputs on native Windows
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash -n desktop/backend-repair/build-local-nooir-windows.sh
+          # Use a short, fresh work root as recommended in the local build guide.
+          # Never touch the normal app library or use a release signing key.
+          dest="$(cygpath -u "$RUNNER_TEMP")/nr-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s\n' "$(cygpath -w "$dest")" > local-build-root.txt
+          bash desktop/backend-repair/build-local-nooir-windows.sh "$dest" 2>&1 | tee local-reconstruction.log
+          test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe"
+          test -s "$dest/delivery/Start-Nooir-Hub-Isolated-QA.ps1"
+          test -s "$dest/delivery/generated-source-review/SHA256SUMS.txt"
+          (cd "$dest/delivery/generated-source-review" && sha256sum -c SHA256SUMS.txt)
+          mkdir -p local-reconstruction-evidence
+          # Retain only explicit, small text proof files, never executable bytes.
+          for name in rebranded-archive.json rebranded-package-tree-sha256.txt generated-backend-runtime.json legacy-extension-contract.json persistence-seed-proof.txt persistence-restart-proof.txt graceful-result.txt result.txt; do
+            test -s "$dest/evidence/$name"
+            cp "$dest/evidence/$name" local-reconstruction-evidence/
+          done
+          grep -F 'PASS: verified isolated managed-backend launch, normal close and cache preservation' local-reconstruction-evidence/result.txt
+          echo 'PASS: actual local Windows wrapper produced verified isolated package and matching source archive'
+      - name: Retain local reconstruction evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nooir-local-windows-wrapper-evidence
+          path: |
+            local-reconstruction.log
+            local-reconstruction-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove disposable build output
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "nr-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $root) {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
