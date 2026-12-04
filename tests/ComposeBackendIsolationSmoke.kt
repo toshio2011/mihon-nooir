@@ -35,6 +35,22 @@ fun main() {
         } else println("SKIP: platform does not allow symbolic link creation")
         check(validateIsolatedBackendQaRoot(candidate.toString(), home.toString()) == candidate.toRealPath())
         println("PASS: explicitly marked QA root accepted; missing, unmarked, relative, normal and overlapping roots refused")
+        val image = Files.createDirectory(sandbox.resolve("image"))
+        val jdk = Files.createDirectory(sandbox.resolve("jdk"))
+        val externalJava = Files.createFile(jdk.resolve("java.exe"))
+        val bundled = Files.createFile(image.resolve("java.exe"))
+        val wrong = Files.createFile(jdk.resolve("not-java.exe"))
+        check(resolveExternalQaJava(externalJava.toString(), image) == externalJava.toRealPath())
+        for (raw in listOf("relative/java.exe", jdk.resolve("missing/java.exe").toString(),
+            bundled.toString(), wrong.toString(), jdk.toString())) {
+            check(runCatching { resolveExternalQaJava(raw, image) }.isFailure) { "Unsafe QA Java accepted: $raw" }
+        }
+        val alias = image.resolve("external-link")
+        if (runCatching { Files.createSymbolicLink(alias, externalJava) }.isSuccess) {
+            check(resolveExternalQaJava(alias.toString(), image) == externalJava.toRealPath())
+        }
+        println("PASS: external Java path accepted; relative, missing, bundled, wrong-name and directory paths refused")
+
     } finally {
         Files.walk(sandbox).use { paths -> paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
     }

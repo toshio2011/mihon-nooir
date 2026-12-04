@@ -52,6 +52,11 @@ internal class ComposeBackendSession : Closeable {
         val home = java.nio.file.Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
         val windows = System.getProperty("os.name").startsWith("Windows")
         val name = if (windows) "java.exe" else "java"
+        // The tested isolated Windows package selects an external JDK explicitly.
+        // Unset preserves the older bundled QA and ordinary application paths.
+        if (patchedQa && windows) {
+            System.getenv("NOOIR_QA_BACKEND_JAVA")?.let { return resolveExternalQaJava(it, home.parent) }
+        }
         val own = home.resolve("bin").resolve(name)
         if (windows && home.fileName.toString() == "runtime") {
             val bundled = home.parent.resolve("backend-java").resolve("bin").resolve(name)
@@ -101,6 +106,16 @@ internal class ComposeBackendSession : Closeable {
         closed.set(true)
         manager.close()
     }
+}
+
+internal fun resolveExternalQaJava(raw: String, packageRoot: java.nio.file.Path): java.nio.file.Path {
+    val external = java.nio.file.Path.of(raw)
+    require(external.isAbsolute) { "QA Java path must be absolute" }
+    val real = external.toRealPath()
+    require(real.fileName.toString().equals("java.exe", ignoreCase = true) &&
+        java.nio.file.Files.isRegularFile(real)) { "QA Java executable is invalid" }
+    require(!real.startsWith(packageRoot.toRealPath())) { "QA Java must be external to the packaged image" }
+    return real
 }
 
 // Explicit, pre-created isolation marker: never create it automatically in a
