@@ -648,7 +648,23 @@ target=root/'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
 original=target.read_bytes()
 anchor=b'private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"'
 assert original.count(anchor)==1
-target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"'))
+java_anchor=b'        val own = home.resolve("bin").resolve(name)'
+assert original.count(java_anchor)==1
+external_java=b'''        // Isolated QA only: use the explicitly selected, separately installed JDK.
+        if (patchedQa && windows) {
+            val raw = System.getenv("NOOIR_QA_BACKEND_JAVA")
+                ?: error("Set NOOIR_QA_BACKEND_JAVA to a separately installed Java 21 executable")
+            val external = java.nio.file.Path.of(raw)
+            require(external.isAbsolute) { "QA Java path must be absolute" }
+            val real = external.toRealPath()
+            require(real.fileName.toString().equals("java.exe", ignoreCase = true) &&
+                java.nio.file.Files.isRegularFile(real)) { "QA Java executable is invalid" }
+            require(!real.startsWith(home.parent.toRealPath())) { "QA Java must be external to the packaged image" }
+            return real
+        }
+'''
+target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(java_anchor,external_java+java_anchor))
+pathlib.Path('evidence/external-java-qa-source.patch').write_bytes(subprocess.check_output(['git','-C',str(root),'diff','--','desktop/compose-preview/src/main/kotlin/ComposeBackend.kt']))
 assert subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).strip()=='desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
 pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='fbfbb2885c9a35af1298ee894642bcb0e4179856',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
 PY
@@ -664,7 +680,12 @@ if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -
 $image = (Resolve-Path 'rebrand/desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview').Path
 if (!(Test-Path "$image/MihonNooir-Compose-Preview.exe")) { throw 'Missing rebranded launcher' }
 if (Test-Path "$image/backend-repair") { throw 'Unexpected preexisting backend' }
-Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+# Do not copy the full backend JDK. Select the already installed Java 21.
+$externalJava = (Resolve-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin/java.exe')).Path
+if (Test-Path -LiteralPath "$image/backend-java") { throw 'Unexpected bundled backend JDK' }
+$javaVersion = (& $externalJava -version 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "21(?:[.\-"])') { throw 'External Java 21 required' }
+@{javaSha256=(Get-FileHash -LiteralPath $externalJava -Algorithm SHA256).Hash.ToLowerInvariant();version=$javaVersion;bundledBackendJdk=$false} | ConvertTo-Json | Set-Content -LiteralPath "$proof/external-java-runtime.json"
 New-Item -ItemType Directory -Path "$image/backend-repair" | Out-Null
 Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
 Copy-Item -LiteralPath "$proof/server-build-provenance.json","$proof/generated-backend-runtime.json" -Destination "$image/backend-repair"
@@ -706,7 +727,7 @@ def preserve(data):
 records=[]
 jars=[]
 runtime={}
-for kind in ('runtime','backend-java'):
+for kind in ('runtime',):
     base=root/kind
     release=base/'release'
     assert release.is_file(),kind
@@ -719,7 +740,7 @@ for kind in ('runtime','backend-java'):
     jvm=base/'bin/server/jvm.dll'
     assert jvm.is_file()
     runtime[kind]=dict(release=props,release_sha256=preserve(raw),jvm_sha256=digest(jvm),java_exe=(base/'bin/java.exe').is_file())
-assert runtime['backend-java']['java_exe']
+assert not (root/'backend-java').exists(), 'Full backend JDK must not be in the package'
 for p in sorted(root.rglob('*')):
     if not p.is_file(): continue
     rel=p.relative_to(root).as_posix()
@@ -767,7 +788,9 @@ Push-Location rebrand
 try {
   # No executable or candidate ZIP survives artifact upload. The remaining
   # test runs from this extracted image, not the staging directory.
-  if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing backend Java runtime' }
+  if (Test-Path -LiteralPath "$image/backend-java") { throw 'Unexpected bundled backend JDK' }
+  $oldExternalJava = $env:NOOIR_QA_BACKEND_JAVA
+  $env:NOOIR_QA_BACKEND_JAVA = $externalJava
   if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service already listening' }
   $qa = Join-Path $env:RUNNER_TEMP ('nooir-patched-compose-' + [guid]::NewGuid().ToString())
   $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
@@ -822,6 +845,7 @@ try {
     'PASS: verified isolated managed-backend launch, normal close and cache preservation' | Set-Content $proof/result.txt
   } finally {
     Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+    $env:NOOIR_QA_BACKEND_JAVA = $oldExternalJava
     $focusLog = Join-Path $qa 'setup-focus.log'
     if (Test-Path -LiteralPath $focusLog) { Copy-Item -LiteralPath $focusLog -Destination $proof/setup-focus.log }
     $log = Join-Path $qa 'managed-suwayomi/server-output.log'
@@ -839,6 +863,8 @@ New-Item -ItemType Directory -Path $delivery | Out-Null
 $package = Join-Path $delivery 'Nooir-Hub-Windows-Isolated-QA'
 Copy-Item -LiteralPath $image -Destination $package -Recurse
 if (Compare-Object -ReferenceObject $staged -DifferenceObject @(Get-TreeIdentity $package) -CaseSensitive) { throw 'Local delivery tree differs from verified image' }
+if (Test-Path -LiteralPath "$package/backend-java") { throw 'Backend JDK was unexpectedly copied' }
+'PASS: isolated package uses separately installed Java 21; full backend JDK absent' | Set-Content -LiteralPath "$proof/external-java-result.txt"
 
 NOOIR_STAGE_PS
 pwsh -NoLogo -NoProfile -File local-stage-and-test.ps1
@@ -960,13 +986,20 @@ $exe = Join-Path $PSScriptRoot 'Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose
 if (!(Test-Path -LiteralPath $exe)) { throw 'Missing locally verified executable' }
 $oldData = $env:MIHONNOOIR_DATA_DIR
 $oldQa = $env:MIHONNOOIR_PATCHED_BACKEND_QA
+$oldExternalJava = $env:NOOIR_QA_BACKEND_JAVA
+if (!$env:JAVA_HOME) { throw 'Install a trusted Java 21 JDK separately and set JAVA_HOME before starting Nooir Hub QA.' }
+$externalJava = (Resolve-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin/java.exe')).Path
+$version = (& $externalJava -version 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or $version -notmatch 'version "21(?:[.\-"])') { throw 'A separately installed Java 21 JDK is required.' }
 try {
+  $env:NOOIR_QA_BACKEND_JAVA = $externalJava
   $env:MIHONNOOIR_DATA_DIR = (Resolve-Path -LiteralPath $root).Path
   $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
   Start-Process -FilePath $exe -Wait
 } finally {
   $env:MIHONNOOIR_DATA_DIR = $oldData
   $env:MIHONNOOIR_PATCHED_BACKEND_QA = $oldQa
+  $env:NOOIR_QA_BACKEND_JAVA = $oldExternalJava
 }
 
 NOOIR_LAUNCH_PS
