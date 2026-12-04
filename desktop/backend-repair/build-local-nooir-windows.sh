@@ -89,6 +89,9 @@ set -euo pipefail
 mkdir -p experiment evidence
 curl --fail --location --max-time 90 'https://android.googlesource.com/platform/frameworks/base/+/34a1b9c951c38537ab96b69bc308f6e0884823f5/api/current.txt?format=TEXT' | base64 -d > experiment/api.txt
 printf '%s  %s\n' 6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418 experiment/api.txt | sha256sum -c -
+# Preserve the framework's exact upstream NOTICE alongside generated declarations.
+curl --fail --location --retry 3 --max-time 120 'https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/34a1b9c951c38537ab96b69bc308f6e0884823f5/NOTICE' -o experiment/AOSP-FRAMEWORK-NOTICE.txt
+test "$(git hash-object --no-filters experiment/AOSP-FRAMEWORK-NOTICE.txt)" = 4e699635e0418df49ba5b11631d001ad6a641ca6
 cat > experiment/settings.gradle <<'EOF'
 rootProject.name = 'source-stub-experiment'
 EOF
@@ -937,7 +940,7 @@ assert seen==set(expected)
 # compiler binaries, class files or executable server.
 generated=review/'generated-android-input'
 generated.mkdir()
-for name in ('api.txt','settings.gradle','build.gradle'):
+for name in ('api.txt','settings.gradle','build.gradle','AOSP-FRAMEWORK-NOTICE.txt'):
     shutil.copyfile(pathlib.Path('experiment')/name,generated/name)
 assert hashlib.sha256((generated/'api.txt').read_bytes()).hexdigest()=='6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418'
 base=pathlib.Path('experiment/compile-source')
@@ -1007,6 +1010,50 @@ try {
 
 NOOIR_LAUNCH_PS
 
+# Retain publisher source and build provenance for the bundled UI runtime.
+mkdir -p delivery/runtime-source
+(
+set -euo pipefail
+python - <<'PY'
+import hashlib,json,os,pathlib
+root=pathlib.Path(os.environ['JAVA_HOME'])
+image=pathlib.Path('delivery/Nooir-Hub-Windows-Isolated-QA/runtime')
+def props(p):
+    return dict((k,v.strip('"')) for k,v in (line.split('=',1) for line in p.read_text().splitlines() if '=' in line))
+def digest(p):
+    with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+jdk=props(root/'release')
+runtime=props(image/'release')
+assert jdk['IMPLEMENTOR']=='Eclipse Adoptium'
+assert jdk['JAVA_RUNTIME_VERSION']=='21.0.13.1+2-LTS'
+assert jdk['SOURCE']=='.:git:8799347eca78'
+assert jdk['BUILD_SOURCE']=='git:8d9fd6fa96e5066571a13823b07c2934e5958d8b'
+assert runtime['JAVA_VERSION']==jdk['JAVA_VERSION']
+jvm=digest(image/'bin/server/jvm.dll')
+assert jvm==digest(root/'bin/server/jvm.dll'), 'Bundled JVM does not match pinned JDK'
+out=pathlib.Path('delivery/runtime-source')
+(out/'runtime-provenance.json').write_text(json.dumps(dict(jdk_release=jdk,ui_release=runtime,jvm_sha256=jvm,source_revision='8799347eca78943c35c07c3b1842df37f0467f11',build_revision='8d9fd6fa96e5066571a13823b07c2934e5958d8b',note='JVM byte identity and release metadata checked; not independent reproducible full runtime or blanket licensing approval.'),indent=2))
+(out/'publisher-jdk-release.txt').write_bytes((root/'release').read_bytes())
+(out/'bundled-runtime-release.txt').write_bytes((image/'release').read_bytes())
+PY
+release_url='https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2'
+fetch_verified() {
+    local filename="$1" expected="$2"
+    curl --fail --location --retry 3 --max-time 600 "$release_url/$filename" -o "delivery/runtime-source/$filename"
+    printf '%s  %s\n' "$expected" "delivery/runtime-source/$filename" | sha256sum --strict -c -
+}
+fetch_verified OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz 427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c
+fetch_verified OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz.json 191930b54c93e68dbc8e5f40047fd6200e1dffcdc223fd6f89a86813c149d490
+fetch_verified OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip.json eb05ddc92d3be26198938436b58ac49e60a39bfd02a5f1bdf70c45d2b7b9f6a8
+checkout_exact https://github.com/adoptium/temurin-build.git 8d9fd6fa96e5066571a13823b07c2934e5958d8b temurin-build-source
+test "$(git -C temurin-build-source rev-parse HEAD:LICENSE)" = d5dd862b1759bce588502bc0a7d4040e5fa9154e
+git -C temurin-build-source archive --format=tar.gz --prefix=temurin-build/ HEAD > delivery/runtime-source/temurin-build-8d9fd6fa.tar.gz
+git -C temurin-build-source show HEAD:LICENSE > delivery/runtime-source/TEMURIN-BUILD-LICENSE.txt
+git -C rebrand archive --format=tar.gz --prefix=Nooir-Hub-source/ HEAD > delivery/runtime-source/Nooir-Hub-application-source.tar.gz
+(cd delivery/runtime-source && sha256sum -- * > ../runtime-source-SHA256SUMS.tmp && mv ../runtime-source-SHA256SUMS.tmp SHA256SUMS.txt)
+(cd delivery/runtime-source && sha256sum --strict -c SHA256SUMS.txt)
+echo 'PASS: exact publisher runtime source, build revision and application source retained for review'
+)
 cp -R generated-source-review delivery/
 cp -R evidence delivery/build-evidence
 # Verify the actual copied source-review archive before announcing completion.
