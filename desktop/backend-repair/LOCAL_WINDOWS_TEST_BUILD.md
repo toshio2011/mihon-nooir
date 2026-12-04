@@ -51,3 +51,35 @@ Independent owner-side review on 2026-12-04 verified source archive outer digest
 ## External Java 21 backend experiment (2026-12-04)
 
 The latest QA-only wrapper changes the scratch rebranded Windows build to use an explicitly selected external `java.exe` instead of copying the full backend JDK into the package. The Compose launcher still includes its private UI runtime. This is a narrower distribution experiment, not blanket licensing clearance. The original successful bundled-runtime evidence remains historical; the external variant must pass a new native acceptance run. The launcher requires a trusted, separately installed Java 21 JDK and `JAVA_HOME`; for the managed backend the QA-only application requires an absolute, existing executable outside the package. The recipe records the exact scratch application patch and external executable hash/version, asserts the absence of `backend-java`, and retains the existing isolated setup, cache, migration, persistence and graceful shutdown checks. The production Java selection and Android application sources are unchanged. No executable upload, public release or final redistribution authorization. The remaining private Compose runtime, backend/generated declarations and other native/shaded components still require their applicable obligations to be met.
+
+
+## Agreed completion plan — 2026-12-04 (single continuation checkpoint)
+
+Owner agreed after the release-readiness audit: finish the existing Nooir Hub update, preserve completed work, and stop cycling through redundant QA experiments. This is the controlling continuation checklist for the current candidate, not permission to publish or merge. Earlier notes describe historical experiments and do not supersede this checklist.
+
+### Freeze and retain
+
+- Public baseline: [v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22), already released for Android and desktop on 2026-11-30. Do not treat desktop as a new application.
+- Shared application baseline: `fbfbb2885c9a35af1298ee894642bcb0e4179856` (#186), descended from public v1.0.22 and including #168 selected-page preview. Preserve reader, converter, branding, device-transfer, backup and existing updater/install identity.
+- Accepted Android hotfix: #191, `0f19422f2f6a2f76c8e74dbccd0cfacd326b0184`; signed run 47254563026, artifact 15806395635 (expires 2026-12-11 03:36:07 UTC), SHA-256 `293509260bdc60142d023727ae290bac0179b73a784bda5ef17404c3c3199d25`. Owner accepted the Live Preview crash fix on a real device; not exhaustive feature acceptance. Superseded artifact 15786473349 must not be used.
+- Windows reconstruction: #190 at `14bf0aa6f84984801134ce7f295184e49d741faa`; external Java experiment passed native run [47315508015](https://github.com/toshio2011/mihon-nooir/actions/runs/47315508015), evidence-only artifact 15832671907. Regression runs 47315551322 (Windows) and 47315551331 (Android) succeeded. Scratch QA application still uses the isolated repaired backend; not production integration. Full backend JDK removed, private Compose UI runtime retained. Current variant requires separately installed Java 21. Earlier package inventory is historical, not the inventory of the changed package.
+- Retain #180, #188 and prior passing evidence. Preserve exact original private input archives; harness expires 2026-12-04 17:41:35 UTC, baseline 2026-12-15 02:13:21 UTC. Check availability and digests before using, do not substitute unknown binaries.
+
+### Ordered remaining work
+
+- [x] Freeze feature scope and identify the actual public baseline and tested source revisions.
+- [x] Verify repaired backend, synthetic legacy fixture, migration/rollback, packaged persistence and graceful shutdown, saved-archive recovery and external Java variant. Do not rerun unchanged passing tests merely to report progress.
+- [ ] Consolidate a single traceable release-candidate lineage from the accepted Android head, preserving the shared desktop source and exact verified repair. Record the integration diff, separate QA-only safeguards from production behaviour, and establish a production backend trust/lifecycle plan. Do not silently promote a QA digest or abandon the repair. Preserve the accepted signed APK for testing until a materially changed Android candidate is needed.
+- [ ] Close the specific distribution gaps: exact generated framework declarations and generator-output attribution, native/shaded dependency obligations, private Compose runtime corresponding source and notices, exact final backend source and durable recipient access. Review the actual final package, not historical inventory alone. Record each component's decision/evidence and explicit unresolved items. Obtain qualified/owner review where necessary; no blanket legal approval inferred from successful tests.
+- [ ] Produce an actual downloadable Windows test package with required source/notices and documented Java prerequisite if retained. Confirm it is runnable, matches recorded hashes and protects the existing library. Test the integrated delta and final packaged bytes once; repeat only for a concrete failure or material change.
+- [ ] Paired test readiness: accepted signed Android APK plus downloadable Windows package, exact versions, hashes and links; owner completes hands-on tests of reader/preview/converter, backup/restore, progress, restart and upgrade/rollback as applicable. A source-build recipe or evidence-only ZIP does not meet this gate.
+- [ ] Official release only after owner acceptance and distribution review: choose successor version consistently across platforms, verify existing updater asset naming, signed upgrade and data preservation, publish release notes and authorized packages. Current internal candidates still use 1.0.22. Do not publish merely to test the updater.
+
+### Anti-loop rules
+
+1. One controlling checklist, one candidate lineage; new branch/experiment only for a named blocker that cannot be addressed in the current path. Record why and how it rejoins the candidate.
+2. No new features, speculative refactoring, arbitrary backend replacement, repeated passing CI or packaging redesign without a demonstrated need. Fix actual failures and verify the affected delta.
+3. Do not confuse technical completion, paired test readiness, and release readiness. Report the exact remaining gate, actual changed files/commit, observed result and next actionable item. If blocked, identify the blocker rather than repeat success summaries.
+4. No public release, merge into main, production trust change or signing change without the appropriate owner approval and evidence. Do not remove distribution safeguards just to produce a download.
+5. Success for the current goal means two usable downloadable candidates in the owner's hands, not another evidence archive. Stop feature development until that acceptance is complete.
+
