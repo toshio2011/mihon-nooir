@@ -1,6 +1,6 @@
 # Nooir Hub consolidated candidate — 2026-12-04
 
-This branch is the single integration lineage for the owner-agreed completion plan in [LOCAL_WINDOWS_TEST_BUILD.md](desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md#agreed-completion-plan--2026-12-04-single-continuation-checkpoint). It starts from the accepted Android candidate 0f19422f2f6a2f76c8e74dbccd0cfacd326b0184, which already contains the shared desktop source fbfbb2885c9a35af1298ee894642bcb0e4179856. Four backend recipe/documentation files are copied byte-for-byte from Windows checkpoint 10e7bb294880b54857b5e720c8711748cd5a0e1a. No existing app, Android, release or workflow source is changed. Prior experimental workflow histories are not merged into this lineage.
+This branch is the single integration lineage for the owner-agreed completion plan in [LOCAL_WINDOWS_TEST_BUILD.md](../desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md#agreed-completion-plan--2026-12-04-single-continuation-checkpoint). It starts from the accepted Android candidate 0f19422f2f6a2f76c8e74dbccd0cfacd326b0184, which already contains the shared desktop source fbfbb2885c9a35af1298ee894642bcb0e4179856. Four backend recipe/documentation files are copied byte-for-byte from Windows checkpoint 10e7bb294880b54857b5e720c8711748cd5a0e1a. No existing app, Android, release or workflow source is changed. Prior experimental workflow histories are not merged into this lineage.
 
 ## Current state
 
@@ -15,3 +15,10 @@ This branch is the single integration lineage for the owner-agreed completion pl
 Integrate the verified repaired backend trust and lifecycle into an auditable candidate without silent trust changes; determine exact distribution obligations for generated declarations, private Compose runtime and native/shaded dependencies; then produce and verify one downloadable Windows candidate. Keep the accepted Android candidate intact unless a material Android change requires a successor. Resolve actual blockers; no new feature work, routine rebuilds or speculative packaging changes. Do not label this branch release-ready or paired-test-ready before the actual downloads and acceptance.
 
 This is source consolidation, not runtime integration, legal clearance, signing authorization or publication.
+
+
+## Integration delta — external Java selection
+
+Tracked source commit 16fafc043ef76a69e7de395e2168757970b31332 contains the previously tested external-Java path validation (explicit isolated Windows QA selection only), with a regression check for valid, relative, missing, bundled, wrong-name and directory paths. When no override is set, legacy bundled QA and ordinary application Java selection remain unchanged. The isolated test launcher still supplies the explicit absolute Java 21 path. The reconstruction wrapper now checks out the consolidated source commit, asserts the tracked integration is present and injects only the verified test backend digest. It no longer injects executable-selection Kotlin code into scratch. The exact historical wrapper and successful native evidence remain preserved on #190. Standalone Kotlin validation of the extracted selector logic passed; the tracked combined test and final packaged integration have not run yet. Do not infer a new native acceptance pass from the historical run. No production backend pin, production data root, Android source, signing, release version or workflow changes.
+
+Remaining gate: approve final backend provenance and production cache/trust/lifecycle transition, close outstanding distribution obligations, and verify the materially changed consolidated package once when it is deliverable. No repetitive historical QA.

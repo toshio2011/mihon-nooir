@@ -81,7 +81,7 @@ checkout_exact() {
 }
 checkout_exact https://github.com/toshio2011/mihon-nooir.git 813e496fd3267052bad99ea301acc7fdd841c79b recipe
 checkout_exact https://github.com/Suwayomi/Suwayomi-Server.git 40bc5da57820324ed0ae724cbbc020cc4673b594 upstream
-checkout_exact https://github.com/toshio2011/mihon-nooir.git fbfbb2885c9a35af1298ee894642bcb0e4179856 rebrand
+checkout_exact https://github.com/toshio2011/mihon-nooir.git 16fafc043ef76a69e7de395e2168757970b31332 rebrand
 
 printf '%s\n' 'Fetch exact public API signature and prepare standalone generator'
 (
@@ -637,7 +637,7 @@ set -euo pipefail
 python - <<'PY'
 import hashlib,json,pathlib,subprocess
 root=pathlib.Path('rebrand')
-assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='fbfbb2885c9a35af1298ee894642bcb0e4179856'
+assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='16fafc043ef76a69e7de395e2168757970b31332'
 assert not subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip()
 candidate=pathlib.Path('runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar')
 with candidate.open('rb') as stream:
@@ -648,25 +648,11 @@ target=root/'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
 original=target.read_bytes()
 anchor=b'private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"'
 assert original.count(anchor)==1
-java_anchor=b'        val own = home.resolve("bin").resolve(name)'
-assert original.count(java_anchor)==1
-external_java=b'''        // Isolated QA only: use the explicitly selected, separately installed JDK.
-        if (patchedQa && windows) {
-            val raw = System.getenv("NOOIR_QA_BACKEND_JAVA")
-                ?: error("Set NOOIR_QA_BACKEND_JAVA to a separately installed Java 21 executable")
-            val external = java.nio.file.Path.of(raw)
-            require(external.isAbsolute) { "QA Java path must be absolute" }
-            val real = external.toRealPath()
-            require(real.fileName.toString().equals("java.exe", ignoreCase = true) &&
-                java.nio.file.Files.isRegularFile(real)) { "QA Java executable is invalid" }
-            require(!real.startsWith(home.parent.toRealPath())) { "QA Java must be external to the packaged image" }
-            return real
-        }
-'''
-target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(java_anchor,external_java+java_anchor))
+assert b'resolveExternalQaJava(it, home.parent)' in original, 'Tracked external Java integration missing'
+target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"'))
 pathlib.Path('evidence/external-java-qa-source.patch').write_bytes(subprocess.check_output(['git','-C',str(root),'diff','--','desktop/compose-preview/src/main/kotlin/ComposeBackend.kt']))
 assert subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).strip()=='desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
-pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='fbfbb2885c9a35af1298ee894642bcb0e4179856',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
+pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='16fafc043ef76a69e7de395e2168757970b31332',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
 PY
 gradle -p rebrand/desktop/compose-preview createDistributable --no-daemon --stacktrace
 )
