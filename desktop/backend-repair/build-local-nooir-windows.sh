@@ -81,7 +81,7 @@ checkout_exact() {
 }
 checkout_exact https://github.com/toshio2011/mihon-nooir.git 813e496fd3267052bad99ea301acc7fdd841c79b recipe
 checkout_exact https://github.com/Suwayomi/Suwayomi-Server.git 40bc5da57820324ed0ae724cbbc020cc4673b594 upstream
-checkout_exact https://github.com/toshio2011/mihon-nooir.git 16fafc043ef76a69e7de395e2168757970b31332 rebrand
+checkout_exact https://github.com/toshio2011/mihon-nooir.git 5258dc71839e44fbe953ffce67224f1e117fef77 rebrand
 
 printf '%s\n' 'Fetch exact public API signature and prepare standalone generator'
 (
@@ -637,7 +637,7 @@ set -euo pipefail
 python - <<'PY'
 import hashlib,json,pathlib,subprocess
 root=pathlib.Path('rebrand')
-assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='16fafc043ef76a69e7de395e2168757970b31332'
+assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='5258dc71839e44fbe953ffce67224f1e117fef77'
 assert not subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip()
 candidate=pathlib.Path('runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar')
 with candidate.open('rb') as stream:
@@ -645,16 +645,33 @@ with candidate.open('rb') as stream:
 evidence=json.loads(pathlib.Path('evidence/generated-backend-runtime.json').read_text())
 assert evidence['passed'] and evidence['platform']=='windows-x64' and evidence['candidate_sha256']==digest
 target=root/'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
-original=target.read_bytes()
-anchor=b'private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"'
-assert original.count(anchor)==1
-assert b'resolveExternalQaJava(it, home.parent)' in original, 'Tracked external Java integration missing'
-target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"'))
-pathlib.Path('evidence/external-java-qa-source.patch').write_bytes(subprocess.check_output(['git','-C',str(root),'diff','--','desktop/compose-preview/src/main/kotlin/ComposeBackend.kt']))
-assert subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).strip()=='desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
-pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='16fafc043ef76a69e7de395e2168757970b31332',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
+assert b'parseEmbeddedQaBackendDigest' in target.read_bytes(), 'Tracked backend pin integration missing'
+assert b'resolveExternalQaJava(it, home.parent)' in target.read_bytes(), 'Tracked external Java integration missing'
+print(digest)
+pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='5258dc71839e44fbe953ffce67224f1e117fef77',backend_sha256=digest,source_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),pin_mode='build-time-resource',production_trust_changed=False),indent=2))
 PY
-gradle -p rebrand/desktop/compose-preview createDistributable --no-daemon --stacktrace
+qa_digest="$(python -c 'import json; print(json.load(open("evidence/rebranded-qa-backend-pin.json"))["backend_sha256"])')"
+gradle -p rebrand/desktop/compose-preview qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$qa_digest" --no-daemon --stacktrace
+python - <<'PY'
+import hashlib,json,pathlib,subprocess,zipfile
+root=pathlib.Path('rebrand')
+assert not subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip(), 'Tracked source changed during build'
+proof=pathlib.Path('evidence/rebranded-qa-backend-pin.json')
+report=json.loads(proof.read_text())
+expected=report['backend_sha256'].encode('ascii')
+app=root/'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/app'
+matches=[]
+for jar in sorted(app.glob('*.jar')):
+    with zipfile.ZipFile(jar) as z:
+        for member in z.infolist():
+            if member.filename=='nooir-qa-backend.sha256':
+                matches.append((jar, z.read(member)))
+assert len(matches)==1 and matches[0][1]==expected, 'Packaged application has missing, duplicate or incorrect backend trust resource'
+jar=matches[0][0]
+report.update(packaged_pin_resource='nooir-qa-backend.sha256',packaged_pin_jar=jar.name,packaged_pin_jar_sha256=hashlib.sha256(jar.read_bytes()).hexdigest(),packaged_pin_verified=True)
+proof.write_text(json.dumps(report,indent=2))
+print('PASS: clean tracked source; exact built backend hash embedded once in packaged application')
+PY
 )
 
 cat > local-stage-and-test.ps1 <<'NOOIR_STAGE_PS'
