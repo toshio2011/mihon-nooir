@@ -14,13 +14,60 @@ python -c 'import sys; assert sys.version_info[:2]==(3,12) and not sys.flags.opt
 test -n "$JAVA_HOME"
 javac -version 2>&1 | grep -E '^javac 21([.]|$)'
 gradle --version | grep -F 'Gradle 8.12.1'
-gh auth status
+if [[ -n "${NOOIR_QA_ARCHIVE_DIR:-}" ]]; then
+    test -d "$NOOIR_QA_ARCHIVE_DIR" || { echo 'NOOIR_QA_ARCHIVE_DIR must identify an existing directory.' >&2; exit 1; }
+    NOOIR_QA_ARCHIVE_DIR="$(cd "$NOOIR_QA_ARCHIVE_DIR" && pwd -P)"
+    export NOOIR_QA_ARCHIVE_DIR
+fi
 test ! -e "$1" || { echo 'Choose a new directory; existing files are not overwritten.' >&2; exit 1; }
 mkdir -p "$1"
 cd "$1"
 mkdir -p local-scratch
 export RUNNER_TEMP="$(cd local-scratch && pwd -W)"
 echo 'Building locally; keep the normal Nooir/MihonNooir application closed during the isolated GUI test.'
+printf '%s\n' 'Retrieve exact previously verified migration harness and app baseline'
+(
+set -euo pipefail
+mkdir -p runtime-inputs
+# Download exact immutable artifact IDs, verify outer archive digests
+# before extracting, and keep the test candidate on this runner only.
+recover_exact_archive() {
+    local name="$1" id="$2" expected="$3"
+    local dest="runtime-inputs/$name.zip"
+    if [[ -n "${NOOIR_QA_ARCHIVE_DIR:-}" && -f "$NOOIR_QA_ARCHIVE_DIR/$name.zip" ]]; then
+        cp -- "$NOOIR_QA_ARCHIVE_DIR/$name.zip" "$dest"
+    else
+        gh auth status
+        gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$id/zip" > "$dest.tmp" || {
+            rm -f -- "$dest.tmp"
+            echo "Cannot retrieve exact $name artifact $id. Restore the original archive as $name.zip in NOOIR_QA_ARCHIVE_DIR; do not substitute a regenerated ZIP." >&2
+            exit 1
+        }
+        mv -- "$dest.tmp" "$dest"
+    fi
+    printf '%s  %s\n' "$expected" "$dest" | sha256sum --strict -c -
+}
+recover_exact_archive harness 15518038470 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045
+recover_exact_archive baseline 15445081508 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec
+(cd runtime-inputs && printf '%s  %s\n' 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045 harness.zip 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -)
+python - <<'PY'
+from pathlib import Path
+import zipfile,stat
+for name in ('harness','baseline'):
+    root=Path('runtime-inputs',name).resolve()
+    root.mkdir()
+    with zipfile.ZipFile(Path('runtime-inputs',name+'.zip')) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist())==len(set(archive.namelist()))
+        for entry in archive.infolist():
+            assert root in (root/entry.filename).resolve().parents
+            assert not stat.S_ISLNK(entry.external_attr>>16)
+        archive.extractall(root)
+PY
+(cd runtime-inputs/harness && sha256sum -c SHA256SUMS)
+test -s runtime-inputs/baseline/mihonnooir-desktop-preview.jar
+)
+
 checkout_exact() {
     local url="$1" ref="$2" dest="$3"
     git init -q "$dest"
@@ -351,33 +398,6 @@ with zipfile.ZipFile(expected) as src,zipfile.ZipFile(server) as dst:
     assert not missing and not mismatch,(missing[:20],mismatch[:20])
 print('PASS: every distinct physical member and generated class verified in separate normalized archive')
 PY
-)
-
-printf '%s\n' 'Retrieve exact previously verified migration harness and app baseline'
-(
-set -euo pipefail
-mkdir -p runtime-inputs
-# Download exact immutable artifact IDs, verify outer archive digests
-# before extracting, and keep the test candidate on this runner only.
-gh api repos/toshio2011/mihon-nooir/actions/artifacts/15518038470/zip > runtime-inputs/harness.zip
-gh api repos/toshio2011/mihon-nooir/actions/artifacts/15445081508/zip > runtime-inputs/baseline.zip
-(cd runtime-inputs && printf '%s  %s\n' 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045 harness.zip 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -)
-python - <<'PY'
-from pathlib import Path
-import zipfile,stat
-for name in ('harness','baseline'):
-    root=Path('runtime-inputs',name).resolve()
-    root.mkdir()
-    with zipfile.ZipFile(Path('runtime-inputs',name+'.zip')) as archive:
-        assert archive.testzip() is None
-        assert len(archive.namelist())==len(set(archive.namelist()))
-        for entry in archive.infolist():
-            assert root in (root/entry.filename).resolve().parents
-            assert not stat.S_ISLNK(entry.external_attr>>16)
-        archive.extractall(root)
-PY
-(cd runtime-inputs/harness && sha256sum -c SHA256SUMS)
-test -s runtime-inputs/baseline/mihonnooir-desktop-preview.jar
 )
 
 printf '%s\n' 'Run isolated native migration, bounds, backup and rollback smoke on generated backend'
