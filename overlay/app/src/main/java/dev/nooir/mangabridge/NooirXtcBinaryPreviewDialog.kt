@@ -132,7 +132,8 @@ fun NooirXtcBinaryPreviewDialog(onDismiss: () -> Unit) {
         }
     }
     val bitmap = shown?.getOrNull()
-    DisposableEffect(bitmap) { onDispose { bitmap?.recycle() } }
+    // The painter/render thread can outlive the state holding this bitmap.
+    // Let GC reclaim it when Compose releases the last reference.
 
     AlertDialog(
         onDismissRequest = onDismiss,

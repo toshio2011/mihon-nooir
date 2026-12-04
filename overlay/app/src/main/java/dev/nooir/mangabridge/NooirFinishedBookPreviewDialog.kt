@@ -89,10 +89,8 @@ internal fun NooirFinishedBookPreviewDialog(
             decoding = false
         }
     }
-    DisposableEffect(bitmap) {
-        val image = bitmap
-        onDispose { image?.recycle() }
-    }
+    // Compose's display list can still reference the previous image after state changes.
+    // Do not recycle displayed bitmaps; GC releases them after the renderer is finished.
 
     AlertDialog(
         onDismissRequest = onDismiss,

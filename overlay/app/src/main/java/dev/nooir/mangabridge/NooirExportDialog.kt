@@ -22,7 +22,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -279,7 +278,8 @@ fun NooirExportDialog(
                             }
                         }
                         val originalBitmap=original?.getOrNull()
-                        DisposableEffect(originalBitmap){onDispose{originalBitmap?.recycle()}}
+                        // ImageBitmap wraps the Android Bitmap. Compose may draw it after an effect
+                        // is disposed, so displayed bitmaps must be reclaimed by GC, not recycle().
                         Text("Back to conversion settings to adjust; reopen preview to see the updated result.")
                         TextButton(onClick = { previewRefresh++; previewIndex = 0 }) {
                             Text("Refresh preview")
@@ -320,7 +320,7 @@ fun NooirExportDialog(
                                 }
                             }
                         }
-                        DisposableEffect(displayBitmap){onDispose{displayBitmap?.recycle()}}
+                        // Keep only the visible display bitmap in state; let rendering release old references.
                         if(originalView){
                             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
                                 if(originalBitmap!=null)Image(originalBitmap.asImageBitmap(),"Original manga page",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
