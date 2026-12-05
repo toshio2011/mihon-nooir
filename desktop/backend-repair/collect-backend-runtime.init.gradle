@@ -1,0 +1,72 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.jvm.JvmLibrary
+import org.gradle.language.base.artifact.SourcesArtifact
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+// No application compilation. Record selected external runtime artifacts and
+// collect exact publisher POM/source identities separately from local projects.
+gradle.projectsEvaluated {
+    def server = gradle.rootProject.project(':server')
+    server.tasks.register('nooirCollectBackendRuntimeSources') {
+        doLast {
+            def dest = new File(System.getenv('NOOIR_BACKEND_SOURCE_OUTPUT') ?: '')
+            if (!dest.isAbsolute() || dest.exists()) throw new GradleException('Use a fresh absolute source-output directory')
+            dest.mkdirs()
+            def config = server.configurations.getByName('runtimeClasspath')
+            def external = config.incoming.artifactView { componentFilter { it instanceof ModuleComponentIdentifier } }.artifacts.artifacts
+            def digest = { File f ->
+                def md=MessageDigest.getInstance('SHA-256')
+                f.withInputStream { stream ->
+                    byte[] buf=new byte[65536]; int n
+                    while ((n=stream.read(buf))!=-1) md.update(buf,0,n)
+                }
+                md.digest().encodeHex().toString()
+            }
+            def artifacts=external.collect { a ->
+                def id=a.id.componentIdentifier
+                [group:id.group,module:id.module,version:id.version,file:a.file.name,sha256:digest(a.file),bytes:a.file.length()]
+            }.sort { a,b -> (a.group+':'+a.module+':'+a.version+':'+a.file) <=> (b.group+':'+b.module+':'+b.version+':'+b.file) }
+            def components=config.incoming.resolutionResult.allComponents.findAll { it.id instanceof ModuleComponentIdentifier }
+            def ids=components.collect{it.id}.unique()
+            def key={ id -> id.group+':'+id.module+':'+id.version }
+            def records=[:]
+            ids.each { id -> records[key(id)]=[coordinate:key(id),pom:[],sources:[],unavailable:[]] }
+            def capture={ query, type, field ->
+                query.resolvedComponents.each { result ->
+                    def row=records[key(result.id)]
+                    if(row==null) return
+                    result.getArtifacts(type).each { a ->
+                        if(a instanceof ResolvedArtifactResult) {
+                            def hash=digest(a.file)
+                            def suffix=field=='pom'?'.pom':'.jar'
+                            def relative=field+'/'+hash+suffix
+                            def target=new File(dest,relative)
+                            target.parentFile.mkdirs()
+                            if(!target.exists()) java.nio.file.Files.copy(a.file.toPath(),target.toPath())
+                            if(digest(target)!=hash) throw new GradleException('Source copy checksum mismatch')
+                            row[field]<<[file:a.file.name,path:relative,sha256:hash,bytes:a.file.length()]
+                        } else {
+                            row.unavailable<<[kind:field,reason:a.failure.message]
+                        }
+                    }
+                }
+                query.unresolvedComponents.each { result ->
+                    def row=records[key(result.id)]
+                    if(row!=null) row.unavailable<<[kind:field,reason:result.failure.message]
+                }
+            }
+            capture(server.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule,MavenPomArtifact).execute(),MavenPomArtifact,'pom')
+            capture(server.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(JvmLibrary,SourcesArtifact).execute(),SourcesArtifact,'sources')
+            def report=[resolved_runtime_artifacts:artifacts,components:records.values().sort{it.coordinate},
+                project_components:config.incoming.resolutionResult.allComponents.findAll{!(it.id instanceof ModuleComponentIdentifier)}.collect{it.id.displayName},
+                note:'Exact resolved external runtime inputs and publisher source/POM availability; source archive availability is not license approval or proof of complete native corresponding source. POM-only metapackages may be excluded by shadowJar. No executable built.']
+            new File(dest,'backend-runtime-source-inventory.json').text=JsonOutput.prettyPrint(JsonOutput.toJson(report))
+            println("PASS: selected "+artifacts.size()+" external runtime artifacts; "+records.size()+" resolved components; "+records.values().count{!it.sources.isEmpty()}+" publisher source groups; "+records.values().count{!it.pom.isEmpty()}+" POM groups")
+        }
+    }
+}

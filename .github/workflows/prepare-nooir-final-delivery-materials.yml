@@ -1,0 +1,72 @@
+name: Prepare Nooir final delivery materials
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/prepare-nooir-final-delivery-materials.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  notice-assembly:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble actual recipient notices from accepted Windows evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15846121461/zip > evidence.zip
+          printf '%s  %s\n' 54a9f150198852ba08933c95947f68e930658492d344e689168a337d6d5d781a evidence.zip | sha256sum --strict -c -
+          unzip -q evidence.zip
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15912219561/zip > native.zip
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15778926434/zip > publisher.zip
+          python -B desktop/backend-repair/assemble-delivery-notices.py local-reconstruction-evidence native.zip publisher.zip recipient-notices
+          (cd recipient-notices && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-assembled-recipient-notices
+          path: recipient-notices/
+          if-no-files-found: error
+          retention-days: 30
+  backend-source-inventory:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve exact upstream runtime graph and source artifacts only
+        run: |
+          set -euo pipefail
+          git init -q backend
+          git -C backend config core.autocrlf false
+          git -C backend remote add origin https://github.com/Suwayomi/Suwayomi-Server.git
+          git -C backend fetch --depth=1 origin 40bc5da57820324ed0ae724cbbc020cc4673b594
+          git -C backend checkout --detach FETCH_HEAD
+          test "$(git -C backend rev-parse HEAD)" = 40bc5da57820324ed0ae724cbbc020cc4673b594
+          export NOOIR_BACKEND_SOURCE_OUTPUT="$RUNNER_TEMP/nooir-backend-source-inputs"
+          chmod +x backend/gradlew
+          (cd backend && ./gradlew --no-daemon --console=plain --max-workers=2 -I "$GITHUB_WORKSPACE/desktop/backend-repair/collect-backend-runtime.init.gradle" :server:nooirCollectBackendRuntimeSources)
+          mkdir backend-inventory
+          cp "$NOOIR_BACKEND_SOURCE_OUTPUT/backend-runtime-source-inventory.json" backend-inventory/
+          cp -R "$NOOIR_BACKEND_SOURCE_OUTPUT/pom" backend-inventory/
+          # Only identity and POM metadata retained here; do not upload dependencies or binaries.
+          (cd backend-inventory && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../backend-inventory.sha256)
+          mv backend-inventory.sha256 backend-inventory/SHA256SUMS.txt
+          (cd backend-inventory && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-backend-runtime-source-inventory
+          path: backend-inventory/
+          if-no-files-found: error
+          retention-days: 30
