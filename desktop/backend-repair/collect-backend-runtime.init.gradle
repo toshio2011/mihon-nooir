@@ -1,6 +1,7 @@
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
-import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.UnresolvedComponentResult
+import org.gradle.api.artifacts.result.UnresolvedArtifactResult
 import org.gradle.jvm.JvmLibrary
 import org.gradle.language.base.artifact.SourcesArtifact
 import org.gradle.maven.MavenModule
@@ -40,7 +41,7 @@ gradle.projectsEvaluated {
             def records=[:]
             ids.each { id -> records[key(id)]=[coordinate:key(id),pom:[],sources:[],unavailable:[]] }
             def capture={ query, type, field ->
-                query.resolvedComponents.each { result ->
+                query.getResolvedComponents().each { result ->
                     def row=records[key(result.id)]
                     if(row==null) return
                     result.getArtifacts(type).each { a ->
@@ -53,14 +54,28 @@ gradle.projectsEvaluated {
                             if(!target.exists()) java.nio.file.Files.copy(a.file.toPath(),target.toPath())
                             if(digest(target)!=hash) throw new GradleException('Source copy checksum mismatch')
                             row[field]<<[file:a.file.name,path:relative,sha256:hash,bytes:a.file.length()]
-                        } else {
+                        } else if(a instanceof UnresolvedArtifactResult) {
                             row.unavailable<<[kind:field,reason:a.failure.message]
+                        } else {
+                            throw new GradleException('Unexpected artifact result type: '+a.class.name)
                         }
                     }
                 }
-                query.unresolvedComponents.each { result ->
+                // ArtifactResolutionResult exposes getComponents() and
+                // getResolvedComponents(), not getUnresolvedComponents().
+                // Preserve failures without silently omitting any queried module.
+                query.getComponents().findAll { it instanceof UnresolvedComponentResult }.each { result ->
                     def row=records[key(result.id)]
                     if(row!=null) row.unavailable<<[kind:field,reason:result.failure.message]
+                }
+                def returned=query.getComponents().collect { key(it.id) }.toSet()
+                ids.each { id ->
+                    def row=records[key(id)]
+                    if(!returned.contains(key(id))) {
+                        row.unavailable<<[kind:field,reason:'No component result returned']
+                    } else if(row[field].isEmpty() && !row.unavailable.any{it.kind==field}) {
+                        row.unavailable<<[kind:field,reason:'No matching artifact returned']
+                    }
                 }
             }
             capture(server.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule,MavenPomArtifact).execute(),MavenPomArtifact,'pom')
