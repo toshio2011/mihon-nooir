@@ -371,6 +371,10 @@ printf '%s\n' 'Build complete experimental Suwayomi server and verify generated 
 set -euo pipefail
 cd upstream
 ./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :server:shadowJar 2>&1 | tee ../evidence/server-build.log
+# Collect the actual repaired build's runtime graph, source archives and original notices.
+# The source collector does not execute the runtime dependencies.
+export NOOIR_BACKEND_SOURCE_OUTPUT="$(cd .. && pwd -W)/backend-source-inputs"
+./gradlew --no-daemon --no-configuration-cache --console=plain --max-workers=2 -I "$DELIVERY_RECIPE_DIR/collect-delivery-backend-runtime.init.gradle" :server:nooirCollectBackendRuntimeSources
 cd ..
 python - <<'PY'
 import collections,hashlib,json,pathlib,shutil,zipfile
@@ -1117,5 +1121,8 @@ python "$DELIVERY_RECIPE_DIR/assemble-delivery-notices.py" evidence runtime-inpu
 (cd delivery/third-party-notices && sha256sum --strict -c SHA256SUMS.txt)
 # Verify the actual copied source-review archive before announcing completion.
 (cd delivery/generated-source-review && sha256sum --strict -c SHA256SUMS.txt)
+# Actual corresponding source and notices are part of the recipient bundle.
+gh api repos/toshio2011/mihon-nooir/actions/artifacts/15922690991/zip > runtime-inputs/backend-upstream-inventory.zip
+python "$DELIVERY_RECIPE_DIR/finalize-windows-test-delivery.py" "$(pwd -W)" "$DELIVERY_RECIPE_DIR"
 echo 'LOCAL BUILD COMPLETE. Open delivery/Start-Nooir-Hub-Isolated-QA.ps1 using PowerShell 7.'
 echo 'Do not distribute this QA package or overwrite the normal library. This is a locally built isolated test only.'
