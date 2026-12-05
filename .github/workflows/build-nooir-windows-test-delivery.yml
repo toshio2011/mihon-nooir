@@ -9,7 +9,7 @@ permissions:
   actions: read
 concurrency:
   group: nooir-windows-test-delivery
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   native-windows:
     if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release-candidate/nooir-hub-consolidated-20261204'
@@ -36,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n desktop/backend-repair/build-nooir-windows-delivery.sh
+          python -m py_compile desktop/backend-repair/finalize-windows-test-delivery.py desktop/backend-repair/assemble-delivery-notices.py
           grep -F 'JAVA_RUNTIME_VERSION="21.0.13.1+2-LTS"' "$(cygpath -u "$JAVA_HOME")/release"
           grep -F 'SOURCE=".:git:8799347eca78"' "$(cygpath -u "$JAVA_HOME")/release"
           grep -F 'BUILD_SOURCE="git:8d9fd6fa96e5066571a13823b07c2934e5958d8b"' "$(cygpath -u "$JAVA_HOME")/release"

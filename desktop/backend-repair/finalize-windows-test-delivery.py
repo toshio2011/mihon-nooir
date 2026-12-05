@@ -25,7 +25,7 @@ with zipfile.ZipFile(upstream) as z:
     prior=json.loads(z.read('backend-runtime-source-inventory.json'))
 expected={':'.join(row[k] for k in ('group','module','version')):row for row in prior['resolved_runtime_artifacts'] if row['file'].endswith('.jar') and not (row['group']=='com.github.Suwayomi' and row['module']=='android-jar')}
 assert expected==actual,'Repaired external JAR graph changed: '+str(sorted(expected.keys()^actual.keys()))
-assert len(actual)==204
+assert len(actual)==202 # 205 inputs minus two POM-only metapackages and one SDK-derived JAR
 components={r['coordinate']:r for r in report['components']}
 # Preserve source packages and exact publisher POMs for the actual shipped
 # input modules. Source-less BOMs/metapackages are not shipped code.
