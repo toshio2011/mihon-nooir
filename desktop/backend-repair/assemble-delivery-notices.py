@@ -7,6 +7,7 @@ import json
 import pathlib
 import re
 import sys
+import subprocess
 import zipfile
 
 HERE=pathlib.Path(__file__).resolve().parent
@@ -112,7 +113,11 @@ extras={
  'JSON-java-20250517-LICENSE.txt':'2ef9799e082fa18e62fc5f1fd5ec853e7547bb8e',
 }
 for name,blob in extras.items():
-    data=(HERE/'delivery-notices'/name).read_bytes()
+    # Read the tracked blob, not a Windows autocrlf-transformed worktree.
+    path='desktop/backend-repair/delivery-notices/'+name
+    observed=subprocess.check_output(['git','-C',str(HERE),'rev-parse','HEAD:'+path],text=True).strip()
+    assert observed==blob,(name,observed,blob)
+    data=subprocess.check_output(['git','-C',str(HERE),'cat-file','blob',blob])
     assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==blob,name
     save('supplemental/'+name,data)
 report=dict(native_artifact_sha256=native_sha,publisher_review_sha256=review_sha,

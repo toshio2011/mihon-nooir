@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Finalize a retained isolated test package. No public release or trust changes."""
-import hashlib,json,pathlib,shutil,sys,zipfile,re,urllib.request,io,tarfile
+import hashlib,json,pathlib,shutil,sys,zipfile,re,io,tarfile,os,subprocess
 root,recipe=map(pathlib.Path,sys.argv[1:])
 delivery=root/'delivery'
 inputs=root/'backend-source-inputs'
@@ -66,17 +66,18 @@ text(target/'source-availability.json',json.dumps(dict(shipped_external_jars=len
 # Original Apache 2.0 license accompanies the pinned AOSP notice and
 # normalized declarations. Retain the exact build recipe itself as well.
 generated=delivery/'generated-source-review'
-shutil.copyfile(recipe/'delivery-notices'/'Skiko-0.9.4.2-LICENSE.txt',generated/'generated-android-input'/'APACHE-2.0.txt')
+apache_blob='261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64'
+assert subprocess.check_output(['git','-C',str(recipe),'rev-parse','HEAD:desktop/backend-repair/delivery-notices/Skiko-0.9.4.2-LICENSE.txt'],text=True).strip()==apache_blob
+apache=subprocess.check_output(['git','-C',str(recipe),'cat-file','blob',apache_blob])
+assert hashlib.sha1(b'blob '+str(len(apache)).encode()+b'\0'+apache).hexdigest()==apache_blob
+(generated/'generated-android-input'/'APACHE-2.0.txt').write_bytes(apache)
 text(generated/'generated-android-input'/'PROVENANCE.txt','Generated Android API declarations derived from AOSP frameworks/base 34a1b9c951c38537ab96b69bc308f6e0884823f5, not redistributed Android SDK class bytes. See AOSP-FRAMEWORK-NOTICE.txt and APACHE-2.0.txt. The normalized Java inputs were generated and modified for Nooir Hub compatibility; see compile-normalization.json and the exact build recipe.\n')
 # Supply the exact cron4j source release in addition to its publisher source JAR.
 # LGPL 2.1 source and relinking materials must accompany the shaded library.
-cron_url='https://downloads.sourceforge.net/project/cron4j/cron4j/2.2.5/cron4j-2.2.5.zip'
+# The release input was fetched and verified before the expensive build.
 cron_expected='c96763a5a41314dcd2f4106890e0dcff315b088405cd623af814b1d95f877c1d'
-# Prefer verified publisher source archives already obtained. The full
-# upstream source distribution is separately preserved when retrieved.
-# Do not execute or redistribute an unverified download.
-with urllib.request.urlopen(urllib.request.Request(cron_url,headers={'User-Agent':'Nooir-Hub-source-collector/1'}),timeout=120) as response:
-    cron=response.read(4*1024*1024+1)
+cron_file=pathlib.Path(os.environ['NOOIR_CRON4J_SOURCE_ARCHIVE'])
+cron=cron_file.read_bytes()
 assert sha(cron)==cron_expected,'cron4j release archive checksum mismatch'
 with zipfile.ZipFile(io.BytesIO(cron)) as z:
     assert z.testzip() is None
