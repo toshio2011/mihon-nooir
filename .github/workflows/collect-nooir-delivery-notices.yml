@@ -1,0 +1,29 @@
+name: Collect Nooir native delivery notices
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/collect-nooir-delivery-notices.yml', 'desktop/backend-repair/collect-native-delivery-notices.py']
+permissions:
+  contents: read
+jobs:
+  collect:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release-candidate/nooir-hub-consolidated-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble actual pinned native notice files
+        run: |
+          set -euo pipefail
+          python desktop/backend-repair/collect-native-delivery-notices.py native-delivery-notices
+          (cd native-delivery-notices && sha256sum --strict -c SHA256SUMS.txt)
+      - name: Retain actual native attribution materials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nooir-native-delivery-notices
+          path: native-delivery-notices/
+          if-no-files-found: warn
+          retention-days: 30

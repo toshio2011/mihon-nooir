@@ -5,6 +5,7 @@
 # No APK, release, secret, deployment, ordinary library, or repository mutation.
 set -Eeuo pipefail
 unset PYTHONOPTIMIZE
+DELIVERY_RECIPE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 export PYTHONUTF8=1
 export NOOIR_QA_PLATFORM=windows-x64
 case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo 'Run in Git Bash on Windows.' >&2; exit 1;; esac
@@ -1108,6 +1109,9 @@ echo 'PASS: exact publisher runtime source, build revision and application sourc
 )
 cp -R generated-source-review delivery/
 cp -R evidence delivery/build-evidence
+# Assemble actual native notices alongside the tested application.
+python "$DELIVERY_RECIPE_DIR/collect-native-delivery-notices.py" delivery/native-notices
+(cd delivery/native-notices && sha256sum --strict -c SHA256SUMS.txt)
 # Verify the actual copied source-review archive before announcing completion.
 (cd delivery/generated-source-review && sha256sum --strict -c SHA256SUMS.txt)
 echo 'LOCAL BUILD COMPLETE. Open delivery/Start-Nooir-Hub-Isolated-QA.ps1 using PowerShell 7.'
