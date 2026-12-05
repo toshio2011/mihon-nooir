@@ -1110,8 +1110,11 @@ echo 'PASS: exact publisher runtime source, build revision and application sourc
 cp -R generated-source-review delivery/
 cp -R evidence delivery/build-evidence
 # Assemble actual native notices alongside the tested application.
-python "$DELIVERY_RECIPE_DIR/collect-native-delivery-notices.py" delivery/native-notices
-(cd delivery/native-notices && sha256sum --strict -c SHA256SUMS.txt)
+# Reuse exact completed notice and publisher review artifacts; no repeated collection.
+gh api repos/toshio2011/mihon-nooir/actions/artifacts/15912219561/zip > runtime-inputs/native-delivery-notices.zip
+gh api repos/toshio2011/mihon-nooir/actions/artifacts/15778926434/zip > runtime-inputs/publisher-attribution.zip
+python "$DELIVERY_RECIPE_DIR/assemble-delivery-notices.py" evidence runtime-inputs/native-delivery-notices.zip runtime-inputs/publisher-attribution.zip delivery/third-party-notices
+(cd delivery/third-party-notices && sha256sum --strict -c SHA256SUMS.txt)
 # Verify the actual copied source-review archive before announcing completion.
 (cd delivery/generated-source-review && sha256sum --strict -c SHA256SUMS.txt)
 echo 'LOCAL BUILD COMPLETE. Open delivery/Start-Nooir-Hub-Isolated-QA.ps1 using PowerShell 7.'
