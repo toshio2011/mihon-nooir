@@ -7,32 +7,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  notice-assembly:
-    if: github.repository == 'toshio2011/mihon-nooir'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Assemble actual recipient notices from accepted Windows evidence
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15846121461/zip > evidence.zip
-          printf '%s  %s\n' 54a9f150198852ba08933c95947f68e930658492d344e689168a337d6d5d781a evidence.zip | sha256sum --strict -c -
-          unzip -q evidence.zip
-          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15912219561/zip > native.zip
-          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15778926434/zip > publisher.zip
-          python -B desktop/backend-repair/assemble-delivery-notices.py local-reconstruction-evidence native.zip publisher.zip recipient-notices
-          (cd recipient-notices && sha256sum --strict -c SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: nooir-assembled-recipient-notices
-          path: recipient-notices/
-          if-no-files-found: error
-          retention-days: 30
   backend-source-inventory:
     if: github.repository == 'toshio2011/mihon-nooir'
     runs-on: ubuntu-24.04
@@ -56,7 +30,18 @@ jobs:
           test "$(git -C backend rev-parse HEAD)" = 40bc5da57820324ed0ae724cbbc020cc4673b594
           export NOOIR_BACKEND_SOURCE_OUTPUT="$RUNNER_TEMP/nooir-backend-source-inputs"
           chmod +x backend/gradlew
-          (cd backend && ./gradlew --no-daemon --console=plain --max-workers=2 -I "$GITHUB_WORKSPACE/desktop/backend-repair/collect-backend-runtime.init.gradle" :server:nooirCollectBackendRuntimeSources)
+          # Retry transient publisher throttling only; do not repeat code/config errors.
+          for attempt in 1 2 3; do
+            set +e
+            (cd backend && ./gradlew --no-daemon --console=plain --max-workers=2 -I "$GITHUB_WORKSPACE/desktop/backend-repair/collect-backend-runtime.init.gradle" :server:nooirCollectBackendRuntimeSources) 2>&1 | tee "$RUNNER_TEMP/backend-source-attempt-$attempt.log"
+            status=$? 
+            set -e
+            if [[ "$status" == 0 ]]; then break; fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eiq 'status code 429|Too Many Requests|HTTP 429' "$RUNNER_TEMP/backend-source-attempt-$attempt.log"; then exit "$status"; fi
+            # The collector requires a fresh destination; move only its own scratch output.
+            if [[ -d "$NOOIR_BACKEND_SOURCE_OUTPUT" ]]; then mv "$NOOIR_BACKEND_SOURCE_OUTPUT" "$NOOIR_BACKEND_SOURCE_OUTPUT-attempt-$attempt"; fi
+            sleep "$((attempt * 30))"
+          done
           mkdir backend-inventory
           cp "$NOOIR_BACKEND_SOURCE_OUTPUT/backend-runtime-source-inventory.json" backend-inventory/
           cp -R "$NOOIR_BACKEND_SOURCE_OUTPUT/pom" backend-inventory/

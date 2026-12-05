@@ -11,7 +11,10 @@ import java.security.MessageDigest
 // No application compilation. Record selected external runtime artifacts and
 // collect exact publisher POM/source identities separately from local projects.
 gradle.projectsEvaluated {
-    def server = gradle.rootProject.project(':server')
+    // Init scripts also run in buildSrc and included builds.
+    // Register only on the actual server-containing upstream project.
+    def server = gradle.rootProject.findProject(':server')
+    if (server == null || server.configurations.findByName('runtimeClasspath') == null) return
     server.tasks.register('nooirCollectBackendRuntimeSources') {
         doLast {
             def dest = new File(System.getenv('NOOIR_BACKEND_SOURCE_OUTPUT') ?: '')
