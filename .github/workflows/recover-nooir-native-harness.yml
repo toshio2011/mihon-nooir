@@ -1,0 +1,51 @@
+name: Recover expired Nooir native test harness
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/recover-nooir-native-harness.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release-candidate/nooir-hub-consolidated-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact compiler and verified baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nooir-toolchain"
+          cd "$RUNNER_TEMP/nooir-toolchain"
+          curl --fail --location --retry 3 --max-time 300 'https://github.com/JetBrains/kotlin/releases/download/v2.4.0/kotlin-compiler-2.4.0.zip' -o kotlin.zip
+          printf '%s  %s\n' ba1b9e6eb6ddc3275079224f2e9ea4a2b02eef7d59ce2d38404f04b22613c20a kotlin.zip | sha256sum --strict -c -
+          unzip -q kotlin.zip
+          curl --fail --location --retry 3 --max-time 300 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz' -o jdk.tar.gz
+          printf '%s  %s\n' bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e jdk.tar.gz | sha256sum --strict -c -
+          mkdir jdk
+          tar -xzf jdk.tar.gz -C jdk --strip-components=1
+          echo "JAVA_HOME=$PWD/jdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$PWD/jdk/bin" "$PWD/kotlinc/bin" >> "$GITHUB_PATH"
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15445081508/zip > baseline.zip
+          printf '%s  %s\n' 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum --strict -c -
+      - name: Recover only original compiled test members
+        run: |
+          set -euo pipefail
+          bash -n desktop/backend-repair/recover-native-harness.sh
+          export PATH="$RUNNER_TEMP/nooir-toolchain/jdk/bin:$RUNNER_TEMP/nooir-toolchain/kotlinc/bin:$PATH"
+          bash desktop/backend-repair/recover-native-harness.sh "$RUNNER_TEMP/nooir-toolchain/baseline.zip" "$RUNNER_TEMP/nooir-harness-recovery"
+          mkdir recovered-harness
+          cp "$RUNNER_TEMP/nooir-harness-recovery/recovered-harness/"{smoke.jar,managed-launcher.jar,SHA256SUMS,recovery-provenance.json} recovered-harness/
+          (cd recovered-harness && sha256sum --strict -c SHA256SUMS)
+      - name: Retain verified test-only harness (no server, app or third-party runtime)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nooir-recovered-native-harness-QA-only
+          path: recovered-harness/
+          if-no-files-found: error
+          retention-days: 30

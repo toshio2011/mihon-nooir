@@ -33,6 +33,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 PY
 java -version
 kotlinc -version
+java -version 2>&1 | grep -F '21.0.13.1'
+kotlinc -version 2>&1 | grep -F 'kotlinc-jvm 2.4.0'
 cd source
 # Original compile step from exact-final-backend-native-qa.yml at pinned revision;
 # diagnostic server path is unused at compilation, no server is executed here.
