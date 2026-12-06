@@ -1,5 +1,7 @@
 # Nooir Tools — quick start
 
+> **Version scope:** Nooir Hub is the forthcoming name of MihonNooir. This guide describes public v1.0.22 unless a candidate feature is explicitly marked. For the corrected signed Android and isolated Windows test builds, see [Nooir Hub testing](NOOIR_HUB_TESTING.md). Platform and firmware support vary; do not assume Android-only workflows or device profiles imply Windows feature parity.
+
 > **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). Android is officially signed; Windows Compose and alternative native desktop packages are unsigned previews. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
 
 [← MihonNooir home](../README.md) · [All guides](README.md) · [Getting started](GETTING_STARTED.md)

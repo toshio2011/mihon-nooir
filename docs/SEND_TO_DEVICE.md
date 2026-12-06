@@ -1,5 +1,7 @@
 # Send to Device — Android and Windows v1.0.22
 
+> **Version scope:** Nooir Hub is the forthcoming name of MihonNooir. This guide describes public v1.0.22 unless a candidate feature is explicitly marked. For the corrected signed Android and isolated Windows test builds, see [Nooir Hub testing](NOOIR_HUB_TESTING.md). Platform and firmware support vary; do not assume Android-only workflows or device profiles imply Windows feature parity.
+
 > Included in v1.0.22 Android and Windows x64 Compose preview. Physical Picco acceptance remains pending; direct Wi-Fi requires compatible installed firmware. See the [Windows visual guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#8-send-to-device).
 
 ## 1. Choose your reader and firmware

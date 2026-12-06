@@ -1,5 +1,7 @@
 # Reader interoperability debugging — readable test books (21 October 2026)
 
+> **Version scope:** Nooir Hub is the forthcoming name of MihonNooir. This guide describes public v1.0.22 unless a candidate feature is explicitly marked. For the corrected signed Android and isolated Windows test builds, see [Nooir Hub testing](NOOIR_HUB_TESTING.md). Platform and firmware support vary; do not assume Android-only workflows or device profiles imply Windows feature parity.
+
 > This is the original dated diagnostic fixture explanation, not current release status. For the latest verified Android version and actual-build smoke tests, see [v1.0.19 release notes](releases/v1.0.19.md) and [format guidance](EXPORT_FORMATS_EPUB2.md).
 
 

@@ -1,5 +1,7 @@
 # Formats, image conversion and metadata
 
+> **Version scope:** Nooir Hub is the forthcoming name of MihonNooir. This guide describes public v1.0.22 unless a candidate feature is explicitly marked. For the corrected signed Android and isolated Windows test builds, see [Nooir Hub testing](NOOIR_HUB_TESTING.md). Platform and firmware support vary; do not assume Android-only workflows or device profiles imply Windows feature parity.
+
 > **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). Android is officially signed; Windows Compose and alternative native desktop packages are unsigned previews. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
 
 [← Back to README](../README.md) · [All guides](README.md) · [Choose chapters](CHAPTER_SELECTION.md) · [Getting started](GETTING_STARTED.md) · [Wi-Fi transfer](WIFI_TRANSFER.md)
@@ -125,3 +127,7 @@ Format tests and the Android build run in GitHub Actions, but compatibility with
 ## Web/PDF exports use separate converters
 
 The **Web link → EPUB** tool can produce reflowable **selectable article text**, including **multiple public web links into one EPUB**, while **Web novels** can discover publicly visible chapters. **PDF → EPUB** attempts to keep genuine text mixed with illustrations/scans without AI/OCR. They are separate from this **manga image-to-format conversion** tool. See [Web link](WEB_TO_READER.md), [multi-link and novels](WEB_NOVELS.md), and [PDF conversion](PDF_TO_EPUB.md).
+
+## Nooir Hub candidate: live preview
+
+The signed Android test candidate adds fullscreen Original/Converted live preview. Navigate the source image/page separately from the converted screen or split. Return to export settings, change a setting and reopen preview to inspect the updated output. Windows Compose test candidate provides a separate resizable live conversion preview window; see [Windows export guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#4-export-manga-for-an-e-reader). Inspect the actual finished file before transfer. The current public v1.0.22 preview workflow remains as described above. Candidate UI screenshots and physical acceptance are pending.

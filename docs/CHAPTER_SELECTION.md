@@ -1,5 +1,7 @@
 # Choosing chapters for manga export
 
+> **Version scope:** Nooir Hub is the forthcoming name of MihonNooir. This guide describes public v1.0.22 unless a candidate feature is explicitly marked. For the corrected signed Android and isolated Windows test builds, see [Nooir Hub testing](NOOIR_HUB_TESTING.md). Platform and firmware support vary; do not assume Android-only workflows or device profiles imply Windows feature parity.
+
 > **Screenshot guide:** Chapter selection screenshots are pending; the actual [Android visual walkthrough](ANDROID_VISUAL_GUIDE.md#screenshot-coverage-by-task) currently illustrates the local converter and finished-book viewer, not the manga Export dialog.
 
 [← Documentation](README.md) · [Main README](../README.md) · [Getting started](GETTING_STARTED.md) · [Wi-Fi transfer](WIFI_TRANSFER.md)
@@ -60,3 +62,7 @@ The **More → Nooir Tools → Universal Book Converter → Local files** picker
 - **I want one file per chapter instead of one combined book:** The current manga details export creates a single combined file. Automatic split-by-chapter/volume is tracked on the [roadmap](https://github.com/toshio2011/mihon-nooir/issues/8).
 
 The chapter-selection behavior above is based on the **pinned Mihon UI and MihonNooir exporter code**. Exact icon placement can vary slightly by device size and build. [Report problems or request refinements](https://github.com/toshio2011/mihon-nooir/issues).
+
+## Nooir Hub candidate: live preview
+
+The signed Android test candidate adds fullscreen Original/Converted live preview. Navigate the source image/page separately from the converted screen or split. Return to export settings, change a setting and reopen preview to inspect the updated output. Windows Compose test candidate provides a separate resizable live conversion preview window; see [Windows export guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#4-export-manga-for-an-e-reader). Inspect the actual finished file before transfer. The current public v1.0.22 preview workflow remains as described above. Candidate UI screenshots and physical acceptance are pending.
