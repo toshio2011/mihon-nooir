@@ -1,5 +1,7 @@
 # MihonNooir — Android user guide
 
+> **Nooir Hub candidate:** for the corrected signed Android artifact and safe installation checklist, see [candidate testing](NOOIR_HUB_TESTING.md#android-install-and-check-the-corrected-candidate). The steps below are for public v1.0.22; the screenshots use older MihonNooir branding.
+
 > **Release status (30 November 2026):** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) is the latest official Android release. It uses the same persistent signing certificate as official v1.0.18 and v1.0.17. [Release notes and verification](releases/v1.0.22.md). Windows x64 portable preview is available.
 
 [← Homepage](../README.md) · [All guides](README.md) · [Nooir Tools quick start](NOOIR_TOOLS_QUICK_START.md) · [Wi-Fi guide](WIFI_TRANSFER.md)
@@ -34,7 +36,7 @@ Download from the [official v1.0.22 release](https://github.com/toshio2011/mihon
 
 [Current release notes](releases/v1.0.22.md) · [Build/update details](UPDATES.md)
 
-## Upcoming fullscreen preview
+## Fullscreen live preview — Nooir Hub test candidate
 
 The development candidate opens a fullscreen **Live preview** with Original and Converted views. Use **Previous/Next Page** to select the source image in a CBZ/ZIP, and **Previous/Next screen** to inspect individual converted panels or splits. Back returns to the export settings; reopen the preview after changing settings. Superseded preview work cooperatively cancels during archive scanning and frame generation. Large archives above 512 MiB or 5,000 images require a smaller archive or individual page image. The published v1.0.22 Android flow is unchanged; device performance and new screenshots remain to be verified.
 

@@ -1,10 +1,16 @@
-# MihonNooir user guides
+# Nooir Hub / MihonNooir user guides
 
 Everything you need to install, read, convert and transfer your books.
 
 [Home](../README.md) · [Official Android and Windows downloads](https://github.com/toshio2011/mihon-nooir/releases) · [Report an issue](https://github.com/toshio2011/mihon-nooir/issues)
 
-## Start here
+## Test candidate (not a public release)
+
+[Android and isolated Windows testing](NOOIR_HUB_TESTING.md) · [Release readiness](NOOIR_HUB_RELEASE_READINESS.md) · [Draft release notes](NOOIR_HUB_RELEASE_DRAFT.md)
+
+Public v1.0.22 remains MihonNooir. Do not mix public and candidate Windows installation instructions.
+
+## Start here — public v1.0.22
 
 | Platform | Guide |
 |---|---|

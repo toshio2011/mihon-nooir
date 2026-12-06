@@ -1,5 +1,7 @@
 # Update policy
 
+> **Nooir Hub transition:** the corrected signed Android candidate passed same-signature upgrade verification; Windows passed isolated native acceptance and packaging. Normal successor-version updater, production backend trust and migration remain release gates. [Testing](NOOIR_HUB_TESTING.md) · [Release readiness](NOOIR_HUB_RELEASE_READINESS.md). Public updater instructions below remain for released versions.
+
 > **Screenshot guide:** Version and update screenshots are pending; see the [illustrated Android guide](ANDROID_VISUAL_GUIDE.md) for release-source screen captures.
 
 ## Keeping the app up to date

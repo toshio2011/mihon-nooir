@@ -1,5 +1,7 @@
 # MihonNooir FAQ
 
+> **Nooir Hub rebrand:** the new name is implemented in controlled test candidates, not yet public release. [Testing](NOOIR_HUB_TESTING.md) · [Release readiness](NOOIR_HUB_RELEASE_READINESS.md).
+
 > **Screenshot guide:** For real Android screen examples, see the [illustrated Android guide](ANDROID_VISUAL_GUIDE.md), including actual finished XTCH pages.
 
 > **Current release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). Android is officially signed; Windows Compose and alternative native desktop packages are unsigned previews. See [release notes](releases/v1.0.22.md). Individual inputs, sources and reader firmware may behave differently.
@@ -7,6 +9,14 @@
 [← All guides](README.md) · [Nooir Tools quick start](NOOIR_TOOLS_QUICK_START.md) · [Getting started](GETTING_STARTED.md)
 
 > **Version:** Use the official v1.0.22 APK; [installation and update instructions](GETTING_STARTED.md). Draft Android and Windows builds may differ.
+
+### Is Nooir Hub a different app?
+
+Nooir Hub is the forthcoming name of MihonNooir, not a separate public Android package. Existing identity, signing and download paths are intended to remain compatible. Folio Nooir is separate firmware. Public users should use v1.0.22 until the official successor is published.
+
+### Why does the Windows test ZIP require Java 21?
+
+The isolated candidate bundles the UI runtime but uses external Java 21 for its repaired backend. Use the supplied PowerShell 7 launcher and dedicated test data folder. The public v1.0.22 preview has different instructions. [Candidate installation](NOOIR_HUB_TESTING.md#windows-isolated-candidate-installation).
 
 ### Where is the chapter picker?
 

@@ -4,7 +4,7 @@
 
 **Read. Convert. Connect.**
 
-> Rebrand development preview: the released v1.0.22 application is still named MihonNooir. Existing download URLs and installation instructions remain valid. See the [rebranding and upgrade compatibility plan](docs/NOOIR_HUB_REBRAND.md).
+> **Release status (6 December 2026):** public v1.0.22 remains MihonNooir. The signed Android and isolated Windows x64 Nooir Hub candidates are ready for maintainer testing, not public release. Existing public download URLs and installation instructions remain valid. [Candidate testing](docs/NOOIR_HUB_TESTING.md) · [Release readiness](docs/NOOIR_HUB_RELEASE_READINESS.md) · [Rebranding and compatibility](docs/NOOIR_HUB_REBRAND.md).
 
 Read manga on Android · Choose chapters · Convert books · Send to XTEink over Wi-Fi
 

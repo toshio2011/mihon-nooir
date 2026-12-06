@@ -1,5 +1,7 @@
 # Nooir Hub — rebrand implementation and release gates
 
+> **6 December checkpoint:** both corrected signed Android and retained Windows isolated test artifacts are available. [Testing](NOOIR_HUB_TESTING.md) · [Current release readiness](NOOIR_HUB_RELEASE_READINESS.md). Original implementation checklist is retained as the compatibility contract; release/production upgrade and visual acceptance remain open.
+
 **Read. Convert. Connect.**
 
 Nooir Hub is the new public-facing identity planned for MihonNooir (Android and desktop). Folio Nooir remains the separate e-ink firmware project. This is an unpublished development plan, not a new release or confirmation of trademark clearance.
