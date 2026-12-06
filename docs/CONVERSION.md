@@ -34,6 +34,20 @@ The current release includes X4 (480 × 800), X3 (528 × 792), X4 Pro and additi
 
 The original Mihon manga files and metadata remain intact. Re-exporting into a different format is possible without re-downloading content you already have.
 
+### Windows: selected chapters and export
+
+*Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
+
+**Select chapters in the Windows Compose library**
+
+<a href="screenshots/windows-preview/compose-chapter-selection.png"><img src="screenshots/windows-preview/compose-chapter-selection.png" alt="Select chapters in the Windows Compose library" width="760"></a>
+
+**Choose export format and settings in Windows Compose**
+
+<a href="screenshots/windows-preview/compose-export-dialog.png"><img src="screenshots/windows-preview/compose-export-dialog.png" alt="Choose export format and settings in Windows Compose" width="760"></a>
+
+Android selection and the new fullscreen live preview still need direct captures.
+
 ## Quick Export
 
 Enable **Quick Export** after selecting chapters that are not permanently downloaded in Mihon. The installed online source is asked to fetch those chapter pages; the converter works **one chapter at a time** and cleans up temporary page images.
@@ -51,6 +65,19 @@ Open **More → Nooir Tools → Universal Book Converter → Local files · EPUB
 5. Use **Preview finished XTC / XTCH book** in Universal Book Converter (or the saved-output preview in the local tool) to inspect actual exported page pixels.
 
 PDF has a separate **Universal Book Converter → PDF files** tool. Other unsupported documents may be transferred unchanged where the receiver permits them, but that does not imply reader compatibility. A ZIP of arbitrary documents is not automatically a manga archive. Jobs run sequentially; complex CSS, unsupported EPUB resources, and protected books may fail or render differently. [Quick start](NOOIR_TOOLS_QUICK_START.md) · [v1.0.20 release notes](releases/v1.0.20.md).
+
+### Android: local input and output selection
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Choose the local file input type**
+
+<a href="screenshots/android-v1.0.20/universal/02-local-input-types.png"><img src="screenshots/android-v1.0.20/universal/02-local-input-types.png" alt="Choose the local file input type" width="320"></a>
+
+**EPUB input and available output choices**
+
+<a href="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png"><img src="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png" alt="EPUB input and available output choices" width="320"></a>
+
 
 ## Conversion adjustments
 
@@ -103,6 +130,21 @@ Try a small sample with your own manga first. The ideal style varies by artwork 
 Use optional **Save panel diagnostics after this export** in Panel by Panel only when troubleshooting. Reopen the export dialog to save the latest private ZIP; review the source images before sharing. The option is off by default.
 
 [Orientation and overlap](ORIENTATION_OVERLAP.md) · [Format details](EXPORT_FORMATS_EPUB2.md) · [v1.0.20 release notes](releases/v1.0.20.md)
+
+### Inspect real exported pages
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Actual saved XTCH page in the Android viewer**
+
+<a href="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png"><img src="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png" alt="Actual saved XTCH page in the Android viewer" width="320"></a>
+
+*Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
+
+**Actual saved XTC preview in Windows Compose**
+
+<a href="screenshots/windows-preview/compose-converted-book-preview.png"><img src="screenshots/windows-preview/compose-converted-book-preview.png" alt="Actual saved XTC preview in Windows Compose" width="760"></a>
+
 
 ## What happens to metadata?
 

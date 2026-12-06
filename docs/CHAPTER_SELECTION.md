@@ -22,6 +22,20 @@
 
 MihonNooir exports the chosen chapters into **one output book** with chapter navigation, rather than producing one file per selected chapter. The exporter orders chapters by chapter number; this may differ from the order currently shown on screen if you've changed Mihon's sorting.
 
+### Windows Compose example
+
+*Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
+
+**Chapter selection in Windows Compose**
+
+<a href="screenshots/windows-preview/compose-chapter-selection.png"><img src="screenshots/windows-preview/compose-chapter-selection.png" alt="Chapter selection in Windows Compose" width="760"></a>
+
+**Export dialog after selecting chapters**
+
+<a href="screenshots/windows-preview/compose-export-dialog.png"><img src="screenshots/windows-preview/compose-export-dialog.png" alt="Export dialog after selecting chapters" width="760"></a>
+
+The Android long-press selection and export toolbar are described above; direct Android captures of those screens are still required. Do not mistake this Windows UI for Android.
+
 ## Important: Normal Export vs Quick Export
 
 | Your choice | What MihonNooir exports |

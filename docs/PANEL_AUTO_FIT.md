@@ -4,7 +4,7 @@
 
 > **Screenshot guide:** Manga Auto Fit settings screenshots are pending. See [Android screenshot coverage](ANDROID_VISUAL_GUIDE.md#screenshot-coverage-by-task).
 
-> **Current Android release:** [MihonNooir v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) (24 November 2026). This guide describes shipped features; see [release notes](releases/v1.0.20.md). Individual inputs, sources and reader firmware may behave differently. Windows is not publicly released.
+> **Current public release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). These settings were already introduced in earlier releases. Windows x64 has a public Compose preview; see [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md). Individual artwork, platform and firmware support vary.
 
 ## Recommended manga settings
 
@@ -25,6 +25,16 @@
 | Keep first page of each chapter whole | On by default; retained by shortcut |
 
 The 50% threshold is a guideline for poorly fitting regions, not a guarantee of full-screen coverage. The separate 12% protective overlap is considered only when an eligible split improves both views. Narrow fragments lacking credible boundaries may be joined; genuine narrow panels can remain separate. Strong internal paired borders may recover previously grouped panels. Original artwork is not rewritten.
+
+### Where to inspect the result
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Actual saved XTCH viewer — inspect the exported page**
+
+<a href="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png"><img src="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png" alt="Actual saved XTCH viewer — inspect the exported page" width="320"></a>
+
+This capture shows the viewer, not Auto Fit controls or a verified Auto Fit manga result. Direct manga settings and panel comparison captures remain pending.
 
 ## User-facing behavior
 

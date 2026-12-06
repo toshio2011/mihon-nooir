@@ -29,6 +29,15 @@ Open **MihonNooir → More → Nooir Tools**. Inside the hub:
 
 **Manga chapter export is not inside this hub:** open a manga details page, select chapters, and use its existing Export button.
 
+### Android: open the converter
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Universal Book Converter source menu**
+
+<a href="screenshots/android-v1.0.20/universal/01-universal-source-menu.png"><img src="screenshots/android-v1.0.20/universal/01-universal-source-menu.png" alt="Universal Book Converter source menu" width="320"></a>
+
+
 ## 1. Manga → XTC / XTCH / EPUB / CBZ
 
 1. Open a manga's details page. **Long-press** the first wanted chapter, then **tap** other chapters. Review the highlighted chapters.
@@ -51,6 +60,19 @@ Open **More → Nooir Tools → Universal Book Converter → Local files**, choo
 
 A PDF, EPUB or other file sent **unchanged** is not automatically converted or guaranteed readable by every firmware. Use the dedicated PDF converter for mixed-content PDF → EPUB.
 
+### Android: local file conversion
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Local input type selection**
+
+<a href="screenshots/android-v1.0.20/universal/02-local-input-types.png"><img src="screenshots/android-v1.0.20/universal/02-local-input-types.png" alt="Local input type selection" width="320"></a>
+
+**EPUB input and format choices**
+
+<a href="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png"><img src="screenshots/android-v1.0.20/universal/03-epub-source-and-outputs.png" alt="EPUB input and format choices" width="320"></a>
+
+
 ## 3. One web link → EPUB
 
 Open **More → Nooir Tools → Universal Book Converter → Web link**. Paste one **public HTTPS webpage** containing the readable article itself, pick an output name, then **Save article EPUB to phone** or **Convert article & send to XTEink**.
@@ -72,6 +94,15 @@ There's no fixed pasted-chapter count for this mode; URL-list storage is bounded
 
 [Web link guide](WEB_TO_READER.md) · [Web novel and multi-link guide](WEB_NOVELS.md)
 
+### Android: combined web book
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Combine public chapter links into one book**
+
+<a href="screenshots/android-v1.0.20/02-combined-book.png"><img src="screenshots/android-v1.0.20/02-combined-book.png" alt="Combine public chapter links into one book" width="320"></a>
+
+
 ## 5. PDF → EPUB / XTC / XTCH
 
 Open **More → Nooir Tools → Universal Book Converter → PDF files** and choose **Choose PDF file(s) from phone**.
@@ -82,6 +113,15 @@ Open **More → Nooir Tools → Universal Book Converter → PDF files** and cho
 For one PDF, enter optional title, author and output filename. For multiple PDFs, choose a destination folder; each is saved as a separate book and jobs run sequentially. Local conversion has no arbitrary 600-page cutoff; storage, processing and format limits still apply. For large PDFs, save locally and copy to the SD card rather than relying on Wi-Fi's separate 180 MiB per-file limit. No OCR or AI is included.
 
 [Full PDF guide](PDF_TO_EPUB.md)
+
+### Android: PDF conversion form
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Dedicated PDF converter before selecting input**
+
+<a href="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png"><img src="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png" alt="Dedicated PDF converter before selecting input" width="320"></a>
+
 
 ## 6. Set up Wi-Fi transfer
 

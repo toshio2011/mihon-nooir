@@ -17,6 +17,16 @@
 4. Wait for the background notification/phase to say **Article EPUB saved successfully**.
 5. Open the saved EPUB in a compatible reader; font size and line flow remain adjustable.
 
+### Windows Compose: web editor
+
+*Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
+
+**Web to EPUB initial editor on Windows Compose**
+
+<a href="screenshots/windows-preview/compose-web-editor.png"><img src="screenshots/windows-preview/compose-web-editor.png" alt="Web to EPUB initial editor on Windows Compose" width="760"></a>
+
+The Android single-link editor is not pictured; use the Android steps above.
+
 ## Send the resulting article to XTEink
 
 1. Put your XTEink in **Folio Nooir → File Transfer** and connect your phone to the same trusted local network (or use the XTEink hotspot).
@@ -37,6 +47,15 @@ The **Web link → EPUB** screen also has a **Multiple web links → one EPUB** 
 This is not just for web novels: ordinary public webpage links work too. For a public Wattpad story overview, use the Universal Book Converter's Web novels tool and analyze chapters first. The story's metadata can be imported; chapters must still be publicly readable.
 
 [Full multi-link and web-novel guide →](WEB_NOVELS.md)
+
+### Android: combined-link example
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Multiple webpages combined into one book**
+
+<a href="screenshots/android-v1.0.20/02-combined-book.png"><img src="screenshots/android-v1.0.20/02-combined-book.png" alt="Multiple webpages combined into one book" width="320"></a>
+
 
 ## What the extractor preserves
 

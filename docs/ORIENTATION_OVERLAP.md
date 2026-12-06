@@ -4,7 +4,7 @@
 
 > **Screenshot guide:** Orientation and overlap screenshots are pending. See [Android screenshot coverage](ANDROID_VISUAL_GUIDE.md#screenshot-coverage-by-task).
 
-> **Current Android release:** [MihonNooir v1.0.20](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.20) (24 November 2026). This guide describes shipped features; see [release notes](releases/v1.0.20.md). Individual inputs, sources and reader firmware may behave differently. Windows is not publicly released.
+> **Current public release:** [MihonNooir v1.0.22](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22). These settings were already introduced in earlier releases. Windows x64 has a public Compose preview; see [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md). Individual artwork, platform and firmware support vary.
 
 
 
@@ -27,6 +27,16 @@ Inspired by the setting ideas from [MangaPoint](https://github.com/W1seGit/Manga
 9. Save as XTC, XTCH, EPUB 2 Classic, EPUB 3 Modern or CBZ, or send to your XTEink through Folio Nooir's File Transfer mode.
 
 The settings are saved for your next export, including a legacy migration path for jobs/settings created in 1.0.4/1.0.5. The chapter selection and format/device are separate from these image settings.
+
+### Preview and verify output
+
+*Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
+
+**Saved XTC viewer in Windows Compose**
+
+<a href="screenshots/windows-preview/compose-converted-book-preview.png"><img src="screenshots/windows-preview/compose-converted-book-preview.png" alt="Saved XTC viewer in Windows Compose" width="760"></a>
+
+This is a real output-inspection screen, not a demonstration of landscape rotation or overlap. Direct orientation-setting and split-comparison screenshots remain pending.
 
 ## How output behaves
 

@@ -43,6 +43,23 @@ A future optional, explicitly versioned `book.nooir.json` sidecar could carry sy
 
 In v1.0.20, open **More → Nooir Tools → Universal Book Converter → Preview finished XTC / XTCH book**, or **Export → Inspect an exported XTC / XTCH file** and select the completed book to inspect actual decoded page data. The existing live manga preview remains separate; neither is a substitute for checking the book on the physical reader.
 
+### Android: actual saved-book preview
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Open the finished-book viewer**
+
+<a href="screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png"><img src="screenshots/android-v1.0.20/universal/01a-finished-book-preview-entry.png" alt="Open the finished-book viewer" width="320"></a>
+
+**Decoded XTCH page**
+
+<a href="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png"><img src="screenshots/android-v1.0.20/universal/01c-actual-decoded-xtch-page.png" alt="Decoded XTCH page" width="320"></a>
+
+**Navigate to the next decoded XTCH page**
+
+<a href="screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png"><img src="screenshots/android-v1.0.20/universal/01d-actual-decoded-xtch-next-page.png" alt="Navigate to the next decoded XTCH page" width="320"></a>
+
+
 ## Test status and reconversion
 
 The CI workflow builds synthetic, freely redistributable EPUB 2, XTC and XTCH books and tests EPUB XML/NCX/cover links, Folio-compatible binary layout, grayscale bit planes, chapter offsets, Unicode, malformed headers, and oversized limits. It also runs **EPUBCheck 5.4.0** on the produced EPUB 2 fixture. These host tests do not replace actual X3/X4 or third-party firmware tests.

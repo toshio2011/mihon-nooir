@@ -24,14 +24,17 @@ Both platforms share version 1.0.22. Android is officially signed; Windows is an
 
 | Task | Guide |
 |---|---|
-| Nooir Tools / Universal Book Converter | [Quick start](NOOIR_TOOLS_QUICK_START.md) |
+| Read manga and resume chapters | [Reading guide](READING.md) |
+| Nooir Tools / Universal Book Converter | [Illustrated quick start](NOOIR_TOOLS_QUICK_START.md) |
 | Choose manga chapters | [Chapter selection](CHAPTER_SELECTION.md) |
-| Export and preview | [Formats and conversion](CONVERSION.md) |
+| Export and preview | [Illustrated formats and conversion](CONVERSION.md) |
 | Read manga panels | [Panel by Panel and Auto Fit](PANEL_AUTO_FIT.md) · [Orientation and overlap](ORIENTATION_OVERLAP.md) |
 | Convert web articles | [Web to EPUB](WEB_TO_READER.md) |
 | Convert web novels | [Web novels and combined books](WEB_NOVELS.md) |
 | Convert PDF files | [PDF conversion](PDF_TO_EPUB.md) |
 | Understand EPUB formats | [EPUB 2 and EPUB 3](EXPORT_FORMATS_EPUB2.md) |
+
+See [visual guide coverage](SCREENSHOT_COVERAGE.md) for actual embedded images, provenance and missing candidate captures.
 
 ## E-readers and transfer
 

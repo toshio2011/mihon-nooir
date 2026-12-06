@@ -22,7 +22,7 @@
 
 - [ ] Owner hands-on Android and isolated Windows tests; log actual results rather than repeating passed CI without a reason.
 - [ ] Real backup round trip, representative trusted sources/extensions, reader transfer, preview and reading state. Resolve actual release-blocking defects only.
-- [ ] Review branding and changed UI screens; capture actual candidate screenshots where needed. Do not relabel old images as new screenshots.
+- [ ] Review branding and changed UI screens; capture actual candidate screenshots where needed. Do not relabel old images as new screenshots. [Visual coverage checklist](SCREENSHOT_COVERAGE.md) tracks embedded historical images and missing fresh captures.
 - [ ] Decide desktop scope: this candidate is Windows x64 Compose, not a new Swing/macOS/Linux/ARM64 release.
 - [ ] Confirm production desktop backend trust, normal data root, side-by-side upgrade and rollback. Decide final Java/backend delivery model and test the exact normal production package. Isolated QA success does not establish normal upgrade readiness.
 - [ ] Select successor version, verify monotonic Android version codes, persistent package/signer, updater selection and checksum/asset compatibility from v1.0.22. Preserve original repository and download names.

@@ -21,6 +21,20 @@ This feature targets the **mixed-content novel** use case: extract **real, selec
 
 The manga Panel by Panel and oversized-split settings do not apply to the separate PDF converter. v1.0.19 passed the seven Android long-PDF regression tests, including large original-image and reflowable books; this is not a guarantee that every PDF can be rendered.
 
+### Android: PDF entry and converter
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**PDF source selected in Universal Book Converter**
+
+<a href="screenshots/android-v1.0.20/universal/04-pdf-source.png"><img src="screenshots/android-v1.0.20/universal/04-pdf-source.png" alt="PDF source selected in Universal Book Converter" width="320"></a>
+
+**PDF conversion form before input selection**
+
+<a href="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png"><img src="screenshots/android-v1.0.20/universal/05-dedicated-pdf-converter.png" alt="PDF conversion form before input selection" width="320"></a>
+
+These images show the form, not a completed PDF-to-EPUB or XTC conversion.
+
 ## Large files and batches
 
 The old fixed 600-page, 100 MiB source, and 300 MiB output cutoffs were removed in v1.0.18 and remain removed in v1.0.20. [Release verification](releases/v1.0.19.md) describes large-PDF acceptance testing. Multiple inputs are processed sequentially, not combined into one book. Local saving is still bounded by storage, real output-format limits and decoding/rendering resources; enormous or unusual PDFs can fail. Wi-Fi transfer has a separate **180 MiB per-file** application safety limit. The original PDF is not changed.

@@ -20,6 +20,15 @@ MihonNooir's first **web novel importer** is an experimental extension of [Web t
 5. The phone creates each EPUB **sequentially**. While uploading, MihonNooir shares one queue with manga, file, PDF, and article conversions—no simultaneous XTEink transfers.
 6. Review the job's output and any failed links before assuming all books were exported. An invalid/locked chapter is an error, not a silently missing chapter.
 
+### Android: web novel editor
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Web novel editor**
+
+<a href="screenshots/android-v1.0.20/01-web-novel-editor.png"><img src="screenshots/android-v1.0.20/01-web-novel-editor.png" alt="Web novel editor" width="320"></a>
+
+
 ## Two entry points, same multi-link converter
 
 - **More → Nooir Tools → Universal Book Converter → Web link:** for ordinary public webpages/articles. Tap **Multiple web links → one EPUB** to open the shared multi-link editor, prefilled with the current article URL if available. Paste multiple public HTTPS webpages (or novel chapter URLs), one per line, and export them as one EPUB.
@@ -45,6 +54,19 @@ The combined mode does **not automatically expand each submitted URL into an ent
 Combined mode has **no fixed number of pasted chapters**; the public URL list is stored privately in an app-local manifest (maximum 128 KiB of list metadata, individual URLs up to 600 characters). It avoids WorkManager's 10 KiB job-input restriction. Very large EPUBs still depend on network availability, Android background-work limits, storage, and the XTEink safe upload limit of 180 MiB. Separate-story mode keeps its 10-story-per-batch limit.
 
 **Privacy:** URL manifests stay in the app's private storage and are removed when the associated worker finishes or fails. No EPUB content is committed to GitHub and no public conversion website receives your imported pages.
+
+### Android: combined book and settings
+
+*Android screenshots: actual v1.0.20 release-source emulator captures using synthetic test data; not screenshots of the new signed Nooir Hub candidate.*
+
+**Combined book editor**
+
+<a href="screenshots/android-v1.0.20/02-combined-book.png"><img src="screenshots/android-v1.0.20/02-combined-book.png" alt="Combined book editor" width="320"></a>
+
+**Combined-book settings — first captured screen**
+
+<a href="screenshots/android-v1.0.20/03-combined-settings-1.png"><img src="screenshots/android-v1.0.20/03-combined-settings-1.png" alt="Combined-book settings — first captured screen" width="320"></a>
+
 
 ## Combined mode acceptance checks
 
