@@ -168,3 +168,19 @@ Keep original backups. Test your own extension sources, restore/export a backup 
 ## Screenshot provenance and verification
 
 The [combined release Compose run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133877) passed all five jobs, including actual Windows EXE startup, synthetic library and covers, and normal close. The [full desktop acceptance run](https://github.com/toshio2011/mihon-nooir/actions/runs/46353133894) passed all nine jobs including real Suwayomi and live web acceptance. Real extension sources, physical backup migration, reader compatibility, and remaining screenshot coverage are not certified by CI. The public v1.0.22 Windows x64 package is an unsigned preview.
+
+## Reader modes in actual Compose captures
+
+*Real earlier Compose captures from [run 46885801017](https://github.com/toshio2011/mihon-nooir/actions/runs/46885801017), synthetic test library. These demonstrate actual reader controls before final rebranding; not screenshots of the retained Windows candidate.*
+
+**Double-page layout**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-double-page.png"><img src="screenshots/compose-reviewed-202612/compose-reader-double-page.png" alt="Double-page layout" width="760"></a>
+
+**Continuous layout**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-continuous.png"><img src="screenshots/compose-reviewed-202612/compose-reader-continuous.png" alt="Continuous layout" width="760"></a>
+
+**Fullscreen layout**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-fullscreen.png"><img src="screenshots/compose-reviewed-202612/compose-reader-fullscreen.png" alt="Fullscreen layout" width="760"></a>

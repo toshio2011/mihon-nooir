@@ -48,3 +48,29 @@ The Windows Nooir Hub candidate offers fit page/width/height, LTR/RTL navigation
 ## Read exported books on an e-reader
 
 Export using the [conversion guide](CONVERSION.md), inspect the actual XTC/XTCH result if supported, and [transfer to compatible firmware](SEND_TO_DEVICE.md). Reading on an external device is not automatically synchronized with Android or Windows chapter progress.
+
+## Visual examples: Windows reader modes
+
+*Real earlier Compose captures from [run 46885801017](https://github.com/toshio2011/mihon-nooir/actions/runs/46885801017), synthetic test library. These demonstrate actual reader controls before final rebranding; not screenshots of the retained Windows candidate.*
+
+**Library search, sorting and unread filter**
+
+<a href="screenshots/compose-reviewed-202612/compose-library.png"><img src="screenshots/compose-reviewed-202612/compose-library.png" alt="Library search, sorting and unread filter" width="760"></a>
+
+**Double-page view — two pages side by side**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-double-page.png"><img src="screenshots/compose-reviewed-202612/compose-reader-double-page.png" alt="Double-page view — two pages side by side" width="760"></a>
+
+**Continuous view — scroll vertically**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-continuous.png"><img src="screenshots/compose-reviewed-202612/compose-reader-continuous.png" alt="Continuous view — scroll vertically" width="760"></a>
+
+**Continuous view at 110% zoom**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-continuous-zoom.png"><img src="screenshots/compose-reviewed-202612/compose-reader-continuous-zoom.png" alt="Continuous view at 110% zoom" width="760"></a>
+
+**Fullscreen view — normal navigation chrome hidden**
+
+<a href="screenshots/compose-reviewed-202612/compose-reader-fullscreen.png"><img src="screenshots/compose-reviewed-202612/compose-reader-fullscreen.png" alt="Fullscreen view — normal navigation chrome hidden" width="760"></a>
+
+For current candidate shortcuts and limitations, see the reader section above. Physical touchpad and final branded UI review remain pending.

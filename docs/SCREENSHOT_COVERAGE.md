@@ -18,3 +18,7 @@
 | Formats | [Export formats](EXPORT_FORMATS_EPUB2.md): actual saved XTCH navigation | New candidate viewer and representative XTC/EPUB outputs |
 
 Capture from the exact accepted candidates on owner devices or a targeted screenshot session; do not initiate a full application rebuild simply to relabel screenshots. Use synthetic or permitted non-private inputs, remove credentials and private library details, and verify visible UI and version before committing original images. Keep historical images labeled or replace them with reviewed captures. Final release review must explicitly approve any remaining illustrative older captures; no fake or generated app UI.
+
+## Additional reviewed visual assets
+
+Imported original PNGs with verified outer artifact and individual SHA-256 identities. [Reading](READING.md#visual-examples-windows-reader-modes) now includes real earlier Compose library search, double-page, continuous, zoom and fullscreen captures. [Conversion](CONVERSION.md#visual-comparison-four-rendering-styles) includes an actual four-style XTC/XTCH comparison, original synthetic source and sample renderer output. These close earlier illustrative reader-mode/rendering gaps, not fresh candidate-branding, Android chapter selection, live-preview controls or panel-segmentation screenshot gaps. New accepted-binary capture artifacts must be visually reviewed before embedding.

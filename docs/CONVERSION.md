@@ -173,3 +173,27 @@ The **Web link → EPUB** tool can produce reflowable **selectable article text*
 ## Nooir Hub candidate: live preview
 
 The signed Android test candidate adds fullscreen Original/Converted live preview. Navigate the source image/page separately from the converted screen or split. Return to export settings, change a setting and reopen preview to inspect the updated output. Windows Compose test candidate provides a separate resizable live conversion preview window; see [Windows export guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#4-export-manga-for-an-e-reader). Inspect the actual finished file before transfer. The current public v1.0.22 preview workflow remains as described above. Candidate UI screenshots and physical acceptance are pending.
+
+## Visual comparison: four rendering styles
+
+*Actual output from [desktop CI run 46885800866](https://github.com/toshio2011/mihon-nooir/actions/runs/46885800866), using a synthetic source page. No simulated app UI.*
+
+**Original synthetic source — gradient and lettering**
+
+<a href="screenshots/rendering-output-reviewed-202612/Nooir_Visual_Source_Synthetic.png"><img src="screenshots/rendering-output-reviewed-202612/Nooir_Visual_Source_Synthetic.png" alt="Original synthetic source — gradient and lettering" width="360"></a>
+
+**Actual XTC (top) and XTCH (bottom): Floyd–Steinberg, Atkinson, Bayer and Threshold**
+
+<a href="screenshots/rendering-output-reviewed-202612/Nooir_Visual_4Modes_XTC_XTCH.png"><img src="screenshots/rendering-output-reviewed-202612/Nooir_Visual_4Modes_XTC_XTCH.png" alt="Actual XTC (top) and XTCH (bottom): Floyd–Steinberg, Atkinson, Bayer and Threshold" width="960"></a>
+
+The four columns compare rendering/dithering styles, not Page, Row by Row or Panel by Panel. XTC is monochrome; XTCH retains four gray levels. Preview the same artwork on your target reader before choosing. These results do not establish physical reader appearance or panel segmentation quality.
+
+*Real earlier Compose captures from [run 46885801017](https://github.com/toshio2011/mihon-nooir/actions/runs/46885801017), synthetic test library. These demonstrate actual reader controls before final rebranding; not screenshots of the retained Windows candidate.*
+
+**Actual converted manga page in the Windows saved-book viewer**
+
+<a href="screenshots/compose-reviewed-202612/compose-converted-manga-page.png"><img src="screenshots/compose-reviewed-202612/compose-converted-manga-page.png" alt="Actual converted manga page in the Windows saved-book viewer" width="760"></a>
+
+**Renderer output from the selected-chapter sample test (not the live-preview dialog)**
+
+<a href="screenshots/compose-reviewed-202612/selected-chapter-live-preview.png"><img src="screenshots/compose-reviewed-202612/selected-chapter-live-preview.png" alt="Renderer output from the selected-chapter sample test (not the live-preview dialog)" width="360"></a>

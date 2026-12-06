@@ -1,0 +1,4 @@
+Actual rendered XTC and XTCH synthetic test comparison from desktop CI; dithering styles, not segmentation settings or GUI.
+Artifact: 15606218071
+Run: 46885800866
+Outer SHA-256: a6c04bff74e5e60f4ec62e7c2e4e2dc23e5a6495717fa6d4565a7d8230187a2b

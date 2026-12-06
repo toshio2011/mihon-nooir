@@ -1,0 +1,4 @@
+Actual Compose window captures using synthetic library and artwork, source 0475ba0d4ec861ff957290d2804aa06d7d4f35e0, Linux virtual desktop; before final Nooir Hub rebrand delivery.
+Artifact: 15608670388
+Run: 46885801017
+Outer SHA-256: 9265408fc6f8631f16cfcc69c0acb39e84945bc3eb7135293ca1a042638ee432
