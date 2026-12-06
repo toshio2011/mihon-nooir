@@ -1,0 +1,58 @@
+{
+  "archives": [
+    {
+      "id": 15608670388,
+      "run": 46885801017,
+      "sha256": "9265408fc6f8631f16cfcc69c0acb39e84945bc3eb7135293ca1a042638ee432",
+      "directory": "compose-reviewed-202612",
+      "provenance": "Actual Compose window captures using synthetic library and artwork, source 0475ba0d4ec861ff957290d2804aa06d7d4f35e0, Linux virtual desktop; before final Nooir Hub rebrand delivery.",
+      "images": [
+        [
+          "compose-library.png",
+          "f3c3c323ae4b9bfe3ab211ebd14e190f22084ed286c049409acd7922ebfb1f18"
+        ],
+        [
+          "compose-reader-fullscreen.png",
+          "af5085e121041eb0d6a12c2a3b1bb4f7fddf74669d79a4dc8e3cb04226d99e6c"
+        ],
+        [
+          "compose-reader-double-page.png",
+          "e80687b0b8281d41345911146afe9ebc2cf385636f13b43485b0a334b3a1d592"
+        ],
+        [
+          "compose-reader-continuous.png",
+          "ac5548c05f59bc886e7bcb6057bfa28046b863d9e4def0406b61d8006d6b5b37"
+        ],
+        [
+          "compose-reader-continuous-zoom.png",
+          "d5f3c4f5a17c97a6e42f5970a7da70f128bc57006775712d91dea2f21db821c2"
+        ],
+        [
+          "compose-converted-manga-page.png",
+          "c25a8663024e73a17f61d20a700c0599dc82f9885560df9f954253938a08339d"
+        ],
+        [
+          "selected-chapter-live-preview.png",
+          "21946e386ba4ea0fe573fdb1390ee28754aaba890649cbd0f2dd67370870e1dd"
+        ]
+      ]
+    },
+    {
+      "id": 15606218071,
+      "run": 46885800866,
+      "sha256": "a6c04bff74e5e60f4ec62e7c2e4e2dc23e5a6495717fa6d4565a7d8230187a2b",
+      "directory": "rendering-output-reviewed-202612",
+      "provenance": "Actual rendered XTC and XTCH synthetic test comparison from desktop CI; dithering styles, not segmentation settings or GUI.",
+      "images": [
+        [
+          "Nooir_Visual_4Modes_XTC_XTCH.png",
+          "2cc606eb4ca27ba34ead799aefba555136f6280b54449893d6eece9c2df83ae8"
+        ],
+        [
+          "Nooir_Visual_Source_Synthetic.png",
+          "e960609697484f03f6332661e6956985d9c87a9b291ddbda52339c5b3c887618"
+        ]
+      ]
+    }
+  ]
+}

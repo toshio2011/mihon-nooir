@@ -1,0 +1,36 @@
+name: Import reviewed Nooir guide visuals
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/nooir-guide-visuals.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: nooir-guide-visuals-import
+  cancel-in-progress: false
+jobs:
+  import-reviewed:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import reviewed original images and update guides
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/import-nooir-guide-visuals.py
+          git add -- docs/
+          git diff --cached --check
+          git diff --cached --stat
+          git -c user.name='Nooir documentation CI' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Embed verified reader modes and actual four-style converter output'
+          git push origin HEAD:refs/heads/release-candidate/nooir-hub-consolidated-20261204
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reviewed-guide-images-and-provenance
+          path: |
+            docs/screenshots/compose-reviewed-202612/
+            docs/screenshots/rendering-output-reviewed-202612/
+          if-no-files-found: warn
