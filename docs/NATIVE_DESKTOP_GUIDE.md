@@ -1,5 +1,7 @@
 # Native desktop previews — v1.0.22
 
+> **Scope:** the legacy Swing previews remain public v1.0.22. The new Nooir Hub test candidate is Windows x64 Compose only, not a new Swing, ARM64, macOS or Linux release. [Candidate testing](NOOIR_HUB_TESTING.md).
+
 [All release downloads](https://github.com/toshio2011/mihon-nooir/releases/tag/v1.0.22) · [SHA-256 checksums](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/SHA256SUMS-native-desktop.txt)
 
 These packages use the earlier Swing desktop interface, not the Android-inspired Compose interface. For Windows x64, the [Compose guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) describes the recommended newer interface. All native previews are unsigned or not notarized. Java 21 is bundled; compatible extensions and Suwayomi setup are separate.

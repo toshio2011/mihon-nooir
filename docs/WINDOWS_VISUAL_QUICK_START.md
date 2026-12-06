@@ -1,5 +1,7 @@
 # Windows visual quick start
 
+> **Image provenance:** existing images are earlier Compose captures. Use the [isolated candidate instructions](NOOIR_HUB_TESTING.md#windows-isolated-candidate-installation) for the new download and launcher. Candidate-specific screenshots remain pending.
+
 The visual and written instructions are now combined in the [Windows user guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md).
 
 - [Start and read](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#3-library-browse-and-reading)

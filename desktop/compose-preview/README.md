@@ -1,6 +1,6 @@
 # Android-inspired desktop UI experiment
 
-> **Current preview:** [Windows Compose user guide](../../docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md). The notes below are chronological development checkpoints, not the current feature list. CI run 45952282235 passed all five Compose jobs and produced the portable Windows ZIP. Actual Windows startup and physical-device acceptance remain pending.
+> **Current preview (6 December 2026):** [public Compose guide](../../docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md) · [Nooir Hub isolated test guide](../../docs/NOOIR_HUB_TESTING.md). Native run [47498286535](https://github.com/toshio2011/mihon-nooir/actions/runs/47498286535) passed and retained the real executable with source and notices. Owner and production-upgrade acceptance remain open. Notes below are historical checkpoints.
 
 Isolated feasibility work based on the accepted Swing candidate c2385938f9877869a1ff6afb465dbc73c3e7fd52. No change to Android, stable packages, existing Swing UI, conversion engine, or release workflows.
 

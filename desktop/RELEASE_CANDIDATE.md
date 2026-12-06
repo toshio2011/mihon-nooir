@@ -1,5 +1,7 @@
 # Desktop integration candidate — 26 November 2026
 
+> **Historical checkpoint:** November integration history is retained below. For December, [test delivery](../docs/NOOIR_HUB_TESTING.md) and [release readiness](../docs/NOOIR_HUB_RELEASE_READINESS.md) are authoritative. The actual retained Windows candidate passed isolated native acceptance; production upgrade remains separate.
+
 This isolated candidate combines backup and extension recovery through PR #143, verified live public web acceptance from PR #133, and the 19 actual desktop guide images from PR #139. Android production source, firmware, signing and release publication remain unchanged. This branch is not the previously verified November 25 candidate.
 
 ## Prior evidence (not exact combined-commit acceptance)

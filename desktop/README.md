@@ -1,5 +1,7 @@
 # MihonNooir Desktop — integrated development preview
 
+> **Current scope (6 December 2026):** this is the legacy Swing/developer reference. For public Compose v1.0.22 see the [Windows guide](../docs/WINDOWS_COMPOSE_PREVIEW_GUIDE.md); for the retained Nooir Hub isolated candidate see [testing](../docs/NOOIR_HUB_TESTING.md). Historical development checkpoints below are not current release blockers.
+
 > **Development track, not a public release.** Android v1.0.20 remains stable. Windows, macOS and Linux preview builds cover x64 and ARM64 with a bundled Java 21 runtime. See the [illustrated desktop guide](DESKTOP_GUIDE.md) and [candidate acceptance checklist](RELEASE_CANDIDATE.md).
 
 ## Set up Mihon-compatible extensions (optional)

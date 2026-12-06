@@ -1,5 +1,7 @@
 # Android visual walkthrough
 
+> **Image provenance:** the existing links lead to real v1.0.20 release-source emulator captures, not new signed Nooir Hub screenshots. [Candidate testing](NOOIR_HUB_TESTING.md).
+
 This walkthrough is now included in the [complete user guide](GETTING_STARTED.md). All screenshots and instructions are in one place.
 
 ## First launch and local book conversion

@@ -1,5 +1,7 @@
 # Suwayomi owned-upload repair: verified source provenance
 
+> **6 December status:** the generated-source repaired backend passed native Windows isolated acceptance and is included in [retained test delivery](../../docs/NOOIR_HUB_TESTING.md). Production trust is unchanged. Earlier experimental checkpoints are historical; [release readiness](../../docs/NOOIR_HUB_RELEASE_READINESS.md) lists current gates.
+
 Status: **diagnostic only**. This is not a release, installer, production trust policy, or claim of a reproducible binary.
 
 ## Exact tested inputs and evidence
