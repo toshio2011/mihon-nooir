@@ -1,0 +1,134 @@
+name: Capture Nooir Hub accepted binaries for guides
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/nooir-guide-candidate-capture.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nooir-guide-candidate-capture
+  cancel-in-progress: false
+jobs:
+  android-candidate-capture:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download exact signed APK and synthetic exported book
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p guide-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15806395635/zip > guide-input/android.zip
+          printf '%s  %s\n' 293509260bdc60142d023727ae290bac0179b73a784bda5ef17404c3c3199d25 guide-input/android.zip | sha256sum --strict -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15803613077/zip > guide-input/fixtures.zip
+          printf '%s  %s\n' 34ccef96f946d37c85d374f40e157cc21562301204aa67af901e4ab3f132484c guide-input/fixtures.zip | sha256sum --strict -c -
+          python3 - <<'PY'
+          import pathlib,zipfile
+          p=pathlib.Path('guide-input')
+          with zipfile.ZipFile(p/'android.zip') as z:
+              assert z.testzip() is None
+              apks=[n for n in z.namelist() if pathlib.PurePosixPath(n).name=='app-universal-foss.apk']
+              assert len(apks)==1,apks
+              (p/'candidate.apk').write_bytes(z.read(apks[0]))
+          with zipfile.ZipFile(p/'fixtures.zip') as z:
+              assert z.testzip() is None
+              (p/'NooirQA.xtch').write_bytes(z.read('MangaNooir_Readable_XTCH_X4_480x800.xtch'))
+          PY
+          sha256sum guide-input/candidate.apk guide-input/NooirQA.xtch > guide-input/INPUTS.sha256
+          echo 'Signed Android run 47254563026 artifact 15806395635; no compilation or resigning.' > guide-input/PROVENANCE.txt
+      - name: Enable KVM for emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/scripts/capture-nooir-signed-guide.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-signed-android-guide-captures-review-required
+          path: |
+            android-universal-converter-screenshots/*.png
+            android-universal-converter-screenshots/*.xml
+            android-universal-converter-screenshots/*.txt
+            android-web-epub-screenshots/*.png
+            android-web-epub-screenshots/*.xml
+            android-web-epub-screenshots/*.txt
+            guide-input/INPUTS.sha256
+            guide-input/PROVENANCE.txt
+          if-no-files-found: warn
+  windows-candidate-capture:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Extract exact retained Windows candidate and prepare synthetic fixture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p guide-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15924031877/zip > guide-input/windows.zip
+          printf '%s  %s\n' 0594f8442e44c0b22fa018959b79cd189b8671d0e478882b41ed8011723b401b guide-input/windows.zip | sha256sum --strict -c -
+          unzip -q guide-input/windows.zip -d guide-input
+          printf '%s  %s\n' 37219381b0754aa863e1c730adea24dc942e9a1540a895037b94008e916dbe29 guide-input/Nooir-Hub-Windows-x64-Isolated-Test.zip | sha256sum --strict -c -
+          python - <<'PY'
+          import pathlib,zipfile
+          p=pathlib.Path('guide-input')
+          with zipfile.ZipFile(p/'Nooir-Hub-Windows-x64-Isolated-Test.zip') as z:
+              prefix='Nooir-Hub-Windows-x64-Isolated-Test/Nooir-Hub-Windows-Isolated-QA/'
+              members=[n for n in z.namelist() if n.startswith(prefix)]
+              assert any(n.endswith('/MihonNooir-Compose-Preview.exe') for n in members)
+              assert all('..' not in pathlib.PurePosixPath(n).parts for n in members)
+              z.extractall(p/'extracted',members)
+          PY
+          python -m pip install Pillow
+      - name: Capture actual owned Windows application with loopback synthetic library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=New-Item -ItemType Directory -Path windows-guide-captures
+          $env:NOOIR_CAPTURE_OUT=$out.FullName
+          $exe=(Resolve-Path 'guide-input/extracted/Nooir-Hub-Windows-x64-Isolated-Test/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe').Path
+          $verifier=Join-Path $env:RUNNER_TEMP 'capture-accepted-nooir.ps1'
+          & .github/scripts/prepare-nooir-native-guide-capture.ps1 -Verifier desktop/windows/verify-launcher.ps1 -Output $verifier
+          if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service occupying fixture port' }
+          $fixtureScript=(Resolve-Path desktop/compose-preview/qa/preview_fixture.py).Path
+          $log=Join-Path $out.FullName 'fixture.log'
+          $fixture=Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-u', ('"' + $fixtureScript + '"')) -RedirectStandardOutput $log -RedirectStandardError (Join-Path $out.FullName 'fixture-error.log') -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($fixture.HasExited) { throw 'Synthetic fixture failed to start' }
+            # Screenshot-only fixture run, not a production library or managed-backend installation.
+            & $verifier -ExePath $exe -ExpectedTitle 'Nooir Hub · 1.0.22-preview · Compose experiment' -FixtureLog $log 2>&1 | Tee-Object -FilePath (Join-Path $out.FullName 'launcher.log')
+            if (!(Test-Path (Join-Path $out.FullName 'nooir-hub-native-library.png'))) { throw 'Missing actual app capture' }
+            'Exact retained Windows run 47498286535 artifact 15924031877, inner ZIP SHA-256 37219381b0754aa863e1c730adea24dc942e9a1540a895037b94008e916dbe29. Actual native UI using synthetic loopback library; no compile, no personal data.' | Set-Content -LiteralPath (Join-Path $out.FullName 'PROVENANCE.txt')
+          } finally {
+            if (!$fixture.HasExited) { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-windows-native-guide-captures-review-required
+          path: windows-guide-captures/
+          if-no-files-found: warn
