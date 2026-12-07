@@ -8,6 +8,10 @@
 
 > **Version:** Use the official v1.0.22 APK; [installation and update instructions](GETTING_STARTED.md). Draft Android and Windows builds may differ.
 
+### Will the upcoming Nooir Hub update change my library or extensions?
+
+The development candidate is intended to preserve existing library data, reading progress, legacy backups and compatible extension-library 1.4/1.6 support. It adds database migrations and changes how unnamed scanlators are represented. Physical upgrade, legacy restore, extension and Android–Windows interchange verification are pending. Back up first, keep downloaded files separately, and do not uninstall or downgrade to troubleshoot. See the [upgrade guidance](GETTING_STARTED.md#upcoming-database-update--development-candidate-only).
+
 ### Where is the chapter picker?
 
 In the **manga details chapter list**. Long-press a chapter, tap any others, and press the toolbar **Export** icon. The Export dialog is for format/device/destination, not for selecting chapters. [Guide](CHAPTER_SELECTION.md)
@@ -94,7 +98,7 @@ Ordinary overlapping page cuts control repeated areas in ordinary slices. **Enla
 
 ### Is Windows available?
 
-Yes. [Windows v1.0.22 x64 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/MihonNooir-Compose-Windows-1.0.21-x64.zip) is public and unsigned. See the [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md).
+Yes. [Windows v1.0.22 x64 portable preview](https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/MihonNooir-Compose-Windows-1.0.22-x64.zip) is public and unsigned. See the [Windows guide](WINDOWS_COMPOSE_PREVIEW_GUIDE.md).
 
 ### Is MihonNooir official, and does it include free manga?
 

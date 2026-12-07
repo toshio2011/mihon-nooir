@@ -56,6 +56,10 @@ For future compatible official updates from v1.0.21:
 
 The updater checks the official download address, architecture, checksum, package identity, version and installed signing certificate. It does not silently install or restore the privileged extension installer. The normal Android installation permission is broader than self-updates; the app's code restricts this path. A public release-to-release update through the new UI and physical library migration remain unverified. Updater screenshots are pending.
 
+## Upcoming database update — development candidate only
+
+The published v1.0.22 app is unchanged. The isolated Mihon backport candidate adds migrations for the optional extension-store icon field and unnamed scanlators. Do not install a CI/debug APK over the official app. Before a future verified signed update, create a library backup, copy it outside the app's storage, and separately preserve important downloaded chapter files. Keep legacy `.tachibk` backups as well as current backups. After updating, verify library, categories, bookmarks, progress, extensions and existing downloads before deleting any backup. An older APK may not open a newer database; do not downgrade or clear data to troubleshoot. Report problems with the version and error, not private backups or credentials. Real upgrade and restore acceptance are pending.
+
 ## First launch and local book conversion
 
 ### A. Finish first-run setup

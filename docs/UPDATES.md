@@ -22,6 +22,10 @@ The Android self-updater restores in-app download and user-confirmed Android ins
 
 See [Android update instructions](GETTING_STARTED.md#updating-mihonnooir) and [Windows update instructions](WINDOWS_COMPOSE_PREVIEW_GUIDE.md#update-mihonnooir). Public release-to-release updater behavior and physical user-library preservation have not been demonstrated. Windows packages are unsigned.
 
+### Upcoming Mihon backport migration policy (unreleased)
+
+The isolated candidate keeps Mihon v0.21.3 pinned and preserves upstream migration numbering: 20 adds a nullable extension-store icon column; 21 normalizes missing/blank scanlators. Maintain legacy `.tachibk` import and extension-library 1.4/1.6 compatibility. A successful build does not establish an in-place migration guarantee. Before publication, verify a same-signature upgrade on a disposable seeded profile, old and current backup restoration, existing downloads and conversions, extension compatibility and Android–Windows backup interchange. Retain independent backups; APK downgrade is not a database recovery plan. Windows uses its own backend/database and is not migrated by these Android SQL changes. No version or publication change is implied.
+
 ### Contributor policy
 
 Keep the independent numeric version in `config/version.txt`. Publish official Android `vX.Y.Z` release tags with the five FOSS APKs and SHA-256 checksums, using the established persistent key. Repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` must never be committed. Verify signing and in-place upgrade before owner-approved publication. For v1.0.20, [signed verification](https://github.com/toshio2011/mihon-nooir/actions/runs/45363123609) and [artifact promotion](https://github.com/toshio2011/mihon-nooir/actions/runs/45402302298) are separate; publish only the verified artifact and check all uploaded assets before making the release public. Never automatically publish just because upstream Mihon changes. Combined tags include unsigned Windows x64 Compose and alternative native previews; preserve the platform-specific checksum manifest and asset name.

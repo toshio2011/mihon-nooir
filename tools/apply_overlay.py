@@ -303,6 +303,275 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "            context.startActivity(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension",
         "            context.startActivityOrToast(intent)\n        } else {\n            ExtensionLoader.uninstallPrivateExtension")
 
+    # Selective scanlator-filter backport: https://github.com/mihonapp/mihon/commit/e973d060d331bfab96ee69fc49fbf76d81709701
+    # Keep canonical migration numbering: upstream 20 reserves icon_url, 21 normalizes scanlators.
+    # Do not import extension-store icon UI/network behavior or change extension library support.
+    replace_once(upstream / "app/src/main/java/eu/kanade/domain/chapter/interactor/GetAvailableScanlators.kt",
+        "    private val repository: ChapterRepository,\n) {\n\n    private fun List<String>.cleanupAvailableScanlators(): Set<String> {\n        return mapNotNull { it.ifBlank { null } }.toSet()\n    }\n\n    suspend fun await(mangaId: Long): Set<String> {\n        return repository.getScanlatorsByMangaId(mangaId)\n            .cleanupAvailableScanlators()\n    }\n\n    fun subscribe(mangaId: Long): Flow<Set<String>> {\n        return repository.getScanlatorsByMangaIdAsFlow(mangaId)\n            .map { it.cleanupAvailableScanlators() }\n    }\n}",
+        "    private val repository: ChapterRepository,\n) {\n\n    suspend fun await(mangaId: Long): Set<String> {\n        return repository.getScanlatorsByMangaId(mangaId).toSet()\n    }\n\n    fun subscribe(mangaId: Long): Flow<Set<String>> {\n        return repository.getScanlatorsByMangaIdAsFlow(mangaId)\n            .map { it.toSet() }\n    }\n}")
+    replace_once(upstream / "app/src/main/java/eu/kanade/domain/chapter/model/Chapter.kt",
+        "        url = sChapter.url,\n        dateUpload = sChapter.date_upload.toInstantOrNull(),\n        chapterNumber = sChapter.chapter_number.toDouble(),\n        scanlator = sChapter.scanlator?.ifBlank { null }?.trim(),\n        memo = sChapter.memo,\n    )\n}",
+        "        url = sChapter.url,\n        dateUpload = sChapter.date_upload.toInstantOrNull(),\n        chapterNumber = sChapter.chapter_number.toDouble(),\n        scanlator = sChapter.scanlator?.trim().orEmpty(),\n        memo = sChapter.memo,\n    )\n}")
+    replace_once(upstream / "app/src/main/java/eu/kanade/domain/manga/model/Manga.kt",
+        "        summary = manga.description?.let { ComicInfo.Summary(it) },\n        writer = manga.author?.let { ComicInfo.Writer(it) },\n        penciller = manga.artist?.let { ComicInfo.Penciller(it) },\n        translator = chapter.scanlator?.let { ComicInfo.Translator(it) },\n        genre = manga.genre?.let { ComicInfo.Genre(it.joinToString()) },\n        publishingStatus = ComicInfo.PublishingStatusTachiyomi(\n            ComicInfoPublishingStatus.toComicInfoValue(manga.status),",
+        "        summary = manga.description?.let { ComicInfo.Summary(it) },\n        writer = manga.author?.let { ComicInfo.Writer(it) },\n        penciller = manga.artist?.let { ComicInfo.Penciller(it) },\n        translator = chapter.scanlator?.takeIf { it.isNotEmpty() }?.let { ComicInfo.Translator(it) },\n        genre = manga.genre?.let { ComicInfo.Genre(it.joinToString()) },\n        publishingStatus = ComicInfo.PublishingStatusTachiyomi(\n            ComicInfoPublishingStatus.toComicInfoValue(manga.status),")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/ScanlatorFilterDialog.kt",
+        "\nimport androidx.compose.foundation.clickable\nimport androidx.compose.foundation.layout.Box\nimport androidx.compose.foundation.layout.FlowRow\nimport androidx.compose.foundation.layout.Row\nimport androidx.compose.foundation.layout.Spacer",
+        "\nimport androidx.compose.foundation.clickable\nimport androidx.compose.foundation.layout.Box\nimport androidx.compose.foundation.layout.Column\nimport androidx.compose.foundation.layout.FlowRow\nimport androidx.compose.foundation.layout.Row\nimport androidx.compose.foundation.layout.Spacer")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/ScanlatorFilterDialog.kt",
+        "import androidx.compose.ui.Alignment\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.clip\nimport androidx.compose.ui.unit.dp\nimport androidx.compose.ui.window.DialogProperties\nimport mihon.icons.materialsymbols.MaterialSymbols",
+        "import androidx.compose.ui.Alignment\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.clip\nimport androidx.compose.ui.text.font.FontStyle\nimport androidx.compose.ui.unit.dp\nimport androidx.compose.ui.window.DialogProperties\nimport mihon.icons.materialsymbols.MaterialSymbols")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/ScanlatorFilterDialog.kt",
+        "    onConfirm: (Set<String>) -> Unit,\n) {\n    val sortedAvailableScanlators = remember(availableScanlators) {\n        availableScanlators.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it })\n    }\n    val mutableExcludedScanlators = remember(excludedScanlators) { excludedScanlators.toMutableStateList() }\n    AlertDialog(",
+        "    onConfirm: (Set<String>) -> Unit,\n) {\n    val sortedAvailableScanlators = remember(availableScanlators) {\n        availableScanlators.sortedWith(\n            compareBy<String> { it.isEmpty() }.thenComparing(String.CASE_INSENSITIVE_ORDER),\n        )\n    }\n    val mutableExcludedScanlators = remember(excludedScanlators) { excludedScanlators.toMutableStateList() }\n    AlertDialog(")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/ScanlatorFilterDialog.kt",
+        "                                    },\n                                    contentDescription = null,\n                                )\n                                Text(\n                                    text = scanlator,\n                                    style = MaterialTheme.typography.bodyMedium,\n                                    modifier = Modifier.padding(start = 24.dp),\n                                )\n                            }\n                        }\n                    }",
+        "                                    },\n                                    contentDescription = null,\n                                )\n                                if (scanlator.isEmpty()) {\n                                    Column(modifier = Modifier.padding(start = 24.dp)) {\n                                        Text(\n                                            text = stringResource(MR.strings.unknown),\n                                            style = MaterialTheme.typography.bodyMedium,\n                                            fontStyle = FontStyle.Italic,\n                                        )\n                                        Text(\n                                            text = stringResource(MR.strings.scanlator_unknown_summary),\n                                            style = MaterialTheme.typography.bodySmall,\n                                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n                                        )\n                                    }\n                                } else {\n                                    Text(\n                                        text = scanlator,\n                                        style = MaterialTheme.typography.bodyMedium,\n                                        modifier = Modifier.padding(start = 24.dp),\n                                    )\n                                }\n                            }\n                        }\n                    }")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/reader/ChapterTransition.kt",
+        "            ),\n        )\n\n        scanlator?.let {\n            Text(\n                text = it,\n                modifier = Modifier",
+        "            ),\n        )\n\n        scanlator?.takeIf { it.isNotEmpty() }?.let {\n            Text(\n                text = it,\n                modifier = Modifier")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadProvider.kt",
+        "/**\n * The parts of a chapter's directory name, each computed once however many name variations are built from them.\n */\nprivate class ChapterDirNameParts(chapterName: String, val chapterScanlator: String?, private val chapterUrl: String) {\n\n    /** The chapter name, or a placeholder when it's blank. */\n    val chapterName = chapterName.ifBlank { \"Chapter\" }\n\n    private val hashSuffix by lazy(LazyThreadSafetyMode.NONE) { \"_${md5(chapterUrl).take(6)}\" }\n\n    private val sanitizedScanlator by lazy(LazyThreadSafetyMode.NONE) {",
+        "/**\n * The parts of a chapter's directory name, each computed once however many name variations are built from them.\n */\nprivate class ChapterDirNameParts(chapterName: String, chapterScanlator: String?, private val chapterUrl: String) {\n\n    /** The chapter name, or a placeholder when it's blank. */\n    val chapterName = chapterName.ifBlank { \"Chapter\" }\n\n    /** Chapters without a scanlator store it as empty, while downloaded folders were named from a missing one. */\n    val chapterScanlator = chapterScanlator?.ifBlank { null }\n\n    private val hashSuffix by lazy(LazyThreadSafetyMode.NONE) { \"_${md5(chapterUrl).take(6)}\" }\n\n    private val sanitizedScanlator by lazy(LazyThreadSafetyMode.NONE) {")
+    replace_once(upstream / "app/src/test/java/eu/kanade/tachiyomi/data/download/DownloadProviderTest.kt",
+        "            dirName0210(name, scanlator, URL, disallowNonAscii)\n    }\n\n    companion object {\n        private const val URL = \"/chapter/1\"\n\n        @JvmStatic\n        fun chapters() = listOf(\n            Arguments.of(\"Chapter 1\", \"Group\", false),",
+        "            dirName0210(name, scanlator, URL, disallowNonAscii)\n    }\n\n    @ParameterizedTest\n    @MethodSource(\"blankScanlators\")\n    fun `names chapters with a blank scanlator as ones without`(scanlator: String) {\n        val provider = provider(disallowNonAscii = false)\n\n        provider.getChapterDirName(\"Chapter 1\", scanlator, URL) shouldBe\n            provider.getChapterDirName(\"Chapter 1\", null, URL)\n        provider.getValidChapterDirNames(\"Chapter 1\", scanlator, URL) shouldBe\n            provider.getValidChapterDirNames(\"Chapter 1\", null, URL)\n    }\n\n    companion object {\n        private const val URL = \"/chapter/1\"\n\n        @JvmStatic\n        fun blankScanlators() = listOf(\"\", \"  \")\n\n        @JvmStatic\n        fun chapters() = listOf(\n            Arguments.of(\"Chapter 1\", \"Group\", false),")
+    replace_once(upstream / "domain/src/main/java/tachiyomi/domain/chapter/model/Chapter.kt",
+        "            url = other.url,\n            dateUpload = other.dateUpload,\n            chapterNumber = other.chapterNumber,\n            scanlator = other.scanlator?.ifBlank { null },\n        )\n    }\n",
+        "            url = other.url,\n            dateUpload = other.dateUpload,\n            chapterNumber = other.chapterNumber,\n            scanlator = other.scanlator?.trim().orEmpty(),\n        )\n    }\n")
+    replace_once(upstream / "domain/src/main/java/tachiyomi/domain/chapter/model/Chapter.kt",
+        "            name = \"\",\n            dateUpload = null,\n            chapterNumber = -1.0,\n            scanlator = null,\n            memo = JsonObject.EMPTY,\n        )\n    }",
+        "            name = \"\",\n            dateUpload = null,\n            chapterNumber = -1.0,\n            scanlator = \"\",\n            memo = JsonObject.EMPTY,\n        )\n    }")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/base/strings.xml",
+        "    <string name=\"are_you_sure\">Are you sure?</string>\n    <string name=\"exclude_scanlators\">Exclude scanlators</string>\n    <string name=\"no_scanlators_found\">No scanlators found</string>\n    <string name=\"confirm_tracker_update\">Update trackers to chapter %d?</string>\n    <string name=\"trackers_updated_summary\">Trackers updated to chapter %d</string>\n",
+        "    <string name=\"are_you_sure\">Are you sure?</string>\n    <string name=\"exclude_scanlators\">Exclude scanlators</string>\n    <string name=\"no_scanlators_found\">No scanlators found</string>\n    <string name=\"scanlator_unknown_summary\">Chapters with no scanlator listed</string>\n    <string name=\"confirm_tracker_update\">Update trackers to chapter %d?</string>\n    <string name=\"trackers_updated_summary\">Trackers updated to chapter %d</string>\n")
+    replace_once(upstream / "data/src/main/sqldelight/tachiyomi/data/extension_store.sq",
+        "    extension_list_url TEXT\n);",
+        "    extension_list_url TEXT,\n    icon_url TEXT\n);")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/backup/models/BackupChapter.kt",
+        "            scanlator = this@BackupChapter.scanlator,",
+        "            scanlator = this@BackupChapter.scanlator?.trim().orEmpty(),")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/backup/models/BackupChapter.kt",
+        "    scanlator = scanlator,\n    read = read,",
+        "    // Retain the legacy backup representation for readers that expect a missing scanlator.\n    scanlator = scanlator?.takeIf { it.isNotBlank() },\n    read = read,")
+    replace_once(upstream / "app/src/test/java/eu/kanade/tachiyomi/data/backup/BackupStreamTest.kt",
+        "import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue\n",
+        "import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue\nimport eu.kanade.tachiyomi.data.backup.models.toBackupChapter\n")
+    replace_once(upstream / "app/src/test/java/eu/kanade/tachiyomi/data/backup/BackupStreamTest.kt",
+        "    private val parser = ProtoBuf\n",
+        "    private val parser = ProtoBuf\n\n    @Test\n    fun `legacy missing scanlators normalize on restore and retain backup compatibility`() {\n        listOf(null, \"\", \"  \").forEach { scanlator ->\n            val restored = BackupChapter(url = \"/chapter/1\", name = \"Chapter 1\", scanlator = scanlator,\n                read = true, bookmark = true, lastPageRead = 7).toChapterImpl()\n            restored.scanlator shouldBe \"\"\n            restored.read shouldBe true\n            restored.bookmark shouldBe true\n            restored.lastPageRead shouldBe 7\n            restored.toBackupChapter().scanlator shouldBe null\n        }\n        val named = BackupChapter(url = \"/chapter/2\", name = \"Chapter 2\", scanlator = \"Group\").toChapterImpl()\n        named.scanlator shouldBe \"Group\"\n        named.toBackupChapter().scanlator shouldBe \"Group\"\n    }\n")
+    migration = upstream / "data/src/main/sqldelight/tachiyomi/migrations/20.sqm"
+    if migration.exists():
+        raise RuntimeError(f"Unexpected existing migration: {migration}")
+    migration.write_text("ALTER TABLE extension_store ADD COLUMN icon_url TEXT;\n", encoding="utf-8")
+    migration = upstream / "data/src/main/sqldelight/tachiyomi/migrations/21.sqm"
+    if migration.exists():
+        raise RuntimeError(f"Unexpected existing migration: {migration}")
+    migration.write_text("UPDATE chapter\nSET remote_scanlator = ''\nWHERE remote_scanlator IS NULL OR trim(remote_scanlator) = '';\n", encoding="utf-8")
+
+    # Compatible metadata fetch behavior from Mihon 27cee4d; retain manual refresh and existing callers.
+    # Compatible compiler warning fix and additive/replacement translations only; no resource deletions.
+    replace_once(upstream / "app/src/main/java/mihon/domain/source/interactor/UpdateMangaFromRemote.kt",
+        "            manualFetch = manualFetch,\n        )\n    }",
+        "            manualFetch = manualFetch,\n            fetchWindow = fetchWindow,\n        )\n    }")
+    replace_once(upstream / "app/src/main/java/mihon/domain/source/interactor/UpdateMangaFromRemote.kt",
+        "                fetchDetails = fetchDetails,\n                fetchChapters = fetchChapters,\n            )\n            awaitUpdateFromSource(manga, update.manga, manualFetch)",
+        "                fetchDetails = true,\n                fetchChapters = fetchChapters,\n            )\n            // Always fetch details for source memo, but respect the user's metadata preference.\n            val remoteManga = if (fetchDetails) {\n                update.manga\n            } else {\n                manga.toSManga().apply { memo = update.manga.memo }\n            }\n            awaitUpdateFromSource(manga, remoteManga, manualFetch)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/MangaNotesDisplay.kt",
+        "import androidx.compose.runtime.setValue\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.alpha\nimport com.mohamedrejeb.richeditor.model.rememberRichTextState\nimport com.mohamedrejeb.richeditor.ui.material3.RichText\n\nprivate val FADE_TIME = tween<Float>(500)\n\n@Composable\nfun MangaNotesDisplay(\n    content: String,",
+        "import androidx.compose.runtime.setValue\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.alpha\nimport com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi\nimport com.mohamedrejeb.richeditor.model.rememberRichTextState\nimport com.mohamedrejeb.richeditor.ui.material3.RichText\n\nprivate val FADE_TIME = tween<Float>(500)\n\n@OptIn(ExperimentalRichTextApi::class)\n@Composable\nfun MangaNotesDisplay(\n    content: String,")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/de/strings.xml",
+        "    <string name=\"pref_crop_borders\">Rand abschneiden</string>",
+        "    <string name=\"pref_crop_borders\">Rand zuschneiden</string>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/eo/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Cenzuri konfidencajn kapojn</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/eo/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Tio cenzuras certajn konfidencajn valorojn en la protokolo. Tenu ĝin ŝaltita por via sekureco, kiam vi kunigas protokolojn kun aliuloj.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">Pormat ng oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">Sundan ang system</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">Sundan ang wika</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24-oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12-oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Itago ang mga sensitibong header</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Itinatago ang ilang sensitibong value sa mga log. Panatilihing naka-on para sa iyong seguridad kapag nagbabahagi ng mga log sa iba.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "    <string name=\"custom_filter\">이미지 필터</string>",
+        "    <string name=\"custom_filter\">사용자 지정 필터</string>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">시간 형식</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">시스템 기본값</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">언어 기본값</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24시간</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12시간</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">민감한 헤더 가리기</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">로그에 기록되는 일부 민감한 값을 가립니다. 다른 사람과 로그를 공유할 때 보안을 위해 활성화해 두십시오.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">Saat biçimi</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">Sistem ayarı</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">Dil ayarına göre</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24 saat</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12 saat</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Hassas başlıkları sansürle</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Kayıtlardaki hassas değerleri sansürler. Kayıtları başkalarıyla paylaşırken güvenliğinizi korumak için bu ayarı açık tutun.</string>\n</resources>")
+
+    # Mihon tracker fixes: 8ca23e9 (Comick decimal ratings), c9f01cc (Kitsu rate limit).
+    # Keep the stable DI and extension API; adapt only the affected lines.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/comick/dto/ComickLibraryEntry.kt",
+        "score = data.rating?.toDouble() ?: 0.0",
+        "score = data.rating ?: 0.0")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/comick/dto/ComickLibraryEntry.kt",
+        "val rating: Int?,",
+        "val rating: Double?,")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "import eu.kanade.tachiyomi.network.dataOrElse\n",
+        "import eu.kanade.tachiyomi.network.dataOrElse\nimport eu.kanade.tachiyomi.network.interceptor.rateLimit\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "import kotlin.time.Instant\n",
+        "import kotlin.time.Duration.Companion.seconds\nimport kotlin.time.Instant\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "    private val authClient = client.newBuilder().addInterceptor(interceptor).build()",
+        "    private val authClient = client.newBuilder()\n        .addInterceptor(interceptor)\n        .rateLimit(permits = 8, period = 15.seconds)\n        .build()")
+
+    # Komga source-client authentication backport, Mihon 661483bf6; retain stable tracker DI.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "import eu.kanade.tachiyomi.source.Source\nimport okhttp3.Dns\nimport okhttp3.OkHttpClient\n",
+        "import eu.kanade.tachiyomi.source.Source\nimport eu.kanade.tachiyomi.source.online.HttpSource\nimport kotlinx.coroutines.CancellationException\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "    override val client: OkHttpClient by lazy {\n        networkService.client.newBuilder()\n            .dns(Dns.SYSTEM) // don't use DNS over HTTPS as it breaks IP addressing\n            .build()\n    }\n\n    val api by lazy { KomgaApi(id, client) }",
+        "    val api by lazy { KomgaApi(id) }")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "return api.updateProgress(track)",
+        "return api.updateProgress(getSource(track), track)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "val remoteTrack = api.getTrackSearch(track.tracking_url)",
+        "val remoteTrack = api.getTrackSearch(getSource(track), track.tracking_url)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "            api.getTrackSearch(manga.url)\n        } catch (_: Exception) {",
+        "            api.getTrackSearch(getSource(manga.source), manga.url)\n        } catch (e: CancellationException) {\n            throw e\n        } catch (_: Exception) {")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "        track.remoteUrl == manga.url && source?.let { accept(it) } == true",
+        "        track.trackerId == id &&\n            track.remoteUrl.komgaPath()?.let { it == manga.url.komgaPath() } == true &&\n            source?.let { accept(it) } == true")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "        if (accept(newSource)) {",
+        "        if (accept(newSource) && manga.url.komgaPath() != null) {")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/Komga.kt",
+        "    override suspend fun updateUserConfig() = Unit\n}",
+        "    override suspend fun updateUserConfig() = Unit\n\n    private suspend fun getSource(track: Track): HttpSource {\n        val manga = appGraph.getManga.await(track.manga_id) ?: error(\"Komga manga not found\")\n        return getSource(manga.source)\n    }\n\n    private suspend fun getSource(sourceId: Long): HttpSource {\n        val source = appGraph.sourceManager.get(sourceId) as? HttpSource\n            ?: error(\"Komga extension not installed\")\n        check(accept(source)) { \"Not an accepted Komga source\" }\n        return source\n    }\n}")
+    replace_once(upstream / "app/src/main/java/mihon/app/di/AppGraph.kt",
+        "import tachiyomi.domain.manga.interactor.GetFavorites\n",
+        "import tachiyomi.domain.manga.interactor.GetFavorites\nimport tachiyomi.domain.manga.interactor.GetManga\n")
+    replace_once(upstream / "app/src/main/java/mihon/app/di/AppGraph.kt",
+        "    val getFavorites: GetFavorites\n",
+        "    val getFavorites: GetFavorites\n    val getManga: GetManga\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/komga/KomgaApi.kt",
+        "package eu.kanade.tachiyomi.data.track.komga\n\nimport eu.kanade.tachiyomi.BuildConfig\nimport eu.kanade.tachiyomi.data.database.models.Track\nimport eu.kanade.tachiyomi.data.track.model.TrackSearch\nimport eu.kanade.tachiyomi.network.GET\nimport eu.kanade.tachiyomi.network.awaitSuccess\nimport eu.kanade.tachiyomi.network.parseAs\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\nimport kotlinx.serialization.json.Json\nimport logcat.LogPriority\nimport okhttp3.Headers\nimport okhttp3.MediaType.Companion.toMediaType\nimport okhttp3.OkHttpClient\nimport okhttp3.Request\nimport okhttp3.RequestBody.Companion.toRequestBody\nimport tachiyomi.core.common.util.system.logcat\nimport uy.kohesive.injekt.injectLazy\n\nprivate const val READLIST_API = \"/api/v1/readlists\"\n\nclass KomgaApi(\n    private val trackerId: Long,\n    private val client: OkHttpClient,\n) {\n\n    private val headers: Headers by lazy {\n        Headers.Builder()\n            .add(\"User-Agent\", \"Mihon v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})\")\n            .build()\n    }\n\n    private val json: Json by injectLazy()\n\n    suspend fun getTrackSearch(url: String): TrackSearch =\n        withContext(Dispatchers.IO) {\n            try {\n                val track = with(json) {\n                    if (url.contains(READLIST_API)) {\n                        client.newCall(GET(url, headers))\n                            .awaitSuccess()\n                            .parseAs<ReadListDto>()\n                            .toTrack()\n                    } else {\n                        client.newCall(GET(url, headers))\n                            .awaitSuccess()\n                            .parseAs<SeriesDto>()\n                            .toTrack()\n                    }\n                }\n\n                val progress = client\n                    .newCall(\n                        GET(\"${url.replace(\"/api/v1/series/\", \"/api/v2/series/\")}/read-progress/tachiyomi\", headers),\n                    )\n                    .awaitSuccess().let {\n                        with(json) {\n                            if (url.contains(\"/api/v1/series/\")) {\n                                it.parseAs<ReadProgressV2Dto>()\n                            } else {\n                                it.parseAs<ReadProgressDto>().toV2()\n                            }\n                        }\n                    }\n\n                track.apply {\n                    cover_url = \"$url/thumbnail\"\n                    tracking_url = url\n                    total_chapters = progress.maxNumberSort.toLong()\n                    status = when (progress.booksCount) {\n                        progress.booksUnreadCount -> Komga.UNREAD\n                        progress.booksReadCount -> Komga.COMPLETED\n                        else -> Komga.READING\n                    }\n                    last_chapter_read = progress.lastReadContinuousNumberSort\n                }\n            } catch (e: Exception) {\n                logcat(LogPriority.WARN, e) { \"Could not get item: $url\" }\n                throw e\n            }\n        }\n\n    suspend fun updateProgress(track: Track): Track {\n        val payload = if (track.tracking_url.contains(\"/api/v1/series/\")) {\n            json.encodeToString(ReadProgressUpdateV2Dto(track.last_chapter_read))\n        } else {\n            json.encodeToString(ReadProgressUpdateDto(track.last_chapter_read.toInt()))\n        }\n        client.newCall(\n            Request.Builder()\n                .url(\"${track.tracking_url.replace(\"/api/v1/series/\", \"/api/v2/series/\")}/read-progress/tachiyomi\")\n                .headers(headers)\n                .put(payload.toRequestBody(\"application/json\".toMediaType()))\n                .build(),\n        )\n            .awaitSuccess().close()\n        return getTrackSearch(track.tracking_url)\n    }\n\n    private fun SeriesDto.toTrack(): TrackSearch = TrackSearch.create(trackerId).also {\n        it.title = metadata.title\n        it.summary = metadata.summary\n        it.publishing_status = metadata.status\n    }\n\n    private fun ReadListDto.toTrack(): TrackSearch = TrackSearch.create(trackerId).also {\n        it.title = name\n    }\n}\n",
+        "package eu.kanade.tachiyomi.data.track.komga\n\nimport eu.kanade.tachiyomi.BuildConfig\nimport eu.kanade.tachiyomi.data.database.models.Track\nimport eu.kanade.tachiyomi.data.track.model.TrackSearch\nimport eu.kanade.tachiyomi.network.GET\nimport eu.kanade.tachiyomi.network.awaitSuccess\nimport eu.kanade.tachiyomi.network.parseAs\nimport eu.kanade.tachiyomi.source.online.HttpSource\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\nimport kotlinx.serialization.json.Json\nimport logcat.LogPriority\nimport okhttp3.Headers\nimport okhttp3.MediaType.Companion.toMediaType\nimport okhttp3.Request\nimport okhttp3.RequestBody.Companion.toRequestBody\nimport tachiyomi.core.common.util.system.logcat\nimport uy.kohesive.injekt.injectLazy\n\nprivate const val READLIST_API = \"/api/v1/readlists\"\n\nclass KomgaApi(\n    private val trackerId: Long,\n) {\n\n    private val json: Json by injectLazy()\n\n    private fun HttpSource.trackerHeaders(): Headers = headers.newBuilder()\n        .set(\"User-Agent\", \"Mihon v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})\")\n        .build()\n\n    suspend fun getTrackSearch(source: HttpSource, storedUrl: String): TrackSearch =\n        withContext(Dispatchers.IO) {\n            val client = source.client\n            val headers = source.trackerHeaders()\n            try {\n                val url = source.komgaUrl(storedUrl)\n                val track = with(json) {\n                    if (url.contains(READLIST_API)) {\n                        client.newCall(GET(url, headers))\n                            .awaitSuccess()\n                            .parseAs<ReadListDto>()\n                            .toTrack()\n                    } else {\n                        client.newCall(GET(url, headers))\n                            .awaitSuccess()\n                            .parseAs<SeriesDto>()\n                            .toTrack()\n                    }\n                }\n\n                val progress = client\n                    .newCall(\n                        GET(\"${url.replace(\"/api/v1/series/\", \"/api/v2/series/\")}/read-progress/tachiyomi\", headers),\n                    )\n                    .awaitSuccess().let {\n                        with(json) {\n                            if (url.contains(\"/api/v1/series/\")) {\n                                it.parseAs<ReadProgressV2Dto>()\n                            } else {\n                                it.parseAs<ReadProgressDto>().toV2()\n                            }\n                        }\n                    }\n\n                track.apply {\n                    cover_url = \"$url/thumbnail\"\n                    tracking_url = url\n                    total_chapters = progress.maxNumberSort.toLong()\n                    status = when (progress.booksCount) {\n                        progress.booksUnreadCount -> Komga.UNREAD\n                        progress.booksReadCount -> Komga.COMPLETED\n                        else -> Komga.READING\n                    }\n                    last_chapter_read = progress.lastReadContinuousNumberSort\n                }\n            } catch (e: Exception) {\n                logcat(LogPriority.WARN, e) { \"Could not get item: $storedUrl\" }\n                throw e\n            }\n        }\n\n    suspend fun updateProgress(source: HttpSource, track: Track): Track =\n        withContext(Dispatchers.IO) {\n            val url = source.komgaUrl(track.tracking_url)\n            val payload = if (url.contains(\"/api/v1/series/\")) {\n                json.encodeToString(ReadProgressUpdateV2Dto(track.last_chapter_read))\n            } else {\n                json.encodeToString(ReadProgressUpdateDto(track.last_chapter_read.toInt()))\n            }\n            source.client.newCall(\n                Request.Builder()\n                    .url(\"${url.replace(\"/api/v1/series/\", \"/api/v2/series/\")}/read-progress/tachiyomi\")\n                    .headers(source.trackerHeaders())\n                    .put(payload.toRequestBody(\"application/json\".toMediaType()))\n                    .build(),\n            )\n                .awaitSuccess().close()\n            getTrackSearch(source, url)\n        }\n\n    private fun SeriesDto.toTrack(): TrackSearch = TrackSearch.create(trackerId).also {\n        it.title = metadata.title\n        it.summary = metadata.summary\n        it.publishing_status = metadata.status\n    }\n\n    private fun ReadListDto.toTrack(): TrackSearch = TrackSearch.create(trackerId).also {\n        it.title = name\n    }\n}\n\n/**\n * Stored URLs are absolute, but the server address can change: keep the path from `/api/` and\n * take the host from the source's current address.\n */\ninternal fun HttpSource.komgaUrl(url: String): String {\n    val path = url.komgaPath() ?: throw IllegalArgumentException(\"Not a Komga API URL: $url\")\n    return baseUrl.trimEnd('/') + path\n}\n\ninternal fun String.komgaPath(): String? = lastIndexOf(\"/api/\").takeIf { it >= 0 }?.let { substring(it) }\n")
+
+    # Extension store icons: Mihon 4bed7e6. Existing migration 20 is already applied above.
+    # Nullable defaults preserve older wire records; load only HTTPS icons from the repository origin.
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionStoresContent.kt",
+        "import androidx.compose.foundation.layout.Row\nimport androidx.compose.foundation.layout.fillMaxWidth\nimport androidx.compose.foundation.layout.padding\nimport androidx.compose.foundation.lazy.LazyColumn\nimport androidx.compose.foundation.lazy.LazyListState\nimport androidx.compose.material3.ElevatedCard",
+        "import androidx.compose.foundation.layout.Row\nimport androidx.compose.foundation.layout.fillMaxWidth\nimport androidx.compose.foundation.layout.padding\nimport androidx.compose.foundation.layout.size\nimport androidx.compose.foundation.lazy.LazyColumn\nimport androidx.compose.foundation.lazy.LazyListState\nimport androidx.compose.material3.ElevatedCard")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionStoresContent.kt",
+        "import androidx.compose.material3.MaterialTheme\nimport androidx.compose.material3.Text\nimport androidx.compose.runtime.Composable\nimport androidx.compose.ui.Alignment\nimport androidx.compose.ui.Modifier\nimport mihon.domain.extension.model.ExtensionStore\nimport mihon.icons.materialsymbols.MaterialSymbols\nimport mihon.icons.materialsymbols.automirroredrounded.Label",
+        "import androidx.compose.material3.MaterialTheme\nimport androidx.compose.material3.Text\nimport androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.remember\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.Alignment\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.clip\nimport androidx.compose.ui.unit.dp\nimport coil3.compose.AsyncImage\nimport mihon.domain.extension.model.ExtensionStore\nimport mihon.icons.materialsymbols.MaterialSymbols\nimport mihon.icons.materialsymbols.automirroredrounded.Label")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionStoresContent.kt",
+        "                ),\n            verticalAlignment = Alignment.CenterVertically,\n        ) {\n            Icon(imageVector = MaterialSymbols.AutoMirroredRounded.Label, contentDescription = null)\n            Text(\n                text = store.name,\n                modifier = Modifier.padding(start = MaterialTheme.padding.medium),",
+        "                ),\n            verticalAlignment = Alignment.CenterVertically,\n        ) {\n            ExtensionStoreIcon(store = store)\n            Text(\n                text = store.name,\n                modifier = Modifier.padding(start = MaterialTheme.padding.medium),")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionStoresContent.kt",
+        "                )\n            }\n\n            IconButton(onClick = onDelete) {\n                Icon(\n                    imageVector = MaterialSymbols.Rounded.Delete,\n                    contentDescription = stringResource(MR.strings.action_delete),\n                )\n            }\n        }\n    }\n}",
+        "                )\n            }\n\n            IconButton(onClick = onDelete) {\n                Icon(\n                    imageVector = MaterialSymbols.Rounded.Delete,\n                    contentDescription = stringResource(MR.strings.action_delete),\n                )\n            }\n        }\n    }\n}\n\n@Composable\nprivate fun ExtensionStoreIcon(\n    store: ExtensionStore,\n    modifier: Modifier = Modifier,\n) {\n    val safeIcon = remember(store.indexUrl, store.iconUrl) {\n        store.iconUrl?.takeIf { candidate ->\n            runCatching {\n                val icon = java.net.URI(candidate)\n                val index = java.net.URI(store.indexUrl)\n                icon.scheme.equals(\"https\", ignoreCase = true) &&\n                    index.scheme.equals(\"https\", ignoreCase = true) &&\n                    icon.host != null && icon.host.equals(index.host, ignoreCase = true) &&\n                    icon.userInfo == null && (if (icon.port == -1) 443 else icon.port) ==\n                    (if (index.port == -1) 443 else index.port)\n            }.getOrDefault(false)\n        }\n    }\n    var failed by remember(safeIcon) { mutableStateOf(false) }\n    if (safeIcon != null && !failed) {\n        AsyncImage(\n            model = safeIcon,\n            contentDescription = null,\n            onError = { failed = true },\n            modifier = modifier\n                .size(24.dp)\n                .clip(MaterialTheme.shapes.extraSmall),\n        )\n    } else {\n        Icon(\n            imageVector = MaterialSymbols.AutoMirroredRounded.Label,\n            contentDescription = null,\n            modifier = modifier,\n        )\n    }\n}")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/backup/models/BackupExtensionStore.kt",
+        "    @ProtoNumber(6) var contactDiscord: String?,\n    @ProtoNumber(7) var isLegacy: Boolean?,\n    @ProtoNumber(8) var extensionListUrl: String?,\n)\n\nval backupExtensionStoreMapper = { store: ExtensionStore ->",
+        "    @ProtoNumber(6) var contactDiscord: String?,\n    @ProtoNumber(7) var isLegacy: Boolean?,\n    @ProtoNumber(8) var extensionListUrl: String?,\n    @ProtoNumber(9) var iconUrl: String? = null,\n)\n\nval backupExtensionStoreMapper = { store: ExtensionStore ->")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/backup/models/BackupExtensionStore.kt",
+        "        contactDiscord = store.contact.discord,\n        isLegacy = store.isLegacy,\n        extensionListUrl = store.extensionListUrl,\n    )\n}",
+        "        contactDiscord = store.contact.discord,\n        isLegacy = store.isLegacy,\n        extensionListUrl = store.extensionListUrl,\n        iconUrl = store.iconUrl,\n    )\n}")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/restorers/ExtensionStoreRestorer.kt",
+        "                ),\n                isLegacy = backupStore.isLegacy ?: true,\n                extensionListUrl = backupStore.extensionListUrl,\n            ),\n        )\n    }",
+        "                ),\n                isLegacy = backupStore.isLegacy ?: true,\n                extensionListUrl = backupStore.extensionListUrl,\n                iconUrl = backupStore.iconUrl,\n            ),\n        )\n    }")
+    replace_once(upstream / "app/src/test/java/eu/kanade/tachiyomi/data/backup/BackupStreamTest.kt",
+        "                contactDiscord = null,\n                isLegacy = false,\n                extensionListUrl = null,\n            ),\n        ),\n    )",
+        "                contactDiscord = null,\n                isLegacy = false,\n                extensionListUrl = null,\n                iconUrl = \"https://example.org/icon.png\",\n            ),\n        ),\n    )")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/model/NetworkExtensionStore.kt",
+        "    @ProtoNumber(2) val badgeLabel: String,\n    @ProtoNumber(3) val signingKey: String,\n    @ProtoNumber(4) val contact: Contact,\n    @ProtoNumber(101) val extensionList: ExtensionList?,\n    @ProtoNumber(102) val extensionListUrl: String?,\n) : BaseNetworkExtensionStore {",
+        "    @ProtoNumber(2) val badgeLabel: String,\n    @ProtoNumber(3) val signingKey: String,\n    @ProtoNumber(4) val contact: Contact,\n    @ProtoNumber(5) val iconUrl: String? = null,\n    @ProtoNumber(101) val extensionList: ExtensionList?,\n    @ProtoNumber(102) val extensionListUrl: String?,\n) : BaseNetworkExtensionStore {")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/model/NetworkExtensionStore.kt",
+        "            ),\n            isLegacy = false,\n            extensionListUrl = extensionListUrl,\n        )\n    }\n}",
+        "            ),\n            isLegacy = false,\n            extensionListUrl = extensionListUrl,\n            iconUrl = iconUrl,\n        )\n    }\n}")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/model/NetworkLegacyExtensionRepo.kt",
+        "            ),\n            isLegacy = true,\n            extensionListUrl = null,\n        )\n    }\n}",
+        "            ),\n            isLegacy = true,\n            extensionListUrl = null,\n            iconUrl = null,\n        )\n    }\n}")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/repository/ExtensionStoreRepositoryImpl.kt",
+        "            contactDiscord = null,\n            isLegacy = false,\n            extensionListUrl = null,\n        )\n    }\n",
+        "            contactDiscord = null,\n            isLegacy = false,\n            extensionListUrl = null,\n            iconUrl = null,\n        )\n    }\n")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/repository/ExtensionStoreRepositoryImpl.kt",
+        "            contactDiscord = store.contact.discord,\n            isLegacy = store.isLegacy,\n            extensionListUrl = store.extensionListUrl,\n        )\n    }\n",
+        "            contactDiscord = store.contact.discord,\n            isLegacy = store.isLegacy,\n            extensionListUrl = store.extensionListUrl,\n            iconUrl = store.iconUrl,\n        )\n    }\n")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/repository/ExtensionStoreRepositoryImpl.kt",
+        "        contactDiscord: String?,\n        isLegacy: Boolean,\n        extensionListUrl: String?,\n    ): ExtensionStore = ExtensionStore(\n        indexUrl = indexUrl,\n        name = name,",
+        "        contactDiscord: String?,\n        isLegacy: Boolean,\n        extensionListUrl: String?,\n        iconUrl: String?,\n    ): ExtensionStore = ExtensionStore(\n        indexUrl = indexUrl,\n        name = name,")
+    replace_once(upstream / "data/src/main/java/mihon/data/extension/repository/ExtensionStoreRepositoryImpl.kt",
+        "        ),\n        isLegacy = isLegacy,\n        extensionListUrl = extensionListUrl,\n    )\n}",
+        "        ),\n        isLegacy = isLegacy,\n        extensionListUrl = extensionListUrl,\n        iconUrl = iconUrl,\n    )\n}")
+    replace_once(upstream / "data/src/main/sqldelight/tachiyomi/data/extension_store.sq",
+        "getAll:\nSELECT\n    index_url, name, badge_label, signing_key,\n    contact_website, contact_discord, is_legacy, extension_list_url\nFROM extension_store;\n\ngetCount:",
+        "getAll:\nSELECT\n    index_url, name, badge_label, signing_key,\n    contact_website, contact_discord, is_legacy, extension_list_url, icon_url\nFROM extension_store;\n\ngetCount:")
+    replace_once(upstream / "data/src/main/sqldelight/tachiyomi/data/extension_store.sq",
+        "upsert:\nINSERT INTO extension_store(\n    index_url, name, badge_label, signing_key, contact_website, contact_discord, is_legacy,\n    extension_list_url\n)\nVALUES (\n    :indexUrl, :name, :badgeLabel, :signingKey, :contactWebsite, :contactDiscord, :isLegacy,\n    :extensionListUrl\n)\nON CONFLICT(index_url) DO UPDATE SET\n    name = excluded.name,",
+        "upsert:\nINSERT INTO extension_store(\n    index_url, name, badge_label, signing_key, contact_website, contact_discord, is_legacy,\n    extension_list_url, icon_url\n)\nVALUES (\n    :indexUrl, :name, :badgeLabel, :signingKey, :contactWebsite, :contactDiscord, :isLegacy,\n    :extensionListUrl, :iconUrl\n)\nON CONFLICT(index_url) DO UPDATE SET\n    name = excluded.name,")
+    replace_once(upstream / "data/src/main/sqldelight/tachiyomi/data/extension_store.sq",
+        "    contact_website = excluded.contact_website,\n    contact_discord = excluded.contact_discord,\n    is_legacy = excluded.is_legacy,\n    extension_list_url = excluded.extension_list_url;\n\ndelete:\nDELETE FROM extension_store",
+        "    contact_website = excluded.contact_website,\n    contact_discord = excluded.contact_discord,\n    is_legacy = excluded.is_legacy,\n    extension_list_url = excluded.extension_list_url,\n    icon_url = excluded.icon_url;\n\ndelete:\nDELETE FROM extension_store")
+    replace_once(upstream / "domain/src/main/java/mihon/domain/extension/model/ExtensionStore.kt",
+        "    val contact: Contact,\n    val isLegacy: Boolean,\n    val extensionListUrl: String?,\n) {\n    data class Contact(\n        val website: String,",
+        "    val contact: Contact,\n    val isLegacy: Boolean,\n    val extensionListUrl: String?,\n    val iconUrl: String? = null,\n) {\n    data class Contact(\n        val website: String,")
+    replace_once(upstream / "app/src/test/java/eu/kanade/tachiyomi/data/backup/BackupStreamTest.kt",
+        "    private val parser = ProtoBuf\n",
+        "    private val parser = ProtoBuf\n\n    @Test\n    fun `extension stores without icon remain compatible with older backup records`() {\n        val old = BackupExtensionStore(\n            indexUrl = \"https://example.org/repo.json\", name = \"Legacy\",\n            badgeLabel = null, signingKey = \"test-key\", contactWebsite = \"https://example.org\",\n            contactDiscord = null, isLegacy = true, extensionListUrl = null,\n        )\n        val bytes = parser.encodeToByteArray(BackupExtensionStore.serializer(), old)\n        val restored = parser.decodeFromByteArray(BackupExtensionStore.serializer(), bytes)\n        restored.iconUrl shouldBe null\n        restored.signingKey shouldBe \"test-key\"\n        restored.isLegacy shouldBe true\n    }\n")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
