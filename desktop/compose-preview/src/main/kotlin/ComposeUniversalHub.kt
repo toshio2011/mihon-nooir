@@ -32,6 +32,8 @@ internal enum class UniversalInput(val label:String,val extensions:List<String>,
 internal fun ComposeUniversalHub(close:()->Unit,openBatch:()->Unit) {
     var route by remember{mutableStateOf("hub")}
     var book by remember{mutableStateOf<File?>(null)}
+    var choosingBook by remember{mutableStateOf(false)}
+    var pickerMessage by remember{mutableStateOf("")}
     when(route){
         "local"->ComposeConverter(initialInput=UniversalInput.COMIC,close={route="hub"})
         "pdf"->ComposeConverter(initialInput=UniversalInput.PDF,close={route="hub"})
@@ -63,17 +65,14 @@ internal fun ComposeUniversalHub(close:()->Unit,openBatch:()->Unit) {
                         OutlinedButton(onClick={route="web"},modifier=Modifier.fillMaxWidth()){Text("Web link · public page to EPUB")}
                         OutlinedButton(onClick={route="novels"},modifier=Modifier.fillMaxWidth()){Text("Web novels · combine chapters")}
                         OutlinedButton(onClick={
-                            val picker=JFileChooser().apply{
-                                fileFilter=FileNameExtensionFilter("XTC / XTCH books","xtc","xtch")
-                                isAcceptAllFileFilterUsed=false
+                            choosingBook=true;pickerMessage=""
+                            chooseDesktopBookFile(false,"",setOf("xtc","xtch")){file,error->
+                                choosingBook=false
+                                if(file!=null){book=file;route="preview"}
+                                if(error!=null)pickerMessage=error
                             }
-                            if(picker.showOpenDialog(null)==JFileChooser.APPROVE_OPTION){
-                                val chosen=picker.selectedFile
-                                if(chosen.isFile && chosen.extension.lowercase() in setOf("xtc","xtch")){
-                                    book=chosen;route="preview"
-                                }
-                            }
-                        },modifier=Modifier.fillMaxWidth()){Text("Preview finished XTC / XTCH book")}
+                        },enabled=!choosingBook,modifier=Modifier.fillMaxWidth()){Text(if(choosingBook)"Choose a finished book…" else "Preview finished XTC / XTCH book")}
+                        if(pickerMessage.isNotBlank())Text(pickerMessage,style=MaterialTheme.typography.bodySmall)
                         TextButton(onClick={close();openBatch()}){Text("Multiple books · batch conversion")}
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick=close){Text("Close")}}

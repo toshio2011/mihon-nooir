@@ -37,6 +37,41 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.JFileChooser
 
+/** An owned native Windows file dialog, scheduled on AWT rather than opened
+ * inline in the Compose click handler. Cancel never changes the current path.
+ * Capture the active owner before posting so it cannot appear behind the modal.
+ */
+internal fun chooseDesktopBookFile(save:Boolean,suggested:String,extensions:Set<String>,done:(File?,String?)->Unit) {
+    val owner=java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+    java.awt.EventQueue.invokeLater {
+        var dialog:java.awt.FileDialog?=null
+        try {
+            val mode=if(save)java.awt.FileDialog.SAVE else java.awt.FileDialog.LOAD
+            val title=if(save)"Choose output file" else "Choose finished book"
+            val picker=when(owner){
+                is java.awt.Dialog->java.awt.FileDialog(owner,title,mode)
+                is java.awt.Frame->java.awt.FileDialog(owner,title,mode)
+                else->error("No active Nooir window. Close and reopen this tool.")
+            }
+            dialog=picker
+            picker.directory=System.getProperty("user.home")
+            if(suggested.isNotBlank())picker.file=suggested
+            picker.filenameFilter=java.io.FilenameFilter{_,name->name.substringAfterLast('.',"").lowercase() in extensions}
+            picker.isVisible=true
+            val name=picker.file
+            val dir=picker.directory
+            val selected=if(name!=null && dir!=null)File(dir,name).absoluteFile else null
+            val file=if(save && selected!=null && selected.extension.isEmpty() && extensions.size==1)
+                File(selected.parentFile,selected.name+"."+extensions.single()) else selected
+            val valid=file==null || (file.extension.lowercase() in extensions &&
+                (if(save)!file.exists() && file.parentFile?.isDirectory==true else file.isFile))
+            if(valid)done(file,null)
+            else done(null,if(save)"Choose a new file with the selected extension in an existing folder." else "Choose an existing supported book.")
+        }catch(e:Exception){done(null,(e.message?:"File chooser unavailable").take(200))}
+        finally{dialog?.dispose()}
+    }
+}
+
 /** Initial native export slice. Shares the exact existing converter and options token. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +96,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
     }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var pickingOutput by remember { mutableStateOf(false) }
     var finishedBook by remember { mutableStateOf<File?>(null) }
     var showPreview by remember { mutableStateOf(false) }
     var sendApproval by remember{mutableStateOf(false)}
@@ -88,7 +124,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
         sessionConversions.submitWithTransfer(target,card.title,dest::send){runComposeExport(args,target)}
         sendApproval=false;close()
     }
-    BasicAlertDialog(onDismissRequest = { if (!busy) close() },
+    BasicAlertDialog(onDismissRequest = { if (!busy && !pickingOutput) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(0.85f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
@@ -150,28 +186,27 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                         } else Modifier), enabled = !busy, singleLine = true,
                     label = { Text("Output file (.${format.extension})") })
                 OutlinedButton(onClick = {
-                    val picker = JFileChooser().apply {
-                        dialogTitle = "Choose export destination"
-                        selectedFile = File("manga.${format.extension}")
-                        fileFilter = javax.swing.filechooser.FileNameExtensionFilter(format.name, format.extension)
+                    pickingOutput=true
+                    chooseDesktopBookFile(true,"manga.${format.extension}",setOf(format.extension.lowercase())) { file,error->
+                        pickingOutput=false
+                        if(file!=null){outputText=file.absolutePath;result=null}
+                        if(error!=null)result=error
                     }
-                    if (picker.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                        val f = picker.selectedFile
-                        if (f.extension.equals(format.extension, true) && !f.exists() && f.absoluteFile.parentFile.isDirectory) {
-                            outputText = f.absolutePath
-                            result = null
-                        } else {
-                            outputText = ""
-                            result = "Choose a new .${format.extension} file in an existing folder."
-                        }
-                    }
-                }, enabled = !busy) { Text("Browse") }
+                }, enabled = !busy && !pickingOutput) { Text(if(pickingOutput)"Choosing…" else "Browse") }
             }
             Box(Modifier.fillMaxWidth().height(40.dp)) {
                 if (busy) Column {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text("Exporting… keep this window open.", style = MaterialTheme.typography.bodySmall)
-                } else Text(result ?: "Choose a new file in an existing folder.", style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                } else Text(result ?: when {
+                    pickingOutput -> "Choose the destination in the file dialog, or cancel to return."
+                    chapters.isEmpty() -> "Select at least one chapter."
+                    chapters.size>500 -> "Choose at most 500 chapters."
+                    missing>0 && !allowDownload -> "Enable Download selected missing chapters, or select downloaded chapters."
+                    output==null -> "Choose a new .${format.extension} output file in an existing folder."
+                    sessionConversions.active -> "Another conversion is running. Queue & close to run this one next."
+                    else -> "Ready to export or queue."
+                }, style = MaterialTheme.typography.bodySmall, maxLines = 2)
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +222,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     if (it.isFocused) println("QA_EXPORT_PREVIEW_FOCUSED")
                 } else Modifier) { Text("Preview converted book") }
             Spacer(Modifier.weight(1f))
-            if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")!="1") TextButton(enabled=!busy && valid && output!=null,onClick={
+            if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")!="1") TextButton(enabled=!busy && !pickingOutput && valid && output!=null,onClick={
                 val target=output ?: return@TextButton
                 val args=arrayOf("--mode","export","--manga-id",card.id.toString(),
                     "--chapters",chapters.joinToString(","){it.id.toString()},"--format",format.name,
@@ -198,8 +233,8 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     close()
                 }catch(e:Exception){result=e.message ?: "Unable to queue export"}
             }){Text("Queue & close")}
-            TextButton(onClick = close, enabled = !busy) { Text("Close") }
-            Button(enabled = !busy && !sessionConversions.active && valid && output != null,
+            TextButton(onClick = close, enabled = !busy && !pickingOutput) { Text("Close") }
+            Button(enabled = !busy && !pickingOutput && !sessionConversions.active && valid && output != null,
                 modifier = if (qaCapture) Modifier.focusRequester(qaExportFocus).onFocusChanged {
                     if (it.isFocused) println("QA_EXPORT_ACTION_FOCUSED")
                 } else Modifier, onClick = {

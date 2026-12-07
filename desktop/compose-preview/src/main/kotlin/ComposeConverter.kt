@@ -134,6 +134,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
     var outputText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
+    var pickingOutput by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf<File?>(null) }
     var preview by remember { mutableStateOf(false) }
     var sendApproval by remember{mutableStateOf(false)}
@@ -165,7 +166,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
         }
         sendApproval=false;close()
     }
-    BasicAlertDialog(onDismissRequest = { if (!busy) close() },
+    BasicAlertDialog(onDismissRequest = { if (!busy && !pickingOutput) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(0.9f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
@@ -262,19 +263,31 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                         OutlinedTextField(outputText, { outputText = it }, singleLine = true, enabled = !busy,
                             label = { Text("New output file (.${format.extension})") }, modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = {
-                            val picker = JFileChooser().apply {
-                                selectedFile = File((source?.nameWithoutExtension ?: "book") + "." + format.extension)
+                            pickingOutput=true
+                            chooseDesktopBookFile(true,(source?.nameWithoutExtension ?: "book")+"."+format.extension,setOf(format.extension.lowercase())) { file,error->
+                                pickingOutput=false
+                                if(file!=null){outputText=file.absolutePath;result=""}
+                                if(error!=null)result=error
                             }
-                            if (picker.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) outputText = picker.selectedFile.absolutePath
-                        }, enabled = !busy) { Text("Browse") }
+                        }, enabled = !busy && !pickingOutput) { Text(if(pickingOutput)"Choosing…" else "Browse") }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (result.isNotBlank()) Text(result, style = MaterialTheme.typography.bodySmall)
+                    Text(result.ifBlank {
+                        when {
+                            pickingOutput -> "Choose a destination in the file dialog, or cancel to return."
+                            busy -> "Converting… keep this window open."
+                            source==null -> "Choose an input book first."
+                            format !in formats -> "Choose a supported output format."
+                            !File(outputText).isAbsolute || !File(outputText).extension.equals(format.extension,true) -> "Choose a new .${format.extension} output file."
+                            sessionConversions.active -> "Another conversion is running. Queue & close to run this one next."
+                            else -> "Ready to convert or queue."
+                        }
+                    }, style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { preview = true }, enabled = !busy && finished != null) { Text("Preview converted book") }
                         Spacer(Modifier.weight(1f))
-                        TextButton(enabled=!busy && source!=null && File(outputText).isAbsolute &&
+                        TextButton(enabled=!busy && !pickingOutput && source!=null && File(outputText).isAbsolute &&
                             File(outputText).extension.equals(format.extension,true) && format in formats,onClick={
                             val input=source ?: return@TextButton
                             val target=File(outputText)
@@ -288,8 +301,8 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                                 close()
                             }catch(e:Exception){result=e.message ?: "Unable to queue conversion"}
                         }){Text("Queue & close")}
-                        TextButton(onClick = close, enabled = !busy) { Text("Close") }
-                        Button(enabled = !busy && !sessionConversions.active && source != null && File(outputText).isAbsolute &&
+                        TextButton(onClick = close, enabled = !busy && !pickingOutput) { Text("Close") }
+                        Button(enabled = !busy && !pickingOutput && !sessionConversions.active && source != null && File(outputText).isAbsolute &&
                             File(outputText).extension.equals(format.extension,true) && format in formats, onClick = {
                             val input = source ?: return@Button
                             val target = File(outputText)

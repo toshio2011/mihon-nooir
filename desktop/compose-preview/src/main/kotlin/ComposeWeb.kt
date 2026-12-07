@@ -104,6 +104,7 @@ internal fun ComposeWeb(close: () -> Unit) {
     var remove by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf("Chapters") }
     var output by remember { mutableStateOf("") }
+    var pickingOutput by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Enter a public HTTPS story URL or paste chapter links.") }
     var chapterPreview by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -133,7 +134,7 @@ internal fun ComposeWeb(close: () -> Unit) {
         sessionConversions.submitWithTransfer(target,title,dest::send){runComposeWebExport(plan,target,opts,DesktopWebExportSession())}
         sendApproval=false;close()
     }
-    BasicAlertDialog(onDismissRequest={ if(!busy) close() },
+    BasicAlertDialog(onDismissRequest={ if(!busy&&!pickingOutput) close() },
         properties=DialogProperties(usePlatformDefaultWidth=false),
         modifier=Modifier.widthIn(max=850.dp).fillMaxWidth(0.93f)) {
         Surface(shape=MaterialTheme.shapes.extraLarge,tonalElevation=6.dp) {
@@ -292,21 +293,33 @@ internal fun ComposeWeb(close: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     OutlinedTextField(output,{output=it},label={Text("New .epub file")},singleLine=true,modifier=Modifier.weight(1f),enabled=!busy)
                     TextButton(onClick={
-                        val picker=JFileChooser().apply { selectedFile=File("MihonNooir.epub") }
-                        if(picker.showSaveDialog(null)==JFileChooser.APPROVE_OPTION) output=picker.selectedFile.absolutePath
-                    },enabled=!busy){Text("Browse")}
+                        pickingOutput=true
+                        chooseDesktopBookFile(true,"MihonNooir.epub",setOf("epub")){file,error->
+                            pickingOutput=false
+                            if(file!=null){output=file.absolutePath;status="Output selected."}
+                            if(error!=null)status=error
+                        }
+                    },enabled=!busy&&!pickingOutput){Text(if(pickingOutput)"Choosing…" else "Browse")}
                 }
                 if(title.isNotBlank() && entries.any{it.included} && File(output).isAbsolute && File(output).extension.equals("epub",true))
                     OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to XTEink")}
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(status,style=MaterialTheme.typography.bodySmall)
+                if(!busy)Text(when{
+                    pickingOutput->"Choose a destination in the file dialog, or cancel to return."
+                    title.isBlank()->"Enter a book title."
+                    entries.none{it.included}->"Analyze a story or paste links, then select chapters."
+                    !File(output).isAbsolute || !File(output).extension.equals("epub",true)->"Choose a new .epub output file."
+                    sessionConversions.active->"Another conversion is running. Queue & close to run this one next."
+                    else->"Ready to export or queue."
+                },style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     if(session!=null) TextButton(onClick={
                         if(session?.requestCancel()==true){cancelRequested=true;status="Cancel requested; finishing current web operation…"}
                     },enabled=!cancelRequested){Text("Cancel export")}
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick=close,enabled=!busy){Text("Close")}
-                    TextButton(enabled=!busy && title.isNotBlank() && entries.any{it.included} &&
+                    TextButton(onClick=close,enabled=!busy&&!pickingOutput){Text("Close")}
+                    TextButton(enabled=!busy && !pickingOutput && title.isNotBlank() && entries.any{it.included} &&
                         File(output).isAbsolute && File(output).extension.equals("epub",true),onClick={
                         val target=File(output);val plan=entries.toList()
                         val opts=ComposeWebOptions(title,author,synopsis,language,cover,localCover,collage,format,style,imageProfile,images,css,selector,remove,extraCovers())
@@ -316,7 +329,7 @@ internal fun ComposeWeb(close: () -> Unit) {
                             close()
                         }catch(e:Exception){status=(e.message ?: "Unable to queue EPUB").take(240)}
                     }){Text("Queue & close")}
-                    Button(enabled=!busy && !sessionConversions.active && title.isNotBlank() && entries.any{it.included} &&
+                    Button(enabled=!busy && !pickingOutput && !sessionConversions.active && title.isNotBlank() && entries.any{it.included} &&
                         File(output).isAbsolute && File(output).extension.equals("epub",true),onClick={
                         val target=File(output);val plan=entries.toList()
                         val opts=ComposeWebOptions(title,author,synopsis,language,cover,localCover,collage,format,style,imageProfile,images,css,selector,remove,extraCovers())
