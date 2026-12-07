@@ -1,0 +1,87 @@
+name: Nooir Hub double-click Windows test delivery
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/nooir-windows-doubleclick-test.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nooir-windows-doubleclick-test
+  cancel-in-progress: true
+jobs:
+  repack:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download and verify exact accepted recipient ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p launcher-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15924031877/zip > launcher-input/windows.zip
+          printf '%s  %s\n' 0594f8442e44c0b22fa018959b79cd189b8671d0e478882b41ed8011723b401b launcher-input/windows.zip | sha256sum --strict -c -
+          unzip -q launcher-input/windows.zip -d launcher-input
+          python desktop/backend-repair/repack-doubleclick-test.py extract launcher-input/Nooir-Hub-Windows-x64-Isolated-Test.zip "$(cygpath -w "$(cygpath -u "$RUNNER_TEMP")/nooir-doubleclick-$GITHUB_RUN_ID")"
+      - name: Compile only native launcher and retain exact source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $parent=Join-Path $env:RUNNER_TEMP "nooir-doubleclick-$env:GITHUB_RUN_ID"
+          $root=Join-Path $parent 'Nooir-Hub-Windows-x64-Isolated-Test'
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path -LiteralPath $csc)) { throw 'Missing .NET Framework compiler' }
+          $src=(Resolve-Path desktop/backend-repair/NooirLauncher.cs).Path
+          $icon=(Resolve-Path desktop/compose-preview/branding/nooir-hub.ico).Path
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$root/Nooir-Hub.exe" "/win32icon:$icon" /reference:System.Windows.Forms.dll /reference:System.Core.dll $src
+          if ($LASTEXITCODE -ne 0) { throw 'Native launcher compile failed' }
+          Copy-Item $src (Join-Path $root 'build-recipes/NooirLauncher.cs')
+          'Compile with .NET Framework 4.x csc.exe /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Core.dll NooirLauncher.cs. Launcher is MIT, project license in original application source archive. The app/backend/source bundles are unchanged.' | Set-Content (Join-Path $root 'build-recipes/NOOIR_LAUNCHER_BUILD.txt') -Encoding utf8NoBOM
+          $start=Join-Path $root 'START-HERE.txt'
+          $text=Get-Content $start -Raw
+          $old="Extract the whole archive. Install a trusted Java 21 JDK separately, set"
+          if (!$text.Contains($old)) { throw 'Original START-HERE anchor missing' }
+          $text=$text.Replace($old,'Extract the whole archive to a normal writable local folder. Double-click')
+          $text=$text.Replace('JAVA_HOME, and run Start-Nooir-Hub-Isolated-QA.ps1 in PowerShell 7.','Nooir-Hub.exe. It detects installed Java 21 JDK automatically. If absent, choose an installed JDK or use the guided official Java download. No PowerShell or JAVA_HOME setup required. The original script remains optional for diagnostics.')
+          Set-Content $start $text -Encoding utf8NoBOM
+      - name: Test double-click entry point with actual repaired backend and restart
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "nooir-doubleclick-$env:GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          # Test a separate byte-identical copy; never put QA fixtures into the recipient.
+          $testParent=Join-Path $env:RUNNER_TEMP "nooir-doubleclick-acceptance-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $testParent | Out-Null
+          Copy-Item -LiteralPath $root -Destination $testParent -Recurse
+          $testRoot=Join-Path $testParent 'Nooir-Hub-Windows-x64-Isolated-Test'
+          & desktop/backend-repair/test-doubleclick-launcher.ps1 -PackageRoot $testRoot 2>&1 | Tee-Object -FilePath doubleclick-acceptance.log
+      - name: Verify all original app and source bytes unchanged and retain new ZIP
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "nooir-doubleclick-$env:GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          python desktop/backend-repair/repack-doubleclick-test.py pack $root retained-doubleclick
+          if ($LASTEXITCODE -ne 0) { throw 'Repack verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nooir-Hub-Windows-x64-DoubleClick-Test
+          path: retained-doubleclick/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-doubleclick-acceptance-evidence
+          path: doubleclick-acceptance.log
+          if-no-files-found: warn
