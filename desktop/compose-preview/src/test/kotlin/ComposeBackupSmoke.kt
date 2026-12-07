@@ -77,6 +77,10 @@ fun main() {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val operations = java.util.Collections.synchronizedList(mutableListOf<String>())
     val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+    val registered = java.util.concurrent.atomic.AtomicBoolean(true)
+    val addCalls = java.util.concurrent.atomic.AtomicInteger(0)
+    val repositoryKey = java.util.concurrent.atomic.AtomicReference("synthetic-key")
+    fun repositoryNode() = """{"name":"Synthetic","badgeLabel":"QA","signingKey":"${repositoryKey.get()}","contactWebsite":"https://example.org","contactDiscord":null,"indexUrl":"$repo","isLegacy":true,"extensionListUrl":null}"""
     fun node(id: Int, pkg: String, active: Boolean) =
         """{"pkgName":"$pkg","name":"Synthetic $id","storeIndexUrl":"$repo","isInstalled":$active,"isObsolete":false,"source":{"nodes":[{"id":"$id"}]}}"""
     server.createContext("/api/graphql") { exchange ->
@@ -101,7 +105,13 @@ fun main() {
                     """{"data":{"restoreBackup":{"id":"123","status":{"state":"SUCCESS"}}}}"""
                 }
                 "NooirBackupStores" in q ->
-                    """{"data":{"extensionStores":{"totalCount":1,"nodes":[{"name":"Synthetic","badgeLabel":"QA","signingKey":"synthetic-key","contactWebsite":"https://example.org","contactDiscord":null,"indexUrl":"$repo","isLegacy":true,"extensionListUrl":null}]}}}"""
+                    if (registered.get()) """{"data":{"extensionStores":{"totalCount":1,"nodes":[${repositoryNode()}]}}}"""
+                    else """{"data":{"extensionStores":{"totalCount":0,"nodes":[]}}}"""
+                "NooirAddRepository" in q -> {
+                    check(repo in q && registered.compareAndSet(false,true))
+                    addCalls.incrementAndGet()
+                    """{"data":{"addExtensionStore":{"extensionStore":${repositoryNode()}}}}"""
+                }
                 "NooirBackupCatalog" in q -> {
                     val nodes = listOf(node(42,"synthetic.bad",false), node(43,"synthetic.good",installed.get())).joinToString(",")
                     """{"data":{"extensions":{"totalCount":2,"nodes":[$nodes]}}}"""
@@ -141,6 +151,25 @@ fun main() {
         check(runCatching{api.beginRestore(changed,recovery,reviewed.sha256,reviewed.validation)}.isFailure)
         check(runCatching{api.extensionPlan(changed,expectedSha256=reviewed.sha256)}.isFailure)
         check(!recovery.exists() && operations.isEmpty())
+        val approvedRepo=summary.stores.single()
+        registered.set(false)
+        check(api.extensionPlan(input,expectedSha256=reviewed.sha256).stores.single().state == DesktopBackupExtensions.StoreState.MISSING_REVIEW)
+        check(addCalls.get()==0)
+        check(runCatching { api.restoreReviewedRepository(changed,approvedRepo,reviewed.sha256) }.isFailure)
+        check(runCatching { api.restoreReviewedRepository(input,approvedRepo.copy(signingKey="not-reviewed"),reviewed.sha256) }.isFailure)
+        check(addCalls.get()==0)
+        check(api.restoreReviewedRepository(input,approvedRepo,reviewed.sha256)==store)
+        check(addCalls.get()==1)
+        check(api.restoreReviewedRepository(input,approvedRepo,reviewed.sha256)==store)
+        check(addCalls.get()==1)
+        repositoryKey.set("different-key")
+        check(runCatching { api.restoreReviewedRepository(input,approvedRepo,reviewed.sha256) }.isFailure)
+        check(addCalls.get()==1)
+        registered.set(false)
+        check(runCatching { api.restoreReviewedRepository(input,approvedRepo,reviewed.sha256) }.isFailure)
+        check(addCalls.get()==2 && registered.get())
+        repositoryKey.set("synthetic-key")
+        println("PASS: approved missing repository recovery; changed backup and approval rejected; existing key conflict and returned key mismatch stop recovery")
         val plan = api.extensionPlan(input,expectedSha256=reviewed.sha256)
         val approved = DesktopBackupExtensions.recoverable(plan)
         check(approved.map { it.pkgName } == listOf("synthetic.bad", "synthetic.good"))

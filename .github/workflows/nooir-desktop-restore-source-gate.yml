@@ -21,4 +21,4 @@ jobs:
         with:
           gradle-version: '8.12.1'
       - name: Compile actual desktop UI and run focused source gate
-        run: gradle -p desktop/compose-preview compileKotlin qaBackendIsolation --no-daemon --stacktrace
+        run: gradle -p desktop/compose-preview compileKotlin qaBackup qaCatalogInstall qaBackendIsolation --no-daemon --stacktrace
