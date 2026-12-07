@@ -1,0 +1,102 @@
+name: Nooir Hub Windows bundled runtime and restore test
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/nooir-windows-bundled-restore-test.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nooir-windows-bundled-restore-test
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.repository == 'toshio2011/mihon-nooir'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Retrieve accepted package and exact publisher JDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p delivery-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15924031877/zip > delivery-input/windows.zip
+          printf '%s  %s\n' 0594f8442e44c0b22fa018959b79cd189b8671d0e478882b41ed8011723b401b delivery-input/windows.zip | sha256sum --strict -c -
+          unzip -q delivery-input/windows.zip -d delivery-input
+          curl --fail --location --retry 3 --max-time 600 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip' -o delivery-input/jdk.zip
+          printf '%s  %s\n' bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2 delivery-input/jdk.zip | sha256sum --strict -c -
+          grep -F 'JAVA_RUNTIME_VERSION="21.0.13.1+2-LTS"' "$(cygpath -u "$JAVA_HOME")/release"
+          grep -F 'SOURCE=".:git:8799347eca78"' "$(cygpath -u "$JAVA_HOME")/release"
+          grep -F 'BUILD_SOURCE="git:8d9fd6fa96e5066571a13823b07c2934e5958d8b"' "$(cygpath -u "$JAVA_HOME")/release"
+          root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID"
+          python desktop/backend-repair/repack-doubleclick-test.py extract delivery-input/Nooir-Hub-Windows-x64-Isolated-Test.zip "$(cygpath -w "$root")"
+      - name: Compile only updated desktop app with original accepted backend pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          pin="$(sha256sum "$root/Nooir-Hub-Windows-Isolated-QA/backend-repair/Suwayomi-Server-v2.4.2366.jar" | cut -d' ' -f1)"
+          gradle -p desktop/compose-preview qaBackup qaCatalogInstall qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$pin" --no-daemon --stacktrace
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python desktop/backend-repair/repack-bundled-restore.py prepare "$(cygpath -w "$root")" desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/app delivery-input/jdk.zip .
+      - name: Compile native launcher and update recipient instructions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "nooir-bundled-$env:GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $src=(Resolve-Path desktop/backend-repair/NooirLauncher.cs).Path
+          $icon=(Resolve-Path desktop/compose-preview/branding/nooir-hub.ico).Path
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$root/Nooir-Hub.exe" "/win32icon:$icon" /reference:System.Windows.Forms.dll /reference:System.Core.dll $src
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compile failed' }
+          $start=Join-Path $root 'START-HERE.txt'
+          $text=Get-Content $start -Raw
+          $old="Extract the whole archive. Install a trusted Java 21 JDK separately, set"
+          if (!$text.Contains($old)) { throw 'Original START-HERE anchor missing' }
+          $text=$text.Replace($old,'Extract the whole archive to a writable local folder. Double-click')
+          $text=$text.Replace('JAVA_HOME, and run Start-Nooir-Hub-Isolated-QA.ps1 in PowerShell 7.','Nooir-Hub.exe. Java 21 is included in backend-runtime; no separate Java installation, JAVA_HOME or PowerShell required. Complete the guided first-time backend setup. Use Backup & restore to review your backup, restore the library, approve trusted repositories, refresh the catalogue and install exact matching extensions. Some legacy/modern sources may remain unresolved. The old PowerShell launcher is retained for diagnostics only.')
+          $text += [Environment]::NewLine + 'Bundled Temurin JDK binary provenance and full member inventory: runtime-source/bundled-backend-runtime-provenance.json. Original build-evidence describes the prior accepted backend and application; the new application identity is in that provenance file. Full JDK legal materials are in backend-runtime/legal; exact corresponding OpenJDK source and Temurin build archive are in runtime-source.'
+          Set-Content $start $text -Encoding utf8NoBOM
+      - name: Verify bundled Java selection and real native backend lifecycle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "nooir-bundled-$env:GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          $testParent=Join-Path $env:RUNNER_TEMP "nooir-bundled-acceptance-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $testParent | Out-Null
+          Copy-Item -LiteralPath $root -Destination $testParent -Recurse
+          $testRoot=Join-Path $testParent 'Nooir-Hub-Windows-x64-Isolated-Test'
+          & desktop/backend-repair/test-bundled-restore-launcher.ps1 -PackageRoot $testRoot 2>&1 | Tee-Object -FilePath bundled-restore-acceptance.log
+      - name: Retain verified combined package
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "nooir-bundled-$env:GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
+          python desktop/backend-repair/repack-bundled-restore.py pack $root retained-bundled-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Repack verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nooir-Hub-Windows-x64-Bundled-Restore-Test
+          path: retained-bundled-restore/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nooir-bundled-restore-acceptance-evidence
+          path: bundled-restore-acceptance.log
+          if-no-files-found: warn
