@@ -369,6 +369,93 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         raise RuntimeError(f"Unexpected existing migration: {migration}")
     migration.write_text("UPDATE chapter\nSET remote_scanlator = ''\nWHERE remote_scanlator IS NULL OR trim(remote_scanlator) = '';\n", encoding="utf-8")
 
+    # Compatible metadata fetch behavior from Mihon 27cee4d; retain manual refresh and existing callers.
+    # Compatible compiler warning fix and additive/replacement translations only; no resource deletions.
+    replace_once(upstream / "app/src/main/java/mihon/domain/source/interactor/UpdateMangaFromRemote.kt",
+        "            manualFetch = manualFetch,\n        )\n    }",
+        "            manualFetch = manualFetch,\n            fetchWindow = fetchWindow,\n        )\n    }")
+    replace_once(upstream / "app/src/main/java/mihon/domain/source/interactor/UpdateMangaFromRemote.kt",
+        "                fetchDetails = fetchDetails,\n                fetchChapters = fetchChapters,\n            )\n            awaitUpdateFromSource(manga, update.manga, manualFetch)",
+        "                fetchDetails = true,\n                fetchChapters = fetchChapters,\n            )\n            // Always fetch details for source memo, but respect the user's metadata preference.\n            val remoteManga = if (fetchDetails) {\n                update.manga\n            } else {\n                manga.toSManga().apply { memo = update.manga.memo }\n            }\n            awaitUpdateFromSource(manga, remoteManga, manualFetch)")
+    replace_once(upstream / "app/src/main/java/eu/kanade/presentation/manga/components/MangaNotesDisplay.kt",
+        "import androidx.compose.runtime.setValue\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.alpha\nimport com.mohamedrejeb.richeditor.model.rememberRichTextState\nimport com.mohamedrejeb.richeditor.ui.material3.RichText\n\nprivate val FADE_TIME = tween<Float>(500)\n\n@Composable\nfun MangaNotesDisplay(\n    content: String,",
+        "import androidx.compose.runtime.setValue\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.draw.alpha\nimport com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi\nimport com.mohamedrejeb.richeditor.model.rememberRichTextState\nimport com.mohamedrejeb.richeditor.ui.material3.RichText\n\nprivate val FADE_TIME = tween<Float>(500)\n\n@OptIn(ExperimentalRichTextApi::class)\n@Composable\nfun MangaNotesDisplay(\n    content: String,")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/de/strings.xml",
+        "    <string name=\"pref_crop_borders\">Rand abschneiden</string>",
+        "    <string name=\"pref_crop_borders\">Rand zuschneiden</string>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/eo/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Cenzuri konfidencajn kapojn</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/eo/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Tio cenzuras certajn konfidencajn valorojn en la protokolo. Tenu ĝin ŝaltita por via sekureco, kiam vi kunigas protokolojn kun aliuloj.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">Pormat ng oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">Sundan ang system</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">Sundan ang wika</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24-oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12-oras</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Itago ang mga sensitibong header</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/fil/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Itinatago ang ilang sensitibong value sa mga log. Panatilihing naka-on para sa iyong seguridad kapag nagbabahagi ng mga log sa iba.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "    <string name=\"custom_filter\">이미지 필터</string>",
+        "    <string name=\"custom_filter\">사용자 지정 필터</string>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">시간 형식</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">시스템 기본값</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">언어 기본값</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24시간</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12시간</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">민감한 헤더 가리기</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/ko/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">로그에 기록되는 일부 민감한 값을 가립니다. 다른 사람과 로그를 공유할 때 보안을 위해 활성화해 두십시오.</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_time_format\">Saat biçimi</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_system\">Sistem ayarı</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"follow_language\">Dil ayarına göre</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"time_24_hours\">24 saat</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"time_12_hours\">12 saat</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers\">Hassas başlıkları sansürle</string>\n</resources>")
+    replace_once(upstream / "i18n/src/commonMain/moko-resources/tr/strings.xml",
+        "</resources>",
+        "    <string name=\"pref_redact_sensitive_headers_summary\">Kayıtlardaki hassas değerleri sansürler. Kayıtları başkalarıyla paylaşırken güvenliğinizi korumak için bu ayarı açık tutun.</string>\n</resources>")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
