@@ -1,0 +1,78 @@
+name: Mihon backport focused acceptance
+on:
+  pull_request:
+    branches:
+      - fix/android-preview-bitmap-lifetime-20261204
+    paths:
+      - 'tools/apply_overlay.py'
+      - 'config/mihon-upstream.sha'
+      - '.github/workflows/mihon-backport-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.event.pull_request.head.ref == 'backport/mihon-scanlator-filter-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: pin
+        run: echo "sha=$(cat config/mihon-upstream.sha)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: mihonapp/mihon
+          ref: ${{ steps.pin.outputs.sha }}
+          path: upstream
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Apply candidate overlay
+        run: python3 tools/apply_overlay.py upstream
+      - name: Run exact migration SQL against synthetic old database
+        run: |
+          python3 - <<'PY'
+          import pathlib, sqlite3
+          root = pathlib.Path("upstream/data/src/main/sqldelight/tachiyomi/migrations")
+          db = sqlite3.connect(":memory:")
+          db.executescript("""
+          PRAGMA foreign_keys=ON;
+          CREATE TABLE manga(id INTEGER PRIMARY KEY);
+          CREATE TABLE chapter(id INTEGER PRIMARY KEY,manga_id INTEGER NOT NULL REFERENCES manga(id),remote_url TEXT NOT NULL,remote_name TEXT NOT NULL,remote_scanlator TEXT,remote_chapter_number REAL NOT NULL,remote_date_upload INTEGER,remote_order INTEGER NOT NULL,remote_memo BLOB NOT NULL,user_read INTEGER NOT NULL,user_bookmark INTEGER NOT NULL,user_last_page_read INTEGER NOT NULL,state_date_fetch INTEGER NOT NULL,UNIQUE(manga_id,remote_url));
+          CREATE TABLE history(id INTEGER PRIMARY KEY,manga_id INTEGER NOT NULL REFERENCES manga(id),chapter_id INTEGER NOT NULL UNIQUE REFERENCES chapter(id),read_at INTEGER,read_duration INTEGER NOT NULL);
+          CREATE TABLE extension_store(index_url TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,badge_label TEXT NOT NULL,signing_key TEXT NOT NULL,contact_website TEXT NOT NULL,contact_discord TEXT,is_legacy INTEGER NOT NULL,extension_list_url TEXT);
+          CREATE TABLE excluded_scanlator(manga_id INTEGER NOT NULL,scanlator TEXT NOT NULL,PRIMARY KEY(manga_id,scanlator));
+          INSERT INTO manga VALUES(1),(2);
+          INSERT INTO extension_store VALUES('https://example.org/repo.json','Legacy','L','test-key','https://example.org',NULL,1,NULL);
+          """)
+          for i,(m,s) in enumerate([(1,None),(1,""),(1,"   "),(1,"Group A"),(2,None)],1):
+              db.execute("INSERT INTO chapter VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(i,m,f"/{i}",f"Chapter {i}",s,i,None,i,b"{}",i%2,1,i+7,100+i))
+          db.execute("INSERT INTO history VALUES(1,1,1,1000,360)")
+          q=lambda sql:db.execute(sql).fetchall()
+          cols="id,manga_id,remote_url,remote_name,remote_chapter_number,remote_date_upload,remote_order,remote_memo,user_read,user_bookmark,user_last_page_read,state_date_fetch"
+          before=q("SELECT "+cols+" FROM chapter ORDER BY id")
+          hist=q("SELECT * FROM history")
+          store=q("SELECT * FROM extension_store")
+          for n in (20,21):
+              db.executescript((root/f"{n}.sqm").read_text())
+          checks={"chapter data retained":q("SELECT "+cols+" FROM chapter ORDER BY id")==before,"history retained":q("SELECT * FROM history")==hist,"store and signing key retained":q("SELECT index_url,name,badge_label,signing_key,contact_website,contact_discord,is_legacy,extension_list_url FROM extension_store")==store,"icon defaults to null":q("SELECT icon_url FROM extension_store")==[(None,)],"scanlator normalization":q("SELECT id,remote_scanlator FROM chapter ORDER BY id")==[(1,""),(2,""),(3,""),(4,"Group A"),(5,"")]}
+          db.execute("INSERT INTO excluded_scanlator VALUES(1,'')")
+          checks["filter scoped to manga"]=q("SELECT C.id FROM chapter C LEFT JOIN excluded_scanlator ES ON C.manga_id=ES.manga_id AND C.remote_scanlator=ES.scanlator WHERE ES.scanlator IS NULL ORDER BY C.id")==[(4,),(5,)]
+          checks["integrity"]=q("PRAGMA integrity_check")==[("ok",)] and not q("PRAGMA foreign_key_check")
+          for name,passed in checks.items():
+              print(f"{name}: {'PASS' if passed else 'FAIL'}")
+          assert all(checks.values()),checks
+          PY
+      - name: Run backup serialization and download naming unit tests
+        working-directory: upstream
+        run: |
+          bash ./gradlew :app:testFossUnitTest -Pdist=foss -Pinclude-telemetry=false --no-daemon --stacktrace --tests '*BackupStreamTest' --tests '*DownloadProviderTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-backport-test-results
+          path: upstream/app/build/test-results/
+          if-no-files-found: warn
