@@ -45,67 +45,7 @@ if mode=='prepare':
     # match byte-for-byte. Print a specific mismatch rather than a generic error.
     import re
     def logical(n):
-        return re.sub(r'-[0-9a-f]{16,32}\.jar
-    old_hash=sha(oldjar);shutil.copyfile(newjar,oldjar)
-    assert sha(oldjar)==sha(newjar) and pin_jar(app,digest)==oldjar
-    runtime=root/'backend-runtime';runtime.mkdir()
-    with zipfile.ZipFile(jdk_zip) as z:
-        assert z.testzip() is None
-        files=[n for n in z.namelist() if not n.endswith('/')]
-        assert len(files)==len(set(files))
-        parents={pathlib.PurePosixPath(n).parts[0] for n in files}
-        assert len(parents)==1
-        for n in files:
-            p=pathlib.PurePosixPath(n)
-            assert len(p.parts)>1 and '..' not in p.parts and '\\' not in n and ':' not in n
-            dst=runtime.joinpath(*p.parts[1:]);dst.parent.mkdir(parents=True,exist_ok=True)
-            with z.open(n) as a,dst.open('xb') as b: shutil.copyfileobj(a,b)
-        assert len(members(runtime))==len(files)
-        for n in files:
-            with z.open(n) as f: assert hashlib.file_digest(f,'sha256').hexdigest()==sha(runtime.joinpath(*pathlib.PurePosixPath(n).parts[1:]))
-    release=props(runtime/'release')
-    assert release['IMPLEMENTOR']=='Eclipse Adoptium'
-    assert release['JAVA_RUNTIME_VERSION']=='21.0.13.1+2-LTS'
-    assert release['SOURCE']=='.:git:8799347eca78'
-    assert release['BUILD_SOURCE']=='git:8d9fd6fa96e5066571a13823b07c2934e5958d8b'
-    assert (runtime/'bin/java.exe').is_file() and (runtime/'bin/javac.exe').is_file()
-    assert (runtime/'legal').is_dir() and list((runtime/'legal').rglob('LICENSE'))
-    assert sha(runtime/'bin/server/jvm.dll')==sha(root/'Nooir-Hub-Windows-Isolated-QA/runtime/bin/server/jvm.dll')
-    material=root/'runtime-source'
-    assert sha(material/'OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz')=='427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c'
-    assert sha(material/'OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip.json')=='eb05ddc92d3be26198938436b58ac49e60a39bfd02a5f1bdf70c45d2b7b9f6a8'
-    revision=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
-    # Archive the actual checked-out source, not the former application's source.
-    subprocess.run(['git','-C',str(source),'archive','--format=tar.gz','--prefix=Nooir-Hub-source/','-o',str(material/'Nooir-Hub-application-source.tar.gz'),'HEAD'],check=True)
-    proof=dict(source_revision=revision,prior_app_sha256=old_hash,new_app_sha256=sha(oldjar),retained_app_filename=oldjar.name,backend_sha256=digest,production_trust_changed=False,dependencies_match_prior_accepted_tree=True,verified_transformed_jar_metadata_differences=verified_transform,jdk_zip_sha256=sha(jdk_zip),jdk_release=release,bundled_jdk_member_count=len(members(runtime)),bundled_jdk_files=members(runtime),note='Original build-evidence describes the prior accepted backend and UI; this record supersedes the old application identity. Full publisher JDK legal materials and corresponding source/build archives retained.')
-    (material/'bundled-backend-runtime-provenance.json').write_text(json.dumps(proof,indent=2),encoding='utf-8')
-    sums(material)
-    # Retain exact recipe source, keep the previous backend evidence untouched.
-    for name in ('NooirLauncher.cs','repack-bundled-restore.py','test-bundled-restore-launcher.ps1','verify-doubleclick-native.ps1'):
-        shutil.copyfile(source/'desktop/backend-repair'/name,root/'build-recipes'/name)
-    print('PASS: accepted backend, retained dependency/native bytes, verified transformed JAR members, application pin, and full publisher JDK verified',revision)
-elif mode=='pack':
-    output=pathlib.Path(sys.argv[3])
-    proof=json.loads((root/'runtime-source/bundled-backend-runtime-provenance.json').read_text())
-    jar=pin_jar(app,digest)
-    assert sha(jar)==proof['new_app_sha256'] and members(root/'backend-runtime')==proof['bundled_jdk_files']
-    allowed={'Nooir-Hub.exe','START-HERE.txt','SHA256SUMS.txt','build-recipes/NooirLauncher.cs','build-recipes/repack-bundled-restore.py','build-recipes/test-bundled-restore-launcher.ps1','build-recipes/verify-doubleclick-native.ps1','runtime-source/Nooir-Hub-application-source.tar.gz','runtime-source/SHA256SUMS.txt','runtime-source/bundled-backend-runtime-provenance.json',jar.relative_to(root).as_posix()}
-    current=members(root)
-    assert {n:v for n,v in before.items() if n not in allowed}=={n:v for n,v in current.items() if n not in allowed and not n.startswith('backend-runtime/')},'Unexpected changes to accepted recipient bytes'
-    assert 'Nooir-Hub.exe' in current and not (root/'isolated-test-data').exists()
-    sums(root)
-    output.mkdir()
-    archive=output/'Nooir-Hub-Windows-x64-Bundled-Restore-Test.zip'
-    with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as z:
-        for n in sorted(members(root)): z.write(root/n,'Nooir-Hub-Windows-x64-Bundled-Restore-Test/'+n)
-    with zipfile.ZipFile(archive) as z:
-        assert z.testzip() is None
-        for n,h in members(root).items():
-            with z.open('Nooir-Hub-Windows-x64-Bundled-Restore-Test/'+n) as f: assert hashlib.file_digest(f,'sha256').hexdigest()==h,n
-    (output/'SHA256SUMS.txt').write_text(sha(archive)+'  '+archive.name+'\n',encoding='utf-8',newline='\n')
-    print('PASS: exact recipient ZIP, preserved backend/source/notices, bundled runtime and updated app',sha(archive))
-else: raise ValueError(mode)
-, '.jar', n)
+        return re.sub(r'-[0-9a-f]{16,32}\.jar$', '.jar', n)
     def dependencies(folder,own):
         result={}
         for n,h in members(folder).items():

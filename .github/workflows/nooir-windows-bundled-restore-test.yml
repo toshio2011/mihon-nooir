@@ -28,6 +28,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
+      - name: Check packaging scripts before downloading or compiling
+        shell: bash
+        run: python -m py_compile desktop/backend-repair/repack-bundled-restore.py desktop/backend-repair/repack-doubleclick-test.py
       - name: Retrieve accepted package and exact publisher JDK
         shell: bash
         env:
