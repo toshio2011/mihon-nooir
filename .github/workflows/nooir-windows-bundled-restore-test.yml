@@ -45,7 +45,7 @@ jobs:
           grep -F 'BUILD_SOURCE="git:8d9fd6fa96e5066571a13823b07c2934e5958d8b"' "$(cygpath -u "$JAVA_HOME")/release"
           root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID"
           python desktop/backend-repair/repack-doubleclick-test.py extract delivery-input/Nooir-Hub-Windows-x64-Isolated-Test.zip "$(cygpath -w "$root")"
-      - name: Compile only updated desktop app with original accepted backend pin
+      - name: Compile updated desktop app and reconcile exact dependency content with accepted package
         shell: bash
         run: |
           set -euo pipefail
