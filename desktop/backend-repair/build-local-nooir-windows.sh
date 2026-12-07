@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Local-only reconstruction of the exact verified Windows source recipe.
+# Local-only reconstruction of the verified Windows backend source recipe.
+# Integrated application pin updated to the accepted Android/shared candidate ca23f00.
+# Previous native evidence applies to the historical fbfbb288 app only; revalidate the changed app delta.
 # Run from Git Bash on Windows, with Python 3.12, JDK 21, Gradle 8.12.1,
 # PowerShell 7 and authenticated read access to pinned GitHub artifacts.
 # No APK, release, secret, deployment, ordinary library, or repository mutation.
@@ -81,7 +83,7 @@ checkout_exact() {
 }
 checkout_exact https://github.com/toshio2011/mihon-nooir.git 813e496fd3267052bad99ea301acc7fdd841c79b recipe
 checkout_exact https://github.com/Suwayomi/Suwayomi-Server.git 40bc5da57820324ed0ae724cbbc020cc4673b594 upstream
-checkout_exact https://github.com/toshio2011/mihon-nooir.git fbfbb2885c9a35af1298ee894642bcb0e4179856 rebrand
+checkout_exact https://github.com/toshio2011/mihon-nooir.git ca23f00aeb6323f2837660fd7635f24ec4aaba4d rebrand
 
 printf '%s\n' 'Fetch exact public API signature and prepare standalone generator'
 (
@@ -637,7 +639,7 @@ set -euo pipefail
 python - <<'PY'
 import hashlib,json,pathlib,subprocess
 root=pathlib.Path('rebrand')
-assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='fbfbb2885c9a35af1298ee894642bcb0e4179856'
+assert subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()=='ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
 assert not subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip()
 candidate=pathlib.Path('runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar')
 with candidate.open('rb') as stream:
@@ -666,7 +668,7 @@ external_java=b'''        // Isolated QA only: use the explicitly selected, sepa
 target.write_bytes(original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(java_anchor,external_java+java_anchor))
 pathlib.Path('evidence/external-java-qa-source.patch').write_bytes(subprocess.check_output(['git','-C',str(root),'diff','--','desktop/compose-preview/src/main/kotlin/ComposeBackend.kt']))
 assert subprocess.check_output(['git','-C',str(root),'diff','--name-only'],text=True).strip()=='desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
-pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='fbfbb2885c9a35af1298ee894642bcb0e4179856',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
+pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='ca23f00aeb6323f2837660fd7635f24ec4aaba4d',backend_sha256=digest,changed_file=target.relative_to(root).as_posix(),original_sha256=hashlib.sha256(original).hexdigest(),test_only_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),production_trust_changed=False),indent=2))
 PY
 gradle -p rebrand/desktop/compose-preview createDistributable --no-daemon --stacktrace
 )
