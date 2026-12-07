@@ -20,6 +20,10 @@
 
 MihonNooir exports the chosen chapters into **one output book** with chapter navigation, rather than producing one file per selected chapter. The exporter orders chapters by chapter number; this may differ from the order currently shown on screen if you've changed Mihon's sorting.
 
+## Upcoming scanlator filter (development candidate only)
+
+The new filter can exclude chapters with no listed scanlator using the **Unknown** option. This is not available in the current v1.0.22 release. In the candidate, review the filtered list and highlighted chapter count before choosing Export; clear filters when you want to see all available chapters. Existing download discovery and conversion compatibility require real acceptance testing before release. The database normalization does not itself remove chapter rows or downloaded files.
+
 ## Important: Normal Export vs Quick Export
 
 | Your choice | What MihonNooir exports |
