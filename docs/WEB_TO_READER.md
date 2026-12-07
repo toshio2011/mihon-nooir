@@ -19,6 +19,9 @@
 
 ### Windows Compose: web editor
 
+**Candidate update:** type a book name such as `My novel` or `My novel.epub`, or use Browse to choose another folder. An omitted `.epub` extension is added automatically. The displayed full destination tells you exactly where the book will be saved; existing files are not overwritten. The editor explains missing prerequisites and links to this guide.
+
+
 *Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
 
 **Web to EPUB initial editor on Windows Compose**

@@ -37,6 +37,56 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.JFileChooser
 
+internal fun desktopOutputFolder():File {
+    val home=File(System.getProperty("user.home")).absoluteFile
+    return File(home,"Downloads").takeIf{it.isDirectory} ?: home
+}
+
+/** Resolve a simple name relative to the displayed default folder, or an
+ * absolute path. Append the chosen extension only when no extension is given.
+ * Existing output and invalid names are never accepted.
+ */
+internal fun resolveDesktopOutput(raw:String,extension:String,folder:File=desktopOutputFolder()):File? {
+    val value=raw.trim()
+    if(value.isEmpty() || extension.isEmpty())return null
+    val input=File(value)
+    val path=if(input.isAbsolute)input else {
+        if(value.contains('/') || value.contains('\\') || value.contains(':'))return null
+        File(folder,value)
+    }
+    val name=path.name
+    if(name.isBlank() || name=="." || name==".." || name.endsWith('.') ||
+        name.any{it.isISOControl() || it in "<>:\"/\\|?*"})return null
+    val stem=name.substringBefore('.').uppercase()
+    if(stem in setOf("CON","PRN","AUX","NUL") || stem.matches(Regex("(COM|LPT)[1-9]")))return null
+    val file=if(path.extension.isEmpty())File(path.parentFile,name+"."+extension) else path
+    return file.takeIf{it.isAbsolute && it.extension.equals(extension,true) && it.parentFile?.isDirectory==true && !it.exists()}
+}
+
+@Composable
+internal fun DesktopOutputHelp(raw:String,extension:String,target:File?,web:Boolean=false,enabled:Boolean=true) {
+    val scope=rememberCoroutineScope()
+    val folder=remember{desktopOutputFolder()}
+    var error by remember{mutableStateOf("")}
+    Column {
+        Text("Type a name (e.g. Conan or Conan."+extension+"), or Browse to choose another folder. The extension is added automatically if omitted.",style=MaterialTheme.typography.bodySmall)
+        Text(if(target!=null)"Will save to: "+target.absolutePath else "Default folder: "+folder.absolutePath,style=MaterialTheme.typography.bodySmall)
+        if(raw.isNotBlank() && target==null)Text("Use a new name with the selected extension in an existing folder. Existing files are not overwritten.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+        TextButton(enabled=enabled,onClick={
+            scope.launch{
+                try{
+                    withContext(Dispatchers.IO){
+                        java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com/toshio2011/mihon-nooir/blob/release-candidate/nooir-hub-consolidated-20261204/docs/"+if(web)"WEB_TO_READER.md" else "CONVERSION.md"))
+                    }
+                    error=""
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){error="Could not open browser. Find the conversion guide in the project README."}
+            }
+        }){Text(if(web)"Web conversion guide ↗" else "Conversion guide ↗")}
+        if(error.isNotBlank())Text(error,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
 /** An owned native Windows file dialog, scheduled on AWT rather than opened
  * inline in the Compose click handler. Cancel never changes the current path.
  * Capture the active owner before posting so it cannot appear behind the modal.
@@ -54,7 +104,7 @@ internal fun chooseDesktopBookFile(save:Boolean,suggested:String,extensions:Set<
                 else->error("No active Nooir window. Close and reopen this tool.")
             }
             dialog=picker
-            picker.directory=System.getProperty("user.home")
+            picker.directory=desktopOutputFolder().absolutePath
             if(suggested.isNotBlank())picker.file=suggested
             picker.filenameFilter=java.io.FilenameFilter{_,name->name.substringAfterLast('.',"").lowercase() in extensions}
             picker.isVisible=true
@@ -92,7 +142,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
     var allowDownload by remember { mutableStateOf(false) }
     var outputText by remember { mutableStateOf("") }
     val output = remember(outputText, format) {
-        File(outputText).takeIf { outputText.isNotBlank() && it.isAbsolute && it.extension.equals(format.extension, true) }
+        resolveDesktopOutput(outputText,format.extension)
     }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -184,7 +234,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                         Modifier.focusRequester(qaPathFocus).onFocusChanged {
                             if (it.isFocused) println("QA_EXPORT_PATH_FOCUSED")
                         } else Modifier), enabled = !busy, singleLine = true,
-                    label = { Text("Output file (.${format.extension})") })
+                    label = { Text("Output name or path (.${format.extension})") }, placeholder={Text("Conan")})
                 OutlinedButton(onClick = {
                     pickingOutput=true
                     chooseDesktopBookFile(true,"manga.${format.extension}",setOf(format.extension.lowercase())) { file,error->
@@ -194,6 +244,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     }
                 }, enabled = !busy && !pickingOutput) { Text(if(pickingOutput)"Choosing…" else "Browse") }
             }
+            DesktopOutputHelp(outputText,format.extension,output,enabled=!busy&&!pickingOutput)
             Box(Modifier.fillMaxWidth().height(40.dp)) {
                 if (busy) Column {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -203,7 +254,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     chapters.isEmpty() -> "Select at least one chapter."
                     chapters.size>500 -> "Choose at most 500 chapters."
                     missing>0 && !allowDownload -> "Enable Download selected missing chapters, or select downloaded chapters."
-                    output==null -> "Choose a new .${format.extension} output file in an existing folder."
+                    output==null -> "Enter a new filename or choose an output location."
                     sessionConversions.active -> "Another conversion is running. Queue & close to run this one next."
                     else -> "Ready to export or queue."
                 }, style = MaterialTheme.typography.bodySmall, maxLines = 2)

@@ -132,6 +132,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
     var pdfTitle by remember(source){mutableStateOf("")}
     var pdfAuthor by remember(source){mutableStateOf("")}
     var outputText by remember { mutableStateOf("") }
+    val outputTarget=resolveDesktopOutput(outputText,format.extension)
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     var pickingOutput by remember { mutableStateOf(false) }
@@ -156,8 +157,8 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
         result="";finished=null
     }
     LaunchedEffect(Unit){ adjustFormat() }
-    if(sendApproval)ComposeConvertSendApproval(File(outputText),{sendApproval=false}){dest->
-        val input=checkNotNull(source);val target=File(outputText);val selectedMode=mode
+    if(sendApproval && outputTarget!=null)ComposeConvertSendApproval(outputTarget,{sendApproval=false}){dest->
+        val input=checkNotNull(source);val target=outputTarget;val selectedMode=mode
         val selectedFormat=format;val selectedDevice=device.id;val selectedOptions=options;val selectedTypography=typography
         val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
         val selectedCompression=effectiveCompression()
@@ -233,7 +234,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             Text("Blank uses PDF title/author for EPUB when available; otherwise the filename supplies the title.",style=MaterialTheme.typography.bodySmall)
                         }
                         if(device.xteinkWifi && source!=null && format in formats &&
-                            File(outputText).isAbsolute && File(outputText).extension.equals(format.extension,true))
+                            outputTarget!=null)
                             OutlinedButton(onClick={sendApproval=true},enabled=!busy){Text("Convert & send to Device")}
                         when(mode) {
                             LocalConversionMode.MANGA, LocalConversionMode.EPUB_IMAGES ->
@@ -261,7 +262,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(outputText, { outputText = it }, singleLine = true, enabled = !busy,
-                            label = { Text("New output file (.${format.extension})") }, modifier = Modifier.weight(1f))
+                            label = { Text("Output name or path (.${format.extension})") }, placeholder={Text("Conan")}, modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = {
                             pickingOutput=true
                             chooseDesktopBookFile(true,(source?.nameWithoutExtension ?: "book")+"."+format.extension,setOf(format.extension.lowercase())) { file,error->
@@ -271,6 +272,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             }
                         }, enabled = !busy && !pickingOutput) { Text(if(pickingOutput)"Choosing…" else "Browse") }
                     }
+                    DesktopOutputHelp(outputText,format.extension,outputTarget,enabled=!busy&&!pickingOutput)
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(result.ifBlank {
                         when {
@@ -278,7 +280,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             busy -> "Converting… keep this window open."
                             source==null -> "Choose an input book first."
                             format !in formats -> "Choose a supported output format."
-                            !File(outputText).isAbsolute || !File(outputText).extension.equals(format.extension,true) -> "Choose a new .${format.extension} output file."
+                            outputTarget==null -> "Enter a new filename or choose an output location."
                             sessionConversions.active -> "Another conversion is running. Queue & close to run this one next."
                             else -> "Ready to convert or queue."
                         }
@@ -287,10 +289,9 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { preview = true }, enabled = !busy && finished != null) { Text("Preview converted book") }
                         Spacer(Modifier.weight(1f))
-                        TextButton(enabled=!busy && !pickingOutput && source!=null && File(outputText).isAbsolute &&
-                            File(outputText).extension.equals(format.extension,true) && format in formats,onClick={
+                        TextButton(enabled=!busy && !pickingOutput && source!=null && outputTarget!=null && format in formats,onClick={
                             val input=source ?: return@TextButton
-                            val target=File(outputText)
+                            val target=outputTarget ?: return@TextButton
                             val selectedMode=mode;val selectedFormat=format;val selectedDevice=device.id
                             val selectedOptions=options;val selectedTypography=typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
                             val selectedCompression=effectiveCompression()
@@ -302,10 +303,9 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                             }catch(e:Exception){result=e.message ?: "Unable to queue conversion"}
                         }){Text("Queue & close")}
                         TextButton(onClick = close, enabled = !busy && !pickingOutput) { Text("Close") }
-                        Button(enabled = !busy && !pickingOutput && !sessionConversions.active && source != null && File(outputText).isAbsolute &&
-                            File(outputText).extension.equals(format.extension,true) && format in formats, onClick = {
+                        Button(enabled = !busy && !pickingOutput && !sessionConversions.active && source != null && outputTarget!=null && format in formats, onClick = {
                             val input = source ?: return@Button
-                            val target = File(outputText)
+                            val target = outputTarget ?: return@Button
                             val selectedMode = mode; val selectedFormat = format; val selectedDevice = device.id
                             val selectedOptions = options; val selectedTypography = typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
                             val selectedCompression=effectiveCompression()

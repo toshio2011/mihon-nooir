@@ -36,6 +36,9 @@ The original Mihon manga files and metadata remain intact. Re-exporting into a d
 
 ### Windows: selected chapters and export
 
+**Candidate update — naming your export:** choose the output format first. Type `Conan` or `Conan.xtc` for XTC, or `Conan` or `Conan.xtch` for XTCH. The selected extension is appended automatically if omitted. A simple name saves in your displayed default Downloads folder (home folder if Downloads is unavailable); Browse or enter an absolute path for another folder. Check the displayed full destination before exporting. Use a new name: existing books are never overwritten. Queue & close runs a conversion in the background; Export runs it in the current dialog. If either action is disabled, read the message below the output field. Use the **Conversion guide** link in the dialog to return here.
+
+
 *Windows screenshots: actual earlier Compose application captures using a synthetic library on a Linux virtual desktop; native Windows EXE launch was separately verified in the same [CI run](https://github.com/toshio2011/mihon-nooir/actions/runs/46284412615). Not new Nooir Hub candidate screenshots.*
 
 **Select chapters in the Windows Compose library**

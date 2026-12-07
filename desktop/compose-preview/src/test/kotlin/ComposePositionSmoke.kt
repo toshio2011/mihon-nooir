@@ -7,6 +7,22 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
 fun main() {
+    val folder=java.nio.file.Files.createTempDirectory("nooir-output").toFile()
+    try{
+        check(resolveDesktopOutput("Conan","xtc",folder)==java.io.File(folder,"Conan.xtc"))
+        check(resolveDesktopOutput("Conan.xtc","xtc",folder)==java.io.File(folder,"Conan.xtc"))
+        check(resolveDesktopOutput("Conan.XTC","xtc",folder)==java.io.File(folder,"Conan.XTC"))
+        check(resolveDesktopOutput(java.io.File(folder,"Conan").absolutePath,"xtch",folder)==java.io.File(folder,"Conan.xtch"))
+        check(resolveDesktopOutput("My novel","epub",folder)==java.io.File(folder,"My novel.epub"))
+        check(resolveDesktopOutput("Conan.epub","xtc",folder)==null)
+        check(resolveDesktopOutput("../Conan","xtc",folder)==null)
+        check(resolveDesktopOutput("CON","xtc",folder)==null)
+        check(resolveDesktopOutput("","xtc",folder)==null)
+        java.io.File(folder,"Conan.xtc").writeText("existing")
+        check(resolveDesktopOutput("Conan","xtc",folder)==null)
+        check(java.io.File(folder,"Conan.xtc").readText()=="existing")
+        println("PASS: simple names, appended extension, explicit path, wrong extension and existing-file refusal")
+    }finally{folder.deleteRecursively()}
     val chapters=listOf(
         dev.nooir.desktop.suwayomi.SuwayomiChapter(30,"Chapter 3",3.0,3,false),
         dev.nooir.desktop.suwayomi.SuwayomiChapter(10,"Prologue",-1.0,1,false),
