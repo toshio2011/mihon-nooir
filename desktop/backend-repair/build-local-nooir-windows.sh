@@ -27,7 +27,7 @@ cd "$1"
 mkdir -p local-scratch
 export RUNNER_TEMP="$(cd local-scratch && pwd -W)"
 echo 'Building locally; keep the normal Nooir/MihonNooir application closed during the isolated GUI test.'
-printf '%s\n' 'Retrieve exact previously verified migration harness and app baseline'
+printf '%s\n' 'Retrieve newly compiled source-verified QA harness and exact historical app baseline'
 (
 set -euo pipefail
 mkdir -p runtime-inputs
@@ -49,9 +49,9 @@ recover_exact_archive() {
     fi
     printf '%s  %s\n' "$expected" "$dest" | sha256sum --strict -c -
 }
-recover_exact_archive harness 15518038470 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045
+recover_exact_archive harness 16092500095 e4b6cc33977739986f8dd81858fd5302682f12ab8e2cda30f42911b160c82a1b
 recover_exact_archive baseline 15445081508 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec
-(cd runtime-inputs && printf '%s  %s\n' 575ddbb130dc1bc935276eda19891b3a6bf18ba7feea1e9174c0caf626a6f045 harness.zip 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -)
+(cd runtime-inputs && printf '%s  %s\n' e4b6cc33977739986f8dd81858fd5302682f12ab8e2cda30f42911b160c82a1b harness.zip 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -)
 python - <<'PY'
 from pathlib import Path
 import zipfile,stat
@@ -66,7 +66,8 @@ for name in ('harness','baseline'):
             assert not stat.S_ISLNK(entry.external_attr>>16)
         archive.extractall(root)
 PY
-(cd runtime-inputs/harness && sha256sum -c SHA256SUMS)
+(cd runtime-inputs/harness && sha256sum -c SHA256SUMS && sha256sum -c SOURCE-SHA256SUMS && grep -Fx 'Historical source: ec041ec7258c1cd8ff73ae2baf3a33df0df8b2a5' PROVENANCE.txt && grep -Fx 'Recovery workflow run: 47889859416' PROVENANCE.txt)
+# Recovered harness is a new compiled fixture, not the expired byte identity. Its runtime assertions remain unchanged.
 test -s runtime-inputs/baseline/mihonnooir-desktop-preview.jar
 )
 
