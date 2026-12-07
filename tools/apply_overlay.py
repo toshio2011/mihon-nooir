@@ -456,6 +456,24 @@ if (upstream / "source-api/src/main/kotlin/eu/kanade/tachiyomi/source/online/Htt
         "</resources>",
         "    <string name=\"pref_redact_sensitive_headers_summary\">Kayıtlardaki hassas değerleri sansürler. Kayıtları başkalarıyla paylaşırken güvenliğinizi korumak için bu ayarı açık tutun.</string>\n</resources>")
 
+    # Mihon tracker fixes: 8ca23e9 (Comick decimal ratings), c9f01cc (Kitsu rate limit).
+    # Keep the stable DI and extension API; adapt only the affected lines.
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/comick/dto/ComickLibraryEntry.kt",
+        "score = data.rating?.toDouble() ?: 0.0",
+        "score = data.rating ?: 0.0")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/comick/dto/ComickLibraryEntry.kt",
+        "val rating: Int?,",
+        "val rating: Double?,")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "import eu.kanade.tachiyomi.network.dataOrElse\n",
+        "import eu.kanade.tachiyomi.network.dataOrElse\nimport eu.kanade.tachiyomi.network.interceptor.rateLimit\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "import kotlin.time.Instant\n",
+        "import kotlin.time.Duration.Companion.seconds\nimport kotlin.time.Instant\n")
+    replace_once(upstream / "app/src/main/java/eu/kanade/tachiyomi/data/track/kitsu/KitsuApi.kt",
+        "    private val authClient = client.newBuilder().addInterceptor(interceptor).build()",
+        "    private val authClient = client.newBuilder()\n        .addInterceptor(interceptor)\n        .rateLimit(permits = 8, period = 15.seconds)\n        .build()")
+
 # Only the experimental diagnostic branch adds an on-device instrumentation
 # regression. It targets the same FOSS APK configuration as the test artifact.
 gradle = upstream / "app/build.gradle.kts"
