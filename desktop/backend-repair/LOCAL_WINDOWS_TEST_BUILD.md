@@ -83,3 +83,10 @@ Owner agreed after the release-readiness audit: finish the existing Nooir Hub up
 4. No public release, merge into main, production trust change or signing change without the appropriate owner approval and evidence. Do not remove distribution safeguards just to produce a download.
 5. Success for the current goal means two usable downloadable candidates in the owner's hands, not another evidence archive. Stop feature development until that acceptance is complete.
 
+
+
+## Integrated candidate continuation — 2026-12-07
+
+The staged reconstruction wrapper now checks out the exact accepted Android/shared application commit `ca23f00aeb6323f2837660fd7635f24ec4aaba4d` rather than the historical rebrand commit `fbfbb288`. The Android candidate passed general CI [47783217904](https://github.com/toshio2011/mihon-nooir/actions/runs/47783217904) and focused migration, backup and download compatibility CI [47783218064](https://github.com/toshio2011/mihon-nooir/actions/runs/47783218064). Both scratch ComposeBackend patch anchors match exactly. The old Windows native results are evidence for the previous app, not acceptance of this changed application pin. The original wrapper remains available at `10e7bb294`.
+
+Reconstruction still needs the two exact private original ZIPs with the digests above. The recorded harness expiry (2026-12-04) has passed; access to an independently preserved exact archive has not been established in this session. Do not launch a redundant hosted reconstruction that depends on an expired archive or substitute unknown inputs. Recover the saved original archive or explicitly establish a fresh reproducible fixture with separate provenance and validate only the affected gate. The previously signed Android artifact 15806395635 remains available until 2026-12-11 03:36 UTC, but does not contain the new Mihon backports; the new debug APK is not an in-place upgrade candidate. The source review artifact 15747058416 remains listed until 2026-12-17; archive accessibility and final-package compliance are separate. No production backend trust change, downloadable integrated Windows package, signing or release is established by this update.
