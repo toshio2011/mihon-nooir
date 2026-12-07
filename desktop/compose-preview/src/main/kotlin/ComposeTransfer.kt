@@ -42,7 +42,7 @@ internal fun ComposeTransfer(initialFile: File? = null, close: () -> Unit) {
         modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(0.85f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Send to Device", style = MaterialTheme.typography.headlineSmall)
+                DesktopHelpLabel("Send to Device",DesktopGuide.WIFI,"Wi-Fi guide ↗",!busy)
                 Text("Compatible CrossPoint / Folio Nooir Wi-Fi transfer · trusted local network only",
                     style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,6 +143,7 @@ internal fun ComposeConvertSendApproval(target:File,close:()->Unit,approve:(Queu
     AlertDialog(onDismissRequest=close,title={Text("Convert & send to Device")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Save a new local book, then send it over Wi-Fi. The local copy is retained even if transfer fails.")
+            DesktopGuideLink(DesktopGuide.WIFI,"Set up Wi-Fi transfer ↗")
             Text(target.name,style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(address,{address=it.take(15)},label={Text("Reader private IPv4")},singleLine=true)
             OutlinedTextField(folder,{folder=it.take(240)},label={Text("Existing reader folder")},singleLine=true)

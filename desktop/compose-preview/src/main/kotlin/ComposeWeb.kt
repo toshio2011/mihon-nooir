@@ -140,7 +140,7 @@ internal fun ComposeWeb(close: () -> Unit) {
         modifier=Modifier.widthIn(max=850.dp).fillMaxWidth(0.93f)) {
         Surface(shape=MaterialTheme.shapes.extraLarge,tonalElevation=6.dp) {
             Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Web to EPUB",style=MaterialTheme.typography.headlineSmall)
+                DesktopHelpLabel("Web to EPUB",DesktopGuide.NOVELS,"Web novel guide ↗",!busy)
                 Text("Public chapters only · no login, cookies or access-control bypass",style=MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     listOf("Chapters","Book details","Settings","Projects").forEach { name ->

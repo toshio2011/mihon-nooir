@@ -41,7 +41,7 @@ internal fun ComposeRenderingSettings(o:MangaConversionOptions,enabled:Boolean,c
     Text("Image and rendering",style=MaterialTheme.typography.titleMedium)
     Text("Contrast · "+o.contrast+" (50 = original)")
     Slider(o.contrast.toFloat(),{change(o.copy(preset="Custom",contrast=it.toInt()))},valueRange=0f..100f,enabled=enabled)
-    Text("E-ink rendering style")
+    DesktopHelpLabel("E-ink rendering style",DesktopGuide.RENDER,"Compare styles ↗",enabled)
     val names=linkedMapOf("FLOYD_STEINBERG" to "Floyd–Steinberg","ATKINSON" to "Atkinson","BAYER_8X8" to "Bayer 8×8","THRESHOLD" to "Threshold")
     val active=androidRendering(o)
     ExportChoice(names[active] ?: active,names.values.toList(),enabled){label->
@@ -57,25 +57,26 @@ internal fun ComposeRenderingSettings(o:MangaConversionOptions,enabled:Boolean,c
 }
 @Composable
 internal fun ComposeMangaSettings(o:MangaConversionOptions,format:ExportFormat,enabled:Boolean,change:(MangaConversionOptions)->Unit) {
-    Text("Conversion preset",style=MaterialTheme.typography.titleMedium)
+    DesktopHelpLabel("Conversion preset",DesktopGuide.MANGA,"Recommended settings ↗",enabled)
     ExportChoice(o.preset,listOf("Manga","Manhwa","Manhua","Custom"),enabled){change(if(it=="Custom")o.copy(preset="Custom") else androidMangaPreset(it))}
     OutlinedButton(onClick={change(recommendedManga(o))},enabled=enabled){Text("Apply manga settings")}
-    Text("Layout")
+    DesktopHelpLabel("Layout",DesktopGuide.SETTINGS,enabled=enabled)
     ExportChoice(o.layout,listOf("AUTO","PAGED","WEBTOON"),enabled){change(o.copy(preset="Custom",layout=it))}
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text("Panel mode")
+            DesktopHelpLabel("Panel mode",DesktopGuide.PANELS,"Guide ↗",enabled)
             ExportChoice(o.panelMode,listOf("OFF","ROW_BY_ROW","PANEL_BY_PANEL"),enabled){
                 change(o.copy(preset="Custom",panelMode=it,orientation=if(it=="OFF" && o.orientation=="AUTO_FIT")"PORTRAIT" else o.orientation))
             }
         }
         Column(Modifier.weight(1f)) {
-            Text("Orientation")
+            DesktopHelpLabel("Orientation",DesktopGuide.ORIENTATION,"Guide ↗",enabled)
             ExportChoice(o.orientation,if(o.panelMode!="OFF")listOf("PORTRAIT","LANDSCAPE","AUTO_FIT") else listOf("PORTRAIT","LANDSCAPE"),enabled){change(o.copy(preset="Custom",orientation=it))}
         }
     }
     if(format in setOf(ExportFormat.XTC,ExportFormat.XTCH) && o.orientation!="PORTRAIT") ConversionToggle("Rotate content clockwise",o.landscapeClockwise,enabled){change(o.copy(preset="Custom",landscapeClockwise=it))}
     ConversionToggle("Full page before splits",o.showFullPageBeforeSplits,enabled){change(o.copy(preset="Custom",showFullPageBeforeSplits=it))}
+    DesktopGuideLink(DesktopGuide.PANELS,"Full pages & split behavior ↗",enabled)
     ConversionToggle("Keep chapter first page whole",o.keepChapterFirstPageWhole,enabled){change(o.copy(preset="Custom",keepChapterFirstPageWhole=it))}
     if(o.panelMode!="OFF") {
         ConversionToggle("Enlarge oversized splits",o.enlargeOversizedSplits,enabled){change(o.copy(preset="Custom",enlargeOversizedSplits=it))}
@@ -92,7 +93,7 @@ internal fun ComposeMangaSettings(o:MangaConversionOptions,format:ExportFormat,e
     ConversionToggle("Read right to left",o.rightToLeft,enabled){change(o.copy(preset="Custom",rightToLeft=it))}
     ComposeRenderingSettings(o,enabled,change)
     HorizontalDivider()
-    Text("Book packaging",style=MaterialTheme.typography.titleMedium)
+    DesktopHelpLabel("Book packaging",if(format in setOf(ExportFormat.XTC,ExportFormat.XTCH))DesktopGuide.METADATA else DesktopGuide.EPUB,"Format guide ↗",enabled)
     ConversionToggle("Include cover",o.includeCover,enabled){change(o.copy(preset="Custom",includeCover=it))}
     if(format in setOf(ExportFormat.XTC,ExportFormat.XTCH)) {
         ConversionToggle("Extended metadata (experimental)",o.xtcExtendedMetadata,enabled){change(o.copy(preset="Custom",xtcExtendedMetadata=it))}
@@ -144,7 +145,7 @@ internal fun ComposeTypographySettings(s:DesktopTextEpubImport.Settings,enabled:
 /** Only settings consumed by DesktopPdfImport's original-page adapter. */
 @Composable
 internal fun ComposePdfSettings(o:MangaConversionOptions,format:ExportFormat,enabled:Boolean,change:(MangaConversionOptions)->Unit){
-    Text("PDF page rendering",style=MaterialTheme.typography.titleMedium)
+    DesktopHelpLabel("PDF page rendering",DesktopGuide.PDF,"PDF guide ↗",enabled)
     Text("Original PDF pages remain intact, fitted to the selected device.",style=MaterialTheme.typography.bodySmall)
     ConversionToggle("Right-to-left book metadata",o.rightToLeft,enabled){change(o.copy(preset="Custom",rightToLeft=it))}
     val archive=format in setOf(ExportFormat.EPUB,ExportFormat.EPUB2,ExportFormat.CBZ)

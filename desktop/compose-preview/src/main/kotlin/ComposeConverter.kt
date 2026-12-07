@@ -221,7 +221,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                                 }
                             }
                             Column(Modifier.weight(1f)) {
-                                Text("Output format")
+                                DesktopHelpLabel("Output format",DesktopGuide.FORMATS,"Guide ↗",!busy)
                                 ExportChoice(format.name, formats.map { it.name }, !busy && formats.isNotEmpty()) {
                                     format = ExportFormat.valueOf(it); outputText = ""
                                 }

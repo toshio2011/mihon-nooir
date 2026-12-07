@@ -73,7 +73,7 @@ internal fun ComposeBackup(close: () -> Unit) {
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(0.88f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Backup & restore", style = MaterialTheme.typography.headlineSmall)
+                DesktopHelpLabel("Backup & restore",DesktopGuide.RESTORE,"Restore guide ↗",!busy)
                 Text("Restore your library first. Missing extensions do not prevent restoration.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !busy, onClick = {

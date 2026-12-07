@@ -1,6 +1,9 @@
 package dev.nooir.desktop.compose
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -63,27 +66,70 @@ internal fun resolveDesktopOutput(raw:String,extension:String,folder:File=deskto
     return file.takeIf{it.isAbsolute && it.extension.equals(extension,true) && it.parentFile?.isDirectory==true && !it.exists()}
 }
 
+// Contextual links are desktop-only and have fixed, trusted destinations.
+// Candidate branch links are intentional; replace with public docs ref at release.
+internal enum class DesktopGuide(val page:String,val anchor:String=""){
+    FORMATS("CONVERSION.md","pick-an-output"),
+    SETTINGS("CONVERSION.md","conversion-adjustments"),
+    MANGA("CONVERSION.md","recommended-settings-for-japanese-manga"),
+    PANELS("PANEL_AUTO_FIT.md","user-facing-behavior"),
+    ORIENTATION("ORIENTATION_OVERLAP.md","choose-the-settings"),
+    RENDER("CONVERSION.md","visual-comparison-four-rendering-styles"),
+    METADATA("XTC_METADATA.md"),
+    EPUB("EXPORT_FORMATS_EPUB2.md"),
+    DEVICE("DEVICE_PROFILES.md","choose-a-reader"),
+    FIRMWARE("DEVICE_PROFILES.md","v1022-firmware-picker"),
+    LIVE("CONVERSION.md","nooir-hub-candidate-live-preview"),
+    INSPECT("CONVERSION.md","inspect-real-exported-pages"),
+    OUTPUT("CONVERSION.md","windows-selected-chapters-and-export"),
+    PDF("PDF_TO_EPUB.md","steps"),
+    WEB("WEB_TO_READER.md","windows-compose-web-editor"),
+    NOVELS("WEB_NOVELS.md"),
+    QUEUE("DEVICE_FILES_AND_QUEUE.md","track-conversions-and-transfers-in-activity-queue"),
+    SEND("SEND_TO_DEVICE.md"),
+    WIFI("SEND_TO_DEVICE.md","3-direct-wi-fi-compatible-firmware-only"),
+    RESTORE("NOOIR_HUB_DESKTOP_RESTORE_GATE.md","ux-contract"),
+    TOOLS("NOOIR_TOOLS_QUICK_START.md");
+    val url:String get()="https://github.com/toshio2011/mihon-nooir/blob/release-candidate/nooir-hub-consolidated-20261204/docs/"+page+
+        if(anchor.isEmpty())"" else "#"+anchor
+}
+
+@Composable
+internal fun DesktopGuideLink(guide:DesktopGuide,label:String="Help ↗",enabled:Boolean=true) {
+    val scope=rememberCoroutineScope()
+    var error by remember(guide){mutableStateOf(false)}
+    Column {
+        Text(label,color=if(enabled)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style=MaterialTheme.typography.bodySmall.copy(textDecoration=TextDecoration.Underline),
+            modifier=Modifier.clickable(enabled=enabled,role=Role.Button,onClickLabel="Open "+label){
+                scope.launch{
+                    try{
+                        withContext(Dispatchers.IO){java.awt.Desktop.getDesktop().browse(java.net.URI(guide.url))}
+                        error=false
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){error=true}
+                }
+            }.padding(vertical=4.dp,horizontal=4.dp))
+        if(error)Text("Browser unavailable. See "+guide.page+" in the project guides.",style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+internal fun DesktopHelpLabel(label:String,guide:DesktopGuide,help:String="Help ↗",enabled:Boolean=true) {
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Text(label,Modifier.weight(1f))
+        DesktopGuideLink(guide,help,enabled)
+    }
+}
+
 @Composable
 internal fun DesktopOutputHelp(raw:String,extension:String,target:File?,web:Boolean=false,enabled:Boolean=true) {
-    val scope=rememberCoroutineScope()
     val folder=remember{desktopOutputFolder()}
-    var error by remember{mutableStateOf("")}
     Column {
         Text("Type a name (e.g. Conan or Conan."+extension+"), or Browse to choose another folder. The extension is added automatically if omitted.",style=MaterialTheme.typography.bodySmall)
         Text(if(target!=null)"Will save to: "+target.absolutePath else "Default folder: "+folder.absolutePath,style=MaterialTheme.typography.bodySmall)
         if(raw.isNotBlank() && target==null)Text("Use a new name with the selected extension in an existing folder. Existing files are not overwritten.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-        TextButton(enabled=enabled,onClick={
-            scope.launch{
-                try{
-                    withContext(Dispatchers.IO){
-                        java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com/toshio2011/mihon-nooir/blob/release-candidate/nooir-hub-consolidated-20261204/docs/"+if(web)"WEB_TO_READER.md" else "CONVERSION.md"))
-                    }
-                    error=""
-                }catch(e:CancellationException){throw e}
-                catch(e:Exception){error="Could not open browser. Find the conversion guide in the project README."}
-            }
-        }){Text(if(web)"Web conversion guide ↗" else "Conversion guide ↗")}
-        if(error.isNotBlank())Text(error,style=MaterialTheme.typography.bodySmall)
+        DesktopGuideLink(if(web)DesktopGuide.WEB else DesktopGuide.OUTPUT,"Filename & export guide ↗",enabled)
     }
 }
 
@@ -192,7 +238,7 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     if (!device.accepts(format)) format = device.autoFormat
                     outputText = ""
                 }
-                Text("Output format", style = MaterialTheme.typography.titleSmall)
+                DesktopHelpLabel("Output format",DesktopGuide.FORMATS,"Compare formats ↗",!busy)
                 ExportChoice(format.name, ExportFormat.entries.filter { it != ExportFormat.AUTO && device.accepts(it) }.map { it.name }, !busy) {
                     format = ExportFormat.valueOf(it); outputText = ""
                 }
@@ -358,7 +404,7 @@ internal fun ConvertedBookPreview(file: File, back: () -> Unit) {
         }
     }.focusable(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(file.name, style = MaterialTheme.typography.titleMedium)
-        Text("Actual converted output", style = MaterialTheme.typography.labelMedium)
+        Row(verticalAlignment=Alignment.CenterVertically){Text("Actual converted output", style = MaterialTheme.typography.labelMedium);DesktopGuideLink(DesktopGuide.INSPECT,"Inspector guide ↗")}
         Box(Modifier.fillMaxWidth().height(390.dp), contentAlignment = Alignment.Center) {
             val current = frame
             when {

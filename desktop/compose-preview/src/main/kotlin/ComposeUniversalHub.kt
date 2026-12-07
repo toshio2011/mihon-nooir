@@ -58,7 +58,7 @@ internal fun ComposeUniversalHub(close:()->Unit,openBatch:()->Unit) {
                 Surface(shape=MaterialTheme.shapes.extraLarge,tonalElevation=6.dp){
                     Column(Modifier.padding(20.dp).height(390.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text("Universal Book Converter",style=MaterialTheme.typography.headlineSmall)
-                        Text("Choose where your book comes from",style=MaterialTheme.typography.bodyMedium)
+                        DesktopHelpLabel("Choose where your book comes from",DesktopGuide.TOOLS,"Quick start ↗")
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         OutlinedButton(onClick={route="local"},modifier=Modifier.fillMaxWidth()){Text("Local files · EPUB, CBZ, ZIP, images")}
                         OutlinedButton(onClick={route="pdf"},modifier=Modifier.fillMaxWidth()){Text("PDF files · original pages / reflow")}

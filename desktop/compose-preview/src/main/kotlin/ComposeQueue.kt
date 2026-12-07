@@ -100,7 +100,7 @@ internal fun ComposeQueue(close: () -> Unit) {
         modifier = Modifier.widthIn(max = 850.dp).fillMaxWidth(0.93f)) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Activity Queue", style = MaterialTheme.typography.headlineSmall)
+                DesktopHelpLabel("Activity Queue",DesktopGuide.QUEUE,"Queue guide ↗",!busy)
                 val book = preview
                 if (book != null) {
                     ConvertedBookPreview(book) { preview = null }

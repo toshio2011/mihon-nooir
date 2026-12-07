@@ -51,7 +51,10 @@ internal fun ComposeLiveSample(device:String,format:ExportFormat,options:MangaCo
     allowedFormat:(ExportFormat)->Boolean={it!=ExportFormat.AUTO},
     apply:(String,ExportFormat,MangaConversionOptions)->Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick={open=true},enabled=enabled){Text("Live conversion preview")}
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        OutlinedButton(onClick={open=true},enabled=enabled){Text("Live conversion preview")}
+        DesktopGuideLink(DesktopGuide.LIVE,"Preview guide ↗",enabled)
+    }
     if(open){
         var draftDevice by remember { mutableStateOf(NooirDeviceProfiles.forId(device)) }
         var draftFormat by remember { mutableStateOf(format) }

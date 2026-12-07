@@ -20,9 +20,9 @@ internal fun ComposeDeviceChoice(device:NooirDeviceProfile,enabled:Boolean,chang
             if(NooirDeviceProfiles.stockId(device.id)!=hardware.id)change(hardware)
         }
     }
-    Text(device.width.toString()+" × "+device.height+" px · Auto: "+device.autoFormat.name,style=MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){Text(device.width.toString()+" × "+device.height+" px · Auto: "+device.autoFormat.name,style=MaterialTheme.typography.bodySmall);DesktopGuideLink(DesktopGuide.DEVICE,"Device guide ↗",enabled)}
     if(NooirDeviceProfiles.supportsFirmwareChoice(device.id)){
-        Text("Reader firmware",style=MaterialTheme.typography.bodySmall)
+        DesktopHelpLabel("Reader firmware",DesktopGuide.FIRMWARE,"Firmware guide ↗",enabled)
         ExportChoice(if(NooirDeviceProfiles.isCrossPoint(device.id)) "CrossPoint" else "Stock",
             listOf("Stock","CrossPoint"),enabled){ firmware ->
             val id=if(firmware=="CrossPoint")NooirDeviceProfiles.crossPointId(device.id) else NooirDeviceProfiles.stockId(device.id)
