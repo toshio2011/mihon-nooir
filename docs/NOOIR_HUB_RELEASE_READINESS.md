@@ -27,7 +27,7 @@
 - [ ] Confirm production desktop backend trust, normal data root, side-by-side upgrade and rollback. Decide final Java/backend delivery model and test the exact normal production package. Isolated QA success does not establish normal upgrade readiness.
 - [ ] Select successor version, verify monotonic Android version codes, persistent package/signer, updater selection and checksum/asset compatibility from v1.0.22. Preserve original repository and download names.
 - [ ] Review applicable source/notice obligations for actual final release assets. Successful isolated test packaging is not blanket legal clearance for different binaries.
-- [ ] Verify guide paths, screenshots, final release notes, permanent asset URLs and checksums. Replace draft setup text with actual supported production instructions; preserve historic release guides and links.
+- [ ] Verify guide paths, screenshots, final release notes, permanent asset URLs and checksums. Desktop contextual help uses the version tag by default; candidate builds use the exact source commit. Run `python desktop/backend-repair/verify-desktop-guides.py` on final source, verify the packaged guide ref equals the published tag, ensure every linked guide/anchor is available at that public tag, and manually click representative links. Do not delete or move published release tags. Replace draft setup text with actual supported production instructions; preserve historic release guides and links.
 - [ ] Obtain owner acceptance and explicit release approval. Promote only verified final artifacts and check published assets.
 
 [Draft release notes](NOOIR_HUB_RELEASE_DRAFT.md) — version/date/production assets intentionally unset. Do not restart evidence-only build workflows for documentation.

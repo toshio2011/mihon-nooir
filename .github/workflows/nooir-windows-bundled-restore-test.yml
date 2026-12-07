@@ -50,13 +50,16 @@ jobs:
           grep -F 'BUILD_SOURCE="git:8d9fd6fa96e5066571a13823b07c2934e5958d8b"' "$(cygpath -u "$JAVA_HOME")/release"
           root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID"
           python desktop/backend-repair/repack-doubleclick-test.py extract delivery-input/Nooir-Hub-Windows-x64-Isolated-Test.zip "$(cygpath -w "$root")"
-      - name: Compile desktop with contextual guides and filename assistance
+      - name: Validate every contextual help destination
+        shell: bash
+        run: python desktop/backend-repair/verify-desktop-guides.py
+      - name: Compile desktop with release-safe contextual guides and filename assistance
         shell: bash
         run: |
           set -euo pipefail
           root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
           pin="$(sha256sum "$root/Nooir-Hub-Windows-Isolated-QA/backend-repair/Suwayomi-Server-v2.4.2366.jar" | cut -d' ' -f1)"
-          gradle -p desktop/compose-preview qaBackup qaCatalogInstall qaPosition qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$pin" --no-daemon --stacktrace
+          gradle -p desktop/compose-preview qaBackup qaCatalogInstall qaPosition qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$pin" "-PnooirGuideRef=$GITHUB_SHA" --no-daemon --stacktrace
           test -z "$(git status --porcelain --untracked-files=no)"
           python desktop/backend-repair/repack-bundled-restore.py prepare "$(cygpath -w "$root")" desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/app delivery-input/jre.zip .
       - name: Compile native launcher and update recipient instructions

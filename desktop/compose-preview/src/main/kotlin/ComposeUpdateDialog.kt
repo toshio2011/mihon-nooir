@@ -29,6 +29,7 @@ internal fun ComposeUpdateDialog(currentVersion: String, onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Installed version: $currentVersion")
+                DesktopGuideLink(DesktopGuide.UPDATES,"Update guide ↗",!busy)
                 Text(status)
                 if (busy) {
                     val value = progress

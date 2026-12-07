@@ -137,9 +137,29 @@ val generateQaBackendPin = tasks.register("generateQaBackendPin") {
     }
 }
 
+// A release points to its own immutable version tag; an isolated QA build
+// explicitly points to the exact tested source commit, not a movable branch.
+val guideRef = providers.gradleProperty("nooirGuideRef").orElse(
+    providers.provider { "v" + rootProject.file("../../config/version.txt").readText().trim() })
+val guideRefFile = layout.buildDirectory.file("generated/nooir-guide/nooir-guide-ref.txt")
+val generateGuideRef = tasks.register("generateGuideRef") {
+    inputs.property("nooirGuideRef", guideRef)
+    outputs.file(guideRefFile)
+    doLast {
+        val value = guideRef.get()
+        require(value.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")) || value.matches(Regex("[0-9a-f]{40}"))) {
+            "Invalid documentation ref"
+        }
+        val output = guideRefFile.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(value, Charsets.US_ASCII)
+    }
+}
+
 // Display the shared Android baseline without changing either platform's release version.
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
-    dependsOn(generateQaBackendPin)
+    dependsOn(generateQaBackendPin,generateGuideRef)
+    from(guideRefFile)
     from(qaBackendPinFile)
     from(rootProject.file("../../config/version.txt")) {
         rename { "nooir-android-baseline.txt" }

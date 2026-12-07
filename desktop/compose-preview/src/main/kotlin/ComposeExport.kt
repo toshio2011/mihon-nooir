@@ -67,7 +67,8 @@ internal fun resolveDesktopOutput(raw:String,extension:String,folder:File=deskto
 }
 
 // Contextual links are desktop-only and have fixed, trusted destinations.
-// Candidate branch links are intentional; replace with public docs ref at release.
+// Official builds use their version tag. QA builds use a validated source commit.
+// Never depend on a temporary branch name or arbitrary external URL.
 internal enum class DesktopGuide(val page:String,val anchor:String=""){
     FORMATS("CONVERSION.md","pick-an-output"),
     SETTINGS("CONVERSION.md","conversion-adjustments"),
@@ -88,10 +89,25 @@ internal enum class DesktopGuide(val page:String,val anchor:String=""){
     QUEUE("DEVICE_FILES_AND_QUEUE.md","track-conversions-and-transfers-in-activity-queue"),
     SEND("SEND_TO_DEVICE.md"),
     WIFI("SEND_TO_DEVICE.md","3-direct-wi-fi-compatible-firmware-only"),
-    RESTORE("NOOIR_HUB_DESKTOP_RESTORE_GATE.md","ux-contract"),
+    RESTORE("WINDOWS_COMPOSE_PREVIEW_GUIDE.md","2-restore-your-library-and-extensions"),
+    LIBRARY("WINDOWS_COMPOSE_PREVIEW_GUIDE.md","3-library-browse-and-reading"),
+    CHAPTERS("CHAPTER_SELECTION.md","select-exactly-the-chapters-you-want"),
+    READER("READING.md","candidate-reader-controls"),
+    EXTENSIONS("WINDOWS_COMPOSE_PREVIEW_GUIDE.md","2-restore-your-library-and-extensions"),
+    DOWNLOADS("CHAPTER_SELECTION.md","where-to-check-progress"),
+    UPDATES("UPDATES.md","in-app-updates-since-v1021"),
+    SETUP("WINDOWS_COMPOSE_PREVIEW_GUIDE.md","1-download-and-launch"),
     TOOLS("NOOIR_TOOLS_QUICK_START.md");
-    val url:String get()="https://github.com/toshio2011/mihon-nooir/blob/release-candidate/nooir-hub-consolidated-20261204/docs/"+page+
+    val url:String get()="https://github.com/toshio2011/mihon-nooir/blob/"+desktopGuideRef()+"/docs/"+page+
         if(anchor.isEmpty())"" else "#"+anchor
+}
+
+internal fun desktopGuideRef():String {
+    val ref=DesktopGuide::class.java.getResourceAsStream("/nooir-guide-ref.txt")
+        ?.bufferedReader()?.use{it.readText().trim()}
+        ?: error("Missing bundled guide reference")
+    require(ref.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")) || ref.matches(Regex("[0-9a-f]{40}")))
+    return ref
 }
 
 @Composable

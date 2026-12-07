@@ -7,6 +7,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
 fun main() {
+    val guideRef=desktopGuideRef()
+    for(guide in DesktopGuide.entries){
+        val uri=java.net.URI(guide.url)
+        check(uri.scheme=="https" && uri.host=="github.com")
+        check(uri.path=="/toshio2011/mihon-nooir/blob/"+guideRef+"/docs/"+guide.page)
+        check(uri.fragment==guide.anchor.ifEmpty{null})
+    }
+    println("PASS: contextual help uses only fixed documentation paths and the packaged version/commit ref")
     val folder=java.nio.file.Files.createTempDirectory("nooir-output").toFile()
     try{
         check(resolveDesktopOutput("Conan","xtc",folder)==java.io.File(folder,"Conan.xtc"))

@@ -429,6 +429,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                 }
             }){Text("Save reader defaults")}
             if(preferencesStatus.isNotBlank())Text(preferencesStatus,style=MaterialTheme.typography.labelSmall)
+            DesktopGuideLink(DesktopGuide.READER,"Reader help ↗",!saving)
 
         }
         if (result == null) {
@@ -593,6 +594,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Chapters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            DesktopGuideLink(DesktopGuide.CHAPTERS,"Chapter guide ↗",!downloading)
             if(selectionMode) Box {
                 TextButton(onClick={actionsOpen=true},enabled=selectedIds.isNotEmpty() && !downloading){Text("Chapter actions")}
                 DropdownMenu(actionsOpen,onDismissRequest={actionsOpen=false}){
@@ -759,7 +761,10 @@ private fun Library(client: SuwayomiClient) {
     val card = selected
     if (card != null) Details(client, card) { selected = null }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Library", style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("Library", style = MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            DesktopGuideLink(DesktopGuide.LIBRARY,"Library guide ↗")
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(search, { search = it.take(200);if(it.isBlank())submittedSearch="" }, label = { Text("Search library title or author") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick={submittedSearch=search.trim();offset=0;revision++},enabled=search.isNotBlank()){Text("Search all")}
@@ -909,7 +914,10 @@ private fun Sources(client: SuwayomiClient) {
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Browse", style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("Browse", style = MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            DesktopGuideLink(DesktopGuide.EXTENSIONS,"Sources guide ↗")
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Installed sources", Modifier.weight(1f))
             TextButton(onClick = { extensionsOpen = true }) { Text("Extensions") }

@@ -220,6 +220,7 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
                     Text("QA only: install the verified bundled reading service into the dedicated test cache. No download or replacement of your official cache is performed.")
                 } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
+                DesktopGuideLink(DesktopGuide.SETUP,"Setup guide ↗")
                 Spacer(Modifier.height(12.dp))
                 if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }, modifier = qaSetupFocus("install", session.isPatchedQa, !confirm)) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
                 TextButton(onClick = retry) { Text("Connect to existing service") }

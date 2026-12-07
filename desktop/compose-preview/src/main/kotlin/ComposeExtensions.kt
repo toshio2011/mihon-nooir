@@ -59,6 +59,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back, enabled = !installing) { Text("‹ Browse") }
             Text("Extensions", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            DesktopGuideLink(DesktopGuide.EXTENSIONS,"Extensions guide ↗",!installing)
             TextButton(onClick = { revision++ }, enabled = !loading && !installing) { Text("Reload") }
         }
         OutlinedTextField(search, { search = it.take(200) }, label = { Text("Search extensions or repositories") },

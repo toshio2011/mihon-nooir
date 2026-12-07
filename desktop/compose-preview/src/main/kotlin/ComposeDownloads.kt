@@ -50,7 +50,7 @@ internal fun ComposeDownloads(client:SuwayomiClient,close:()->Unit) {
         modifier=Modifier.widthIn(max=840.dp).fillMaxWidth(0.9f)){
         Surface(shape=MaterialTheme.shapes.extraLarge,tonalElevation=6.dp){
             Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("Chapter download queue",style=MaterialTheme.typography.headlineSmall)
+                DesktopHelpLabel("Chapter download queue",DesktopGuide.DOWNLOADS,"Download guide ↗")
                 Text("Live reading-service queue. Status is refreshed every five seconds while open.")
                 val data=status
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
