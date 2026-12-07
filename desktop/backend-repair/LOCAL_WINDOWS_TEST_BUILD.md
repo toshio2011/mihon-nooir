@@ -124,3 +124,19 @@ This checkpoint supersedes earlier pending-status statements, not the original s
 - Always preserve legacy .tachibk restore, compatible 1.4/1.6 extensions, private signing checks, manual metadata/cover refresh and Nooir-specific features; explicitly decline incompatible upstream removals.
 
 Reference: [Mihon Unreleased changelog](https://github.com/mihonapp/mihon/blob/main/CHANGELOG.md). Prior comparison counted 143 main-side commits versus stable pin (diverged history, not 143 missing features). Full commit-by-commit parity is not established or a release requirement. This update records priorities and observed evidence, not approval to sign or publish.
+
+
+### Bounded upstream stability review and signing preflight
+
+Reviewed source against the stable pin and relevant overlay anchors, not full upstream parity. The direct-requested excluded scanlator chapter fix (2b4b8472) is already present in the stable ReaderViewModel.loadChapterList(), including explicit addition from getUnfilteredChapterList(); preserve and exercise it with the new Unknown filter. The following remaining upstream issues are real but not demonstrated release-blocking regressions in the frozen candidate:
+
+| Upstream item | Decision for frozen ca23f00 |
+| --- | --- |
+| Backup filename seconds [#4403](https://github.com/mihonapp/mihon/pull/4403) | Confirmed minute-only naming remains on pin; defer patch to next update unless paired acceptance exposes a blocker. Avoid creating same-minute backup files; preserve copies with valid .tachibk names. Future patch must recognize historical names for auto-backup retention and test same-second collisions too. |
+| WebView third-party cookies e79a47ef / Chrome client hints f61a205e | Confirmed cookie setting getter on pin; retain current origin/header isolation. Defer enabling third-party cookies globally and wider client hint changes pending targeted authentication/privacy compatibility testing. |
+| Standalone reader back arrow 42edc14e | Navigation UX fix; defer unless notification/deep-link acceptance fails. Excluded requested chapter selection is already supported on pin, separate from back arrow behavior. |
+| Cover-save feedback d2adafaa, extension language load error 140ffd39 | Verified original false-success/missing-feedback behavior on pin; current overlay cover patch handles missing share target only. Defer narrow feedback fixes unless acceptance reveals blocker. |
+| Tracker persistence 77bc46ca | Separate from existing tracker API backports; review mutable tracker model and test sync before adapting. Defer absent demonstrated regression. |
+| Extension settings duplication | Changelog item still requires exact-source mapping; not claimed integrated. Verify reopening extension settings during hands-on acceptance. |
+
+No feature/code changes in this pass; freeze remains in effect, with targeted test findings as the only reason to change candidate. Read-only Android delivery preflight [47905950616](https://github.com/toshio2011/mihon-nooir/actions/runs/47905950616), commit 745f7776, verifies exact artifact 16043124787 outer checksum and official release checksums, five variant identities and permission parity, and exercises literal prepared signing gate with positive/missing-variant/added-permission fixtures. No signing key access or executable upload. Preflight is running; do not report success until observed. Windows integrated acceptance remains passed; distribution/source obligations and explicit Android signing approval remain delivery gates.
