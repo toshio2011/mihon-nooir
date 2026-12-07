@@ -1,0 +1,284 @@
+name: Recover expired Windows QA harness from pinned source
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths:
+      - '.github/workflows/recover-windows-qa-harness.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rebuild-harness:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ec041ec7258c1cd8ff73ae2baf3a33df0df8b2a5
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify exact historical source and baseline archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ec041ec7258c1cd8ff73ae2baf3a33df0df8b2a5'
+          test "$(git hash-object desktop/suwayomi/RealSuwayomiServerSmoke.kt)" = 72a8dcc04422a5e65702d650a1cf3cae4428b57f
+          test "$(git hash-object desktop/suwayomi/SuwayomiProcessManager.kt)" = a384cf598231b30e27a3e8469cd839943a86c5ae
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15445081508/zip > baseline.zip
+          printf '%s  %s\n' 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec baseline.zip | sha256sum -c -
+          unzip -t baseline.zip
+          unzip -q baseline.zip -d baseline
+          test -s baseline/mihonnooir-desktop-preview.jar
+      - name: Recompile original diagnostic harness without relaxed checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/owned-upload/logs"
+          app="$PWD/baseline/mihonnooir-desktop-preview.jar"
+          jar="$PWD/diagnostic/Suwayomi-Server-v2.4.2366.jar"
+          test -s "$app"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          src=Path('desktop/suwayomi/RealSuwayomiServerSmoke.kt').read_text()
+          a='val manager = SuwayomiProcessManager(root = root)'
+          assert src.count(a)==1
+          src=src.replace(a,'val port = System.getProperty("nooir.qa.port", "4567").toInt()\n        val manager = SuwayomiProcessManager(root = root, port = port, expectedJarSha256 = SuwayomiProcessManager.sha256(jar))')
+          a='check(endpoint == "http://127.0.0.1:4567" && manager.running)'
+          assert src.count(a)==1
+          src=src.replace(a,'check(endpoint == "http://127.0.0.1:$port" && manager.running)')
+          a='check(!manager.running) { "Managed Suwayomi process survived close()" }'
+          assert src.count(a)==1
+          src=src.replace(a,a+'\n        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20)\n        while (SuwayomiProcessManager.portOccupied(port) && System.nanoTime() < deadline) Thread.sleep(250)\n        check(!SuwayomiProcessManager.portOccupied(port)) { "Isolated server port $port remained occupied after close" }\n        println("PASS: isolated server port $port released after shutdown")')
+          a='            verifyBackupRoundTrip(root, endpoint, api)'
+          assert src.count(a)==1
+          extra=r'''
+                      // Send invalid fixtures directly to the isolated GraphQL endpoint.
+                      fun rejectUpload(label: String, bytes: ByteArray) {
+                          val boundary = "nooir-boundary-" + java.util.UUID.randomUUID()
+                          val query = "mutation(\$file: Upload!) { restoreBackup(input: { backup: \$file }) { id status { state } } }"
+                          val ops = "{\"query\":" + MiniJson.quote(query) + ",\"variables\":{\"file\":null}}"
+                          val prefix = "--$boundary\r\nContent-Disposition: form-data; name=\"operations\"\r\n\r\n$ops\r\n" +
+                              "--$boundary\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{\"0\":[\"variables.file\"]}\r\n" +
+                              "--$boundary\r\nContent-Disposition: form-data; name=\"0\"; filename=\"invalid.tachibk\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                          val request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("$endpoint/api/graphql"))
+                              .timeout(java.time.Duration.ofSeconds(60))
+                              .header("Content-Type", "multipart/form-data; boundary=$boundary")
+                              .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArrays(listOf(prefix.toByteArray(), bytes, "\r\n--$boundary--\r\n".toByteArray()))).build()
+                          val response = java.net.http.HttpClient.newHttpClient().send(request, java.net.http.HttpResponse.BodyHandlers.ofString())
+                          check(response.statusCode() == 413 ||
+                              (response.statusCode() == 200 && response.body().contains("\"errors\"") && !Regex("\"id\"\\s*:\\s*\"[0-9]+\"").containsMatchIn(response.body()))) {
+                              "Invalid $label upload not explicitly rejected: HTTP " + response.statusCode()
+                          }
+                          println("PASS: rejected $label upload without restore ticket")
+                      }
+                      rejectUpload("empty", byteArrayOf())
+                      rejectUpload("oversized compressed", ByteArray(32 * 1024 * 1024 + 1))
+                      val expanded = java.io.ByteArrayOutputStream()
+                      java.util.zip.GZIPOutputStream(expanded).use { gz ->
+                          val block = ByteArray(1024 * 1024)
+                          repeat(64) { gz.write(block) }
+                          gz.write(0)
+                      }
+                      rejectUpload("oversized expanded", expanded.toByteArray())
+                      check(api.library(0,100).mangas.isEmpty()) { "Invalid upload mutated isolated library" }
+          '''
+          import textwrap
+          src=src.replace(a,textwrap.indent(textwrap.dedent(extra).strip(), '            ')+'\n'+a)
+          a='        val root = Files.createTempDirectory("nooir-suwayomi-ci-")'
+          assert src.count(a)==1
+          src=src.replace(a,'        verifyMigration(jar)\n'+a)
+          a='    private fun verifyBackupRoundTrip('
+          assert src.count(a)==1
+          helper=r'''
+              private fun verifyMigration(candidate: File) {
+                  val official = File(System.getProperty("nooir.qa.official")).canonicalFile
+                  check(SuwayomiProcessManager.sha256(official) == SuwayomiProcessManager.OFFICIAL_JAR_SHA256)
+                  val root = Files.createTempDirectory("nooir-official-upgrade-qa-")
+                  createFixture(root)
+                  println("Migration synthetic root: $root")
+                  val port = System.getProperty("nooir.qa.port").toInt()
+                  fun <T> withBackend(phase: String, jar: File, digest: String, block: (SuwayomiClient, String) -> T): T {
+                      println("MIGRATION phase=$phase starting digest=$digest")
+                      val manager = SuwayomiProcessManager(root = root, port = port, expectedJarSha256 = digest)
+                      try {
+                          val endpoint = manager.start(jar, startupTimeoutSeconds = 150)
+                          println("MIGRATION phase=$phase GraphQL ready")
+                          val result = block(SuwayomiClient(endpoint), endpoint)
+                          println("MIGRATION phase=$phase verified before shutdown")
+                          return result
+                      } catch (failure: Throwable) {
+                          System.err.println("MIGRATION phase=$phase failed: ${failure.message}")
+                          throw failure
+                      } finally {
+                          manager.close()
+                          val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20)
+                          while (SuwayomiProcessManager.portOccupied(port) && System.nanoTime() < deadline) Thread.sleep(250)
+                          check(!SuwayomiProcessManager.portOccupied(port))
+                          println("MIGRATION phase=$phase listener released")
+                          // Synthetic-only diagnostics; no normal app data.
+                          runCatching {
+                              val log = root.resolve("server-output.log").toFile()
+                              if (log.isFile) {
+                                  val tail = java.io.RandomAccessFile(log, "r").use {
+                                      val size = minOf(it.length(), 32L * 1024).toInt()
+                                      it.seek(it.length() - size)
+                                      ByteArray(size).also { bytes -> it.readFully(bytes) }.toString(Charsets.UTF_8)
+                                  }
+                                  println("BEGIN migration phase=$phase server log tail")
+                                  println(tail)
+                                  println("END migration phase=$phase server log tail")
+                              }
+                              Files.walk(root, 3).use { paths ->
+                                  paths.filter { Files.isRegularFile(it) }.limit(80).forEach {
+                                      println("MIGRATION phase=$phase file=${root.relativize(it)} bytes=${Files.size(it)}")
+                                  }
+                              }
+                          }.onFailure { System.err.println("Migration diagnostics unavailable: ${it.message}") }
+                      }
+                  }
+                  val officialDigest = SuwayomiProcessManager.OFFICIAL_JAR_SHA256
+                  val candidateDigest = SuwayomiProcessManager.sha256(candidate)
+                  val before = withBackend("official baseline", official, officialDigest) { api, endpoint ->
+                      val discovered = api.browse(0L, SuwayomiBrowseMode.SEARCH, searchTerm = TITLE).mangas
+                      println("MIGRATION baseline discovered: "+discovered.map { it.id to it.title })
+                      val card = discovered.single { it.title == TITLE }
+                      api.refreshManga(card.id)
+                      check(api.setMangaInLibrary(card.id, true))
+                      val chapters = api.manga(card.id).chapters
+                      println("MIGRATION baseline chapter IDs: "+chapters.map { it.id })
+                      check(chapters.size == 2) { "Baseline must discover both synthetic chapters" }
+                      val chapter = chapters.first()
+                      api.updateChapterFlags(card.id, listOf(chapter.id), bookmarked=true)
+                      val opened = api.openOnlineChapter(card.id, chapter.id)
+                      check(api.saveOnlinePosition(opened, 1) == 1)
+                      val file = root.resolve("official-before-upgrade.tachibk").toFile()
+                      DesktopBackupTransport(endpoint).export(file)
+                      val summary = DesktopBackupInspector.inspect(file)
+                      check(summary.favorites == 1 && summary.bookmarks == 1 && summary.progressed == 1)
+                      val persistedLibrary = api.library(0,100).mangas
+                      val persistedChapters = api.manga(card.id).chapters
+                      println("MIGRATION before stop expected manga=${card.id} chapter=${chapter.id}; library="+persistedLibrary.map { it.id to it.title }+" chapters="+persistedChapters.map { Triple(it.id,it.bookmarked,it.lastPageRead) })
+                      check(persistedLibrary.single { it.title == TITLE }.id == card.id)
+                      check(persistedChapters.single { it.id == chapter.id }.let { it.bookmarked == true && it.lastPageRead == 1 })
+                      Triple(card.id, chapter.id, summary)
+                  }
+                  for ((label, jar, digest) in listOf(Triple("patched", candidate, candidateDigest), Triple("official rollback", official, officialDigest))) {
+                      withBackend(label, jar, digest) { api, endpoint ->
+                          val library = api.library(0,100).mangas
+                          println("MIGRATION phase=$label expected manga=${before.first}; actual library="+library.map { it.id to it.title })
+                          val matching = library.filter { it.title == TITLE }
+                          check(matching.size == 1 && matching.single().id == before.first) { "Migration $label missing or changed expected manga identity" }
+                          val chapters = api.manga(before.first).chapters
+                          println("MIGRATION phase=$label expected chapter=${before.second}; actual chapters="+chapters.map { Triple(it.id,it.bookmarked,it.lastPageRead) })
+                          val chapter = chapters.singleOrNull { it.id == before.second } ?: error("Migration $label missing expected chapter identity")
+                          check(chapter.bookmarked == true && chapter.lastPageRead == 1)
+                          val file = root.resolve(if (label == "patched") "after-upgrade.tachibk" else "after-rollback.tachibk").toFile()
+                          DesktopBackupTransport(endpoint).export(file)
+                          check(DesktopBackupInspector.inspect(file) == before.third) { "Backup summary changed across $label" }
+                      }
+                      println("PASS: synthetic official-created database preserved through $label")
+                  }
+              }
+
+          '''
+          src=src.replace(a,textwrap.indent(textwrap.dedent(helper).strip(), '    ')+'\n\n'+a)
+          Path(os.environ['RUNNER_TEMP'],'owned-upload','RealSuwayomiServerSmoke.kt').write_text(src)
+          PY
+          # Test-only private stdin lifecycle adapter. No HTTP shutdown endpoint,
+          # remote signal, arbitrary process lookup or external process termination.
+          cat > "$RUNNER_TEMP/owned-upload/NooirManagedQaLauncher.java" <<'JAVA'
+          import java.util.jar.JarFile;
+          public final class NooirManagedQaLauncher {
+              public static void main(String[] args) throws Exception {
+                  if (args.length != 1) throw new IllegalArgumentException("Exact server JAR required");
+                  String main;
+                  try (JarFile jar = new JarFile(args[0])) {
+                      main = jar.getManifest().getMainAttributes().getValue("Main-Class");
+                  }
+                  if (main == null || main.equals(NooirManagedQaLauncher.class.getName())) {
+                      throw new IllegalArgumentException("Missing server entrypoint");
+                  }
+                  Thread watcher = new Thread(() -> {
+                      try {
+                          while (System.in.read() != -1) { }
+                          System.out.println("NOOIR QA: owned parent pipe closed; requesting normal JVM shutdown");
+                          System.out.flush();
+                          System.exit(0);
+                      } catch (java.io.IOException failure) {
+                          System.err.println("NOOIR QA: parent pipe failed: " + failure);
+                          System.exit(1);
+                      }
+                  }, "nooir-owned-parent-pipe");
+                  watcher.setDaemon(true);
+                  watcher.start();
+                  Class.forName(main).getMethod("main", String[].class)
+                      .invoke(null, (Object) new String[0]);
+              }
+          }
+          JAVA
+          javac -d "$RUNNER_TEMP/owned-upload" "$RUNNER_TEMP/owned-upload/NooirManagedQaLauncher.java"
+          jar --create --file "$RUNNER_TEMP/owned-upload/managed-launcher.jar" -C "$RUNNER_TEMP/owned-upload" NooirManagedQaLauncher.class
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          s=Path('desktop/suwayomi/SuwayomiProcessManager.kt').read_text()
+          a='''                "-jar",
+                          jar.toAbsolutePath().normalize().toString(),'''
+          assert s.count(a)==1
+          s=s.replace(a,'''                "-cp",
+                          jar.toAbsolutePath().normalize().toString() + File.pathSeparator +
+                              Path.of(System.getProperty("nooir.qa.launcher")).toAbsolutePath().normalize(),
+                          "NooirManagedQaLauncher",
+                          jar.toAbsolutePath().normalize().toString(),''')
+          a='''            p.destroy()
+                      if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                          p.destroyForcibly()
+                          p.waitFor(5, TimeUnit.SECONDS)
+                      }'''
+          assert s.count(a)==1
+          s=s.replace(a,'''            // On Windows Process.destroy can terminate without JVM shutdown hooks.
+                      // Close only this owned child's private stdin and require normal exit.
+                      p.outputStream.close()
+                      if (!p.waitFor(60, TimeUnit.SECONDS)) {
+                          p.destroyForcibly()
+                          p.waitFor(5, TimeUnit.SECONDS)
+                          error("Owned backend did not exit gracefully; forced cleanup is a test failure")
+                      }
+                      check(p.exitValue() == 0) { "Owned backend normal exit failed: " + p.exitValue() }
+                      println("PASS: owned child exited normally through private stdin pipe")''')
+          Path(os.environ['RUNNER_TEMP'],'owned-upload','SuwayomiProcessManager.kt').write_text(s)
+          PY
+          # This test was originally compiled in the same Kotlin module as
+          # DesktopImageDecoder. Declare the exact baseline JVM artifact as
+          # a friend module for this scratch test only; no visibility changes.
+          kotlinc -classpath "$app" -Xfriend-paths="$app" "$RUNNER_TEMP/owned-upload/RealSuwayomiServerSmoke.kt" "$RUNNER_TEMP/owned-upload/SuwayomiProcessManager.kt" -d "$RUNNER_TEMP/owned-upload/smoke.jar"
+      - name: Record new artifact provenance (not historical byte identity)
+        run: |
+          set -euo pipefail
+          mkdir -p recovered-harness
+          cp "$RUNNER_TEMP/owned-upload/"{smoke.jar,managed-launcher.jar,RealSuwayomiServerSmoke.kt,SuwayomiProcessManager.kt,NooirManagedQaLauncher.java} recovered-harness/
+          (cd recovered-harness && sha256sum smoke.jar managed-launcher.jar > SHA256SUMS)
+          (cd recovered-harness && sha256sum -c SHA256SUMS && sha256sum *.kt *.java > SOURCE-SHA256SUMS)
+          {
+            echo "Historical source: ec041ec7258c1cd8ff73ae2baf3a33df0df8b2a5"
+            echo "Historical harness artifact 15518038470 unavailable; this is a NEW compiled artifact, not asserted byte-identical."
+            echo "Verified baseline archive 15445081508 SHA256 0e29b6e7fd3f8d210c3fa19ae09d70f2e4beb6d90ad86301b8fa2f0b8bfbbaec"
+            echo "Recovery workflow run: $GITHUB_RUN_ID"
+            kotlinc -version 2>&1
+            java -version 2>&1
+            javac -version
+          } > recovered-harness/PROVENANCE.txt
+          jar tf recovered-harness/smoke.jar | grep -F 'dev/nooir/desktop/suwayomi/RealSuwayomiServerSmoke.class'
+          jar tf recovered-harness/managed-launcher.jar | grep -Fx 'NooirManagedQaLauncher.class'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-windows-harness-QA-only
+          path: recovered-harness/
+          if-no-files-found: error
+          retention-days: 14
