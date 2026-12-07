@@ -30,7 +30,7 @@ foreach ($chapter in 1..2) {
   }
 }
 $title='Nooir Hub · 1.0.22-preview · Compose experiment'
-& ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup
-& ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
-& ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence
+& ./desktop/backend-repair/verify-doubleclick-native.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup
+& ./desktop/backend-repair/verify-doubleclick-native.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
+& ./desktop/backend-repair/verify-doubleclick-native.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence
 Write-Host 'PASS: double-click launcher automatically detected external Java and preserved actual managed backend state across restart'
