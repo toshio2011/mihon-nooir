@@ -46,7 +46,8 @@ internal static class NooirLauncher {
             // an arbitrary PATH shim or a binary from the extracted test directory.
             string home=Directory.GetParent(Path.GetDirectoryName(path)).FullName;
             if (!File.Exists(Path.Combine(home,"release")) ||
-                !File.Exists(Path.Combine(home,"bin","javac.exe"))) return null;
+                (!path.Equals(bundled,StringComparison.OrdinalIgnoreCase) &&
+                 !File.Exists(Path.Combine(home,"bin","javac.exe")))) return null;
             string release=File.ReadAllText(Path.Combine(home,"release"));
             if (!Regex.IsMatch(release,"(?m)^JAVA_VERSION=\"21(?:[.\\-+][^\"]*)?\"\\r?$")) return null;
             var psi=new ProcessStartInfo(path,"-version"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=home};
@@ -150,7 +151,7 @@ internal static class NooirLauncher {
                 // Verify-only mode is used for automated launcher detection testing. It
                 // does not start an app or change the backend trust policy.
                 if(args.Length==1 && args[0]=="--verify-java-and-isolation"){
-                    File.WriteAllText(Path.Combine(data,"launcher-detection.txt"),"PASS: detected Java 21 JDK and isolated data root\n"+java+"\n",new UTF8Encoding(false));return 0;
+                    File.WriteAllText(Path.Combine(data,"launcher-detection.txt"),"PASS: detected Java 21 runtime and isolated data root\n"+java+"\n",new UTF8Encoding(false));return 0;
                 }
                 if(args.Length!=0)throw new InvalidOperationException("Unknown launcher argument.");
                 var info=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)};

@@ -33,7 +33,7 @@ if mode=='prepare':
     new_app=pathlib.Path(sys.argv[3]).resolve()
     jdk_zip=pathlib.Path(sys.argv[4]).resolve()
     source=pathlib.Path(sys.argv[5]).resolve()
-    assert sha(jdk_zip)=='bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2'
+    assert sha(jdk_zip)=='e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1'
     oldjar=pin_jar(app,digest);newjar=pin_jar(new_app,digest)
     # Compare all packaged dependency/native bytes against the earlier accepted
     # tree. Only our own jar changes; retain its original filename and launcher cfg.
@@ -113,28 +113,31 @@ if mode=='prepare':
     assert release['JAVA_RUNTIME_VERSION']=='21.0.13.1+2-LTS'
     assert release['SOURCE']=='.:git:8799347eca78'
     assert release['BUILD_SOURCE']=='git:8d9fd6fa96e5066571a13823b07c2934e5958d8b'
-    assert (runtime/'bin/java.exe').is_file() and (runtime/'bin/javac.exe').is_file()
+    assert (runtime/'bin/java.exe').is_file() and not (runtime/'bin/javac.exe').exists()
     assert (runtime/'legal').is_dir() and list((runtime/'legal').rglob('LICENSE'))
     assert sha(runtime/'bin/server/jvm.dll')==sha(root/'Nooir-Hub-Windows-Isolated-QA/runtime/bin/server/jvm.dll')
     material=root/'runtime-source'
     assert sha(material/'OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz')=='427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c'
     assert sha(material/'OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip.json')=='eb05ddc92d3be26198938436b58ac49e60a39bfd02a5f1bdf70c45d2b7b9f6a8'
+    metadata=jdk_zip.with_suffix('.zip.json')
+    assert sha(metadata)=='ff8fd88cd4bce4384d6aac7f41c202396f988c27ec94eadc62e18b4129f57896'
+    shutil.copyfile(metadata,material/'OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip.json')
     revision=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
     # Archive the actual checked-out source, not the former application's source.
     subprocess.run(['git','-C',str(source),'archive','--format=tar.gz','--prefix=Nooir-Hub-source/','-o',str(material/'Nooir-Hub-application-source.tar.gz'),'HEAD'],check=True)
-    proof=dict(source_revision=revision,prior_app_sha256=old_hash,new_app_sha256=sha(oldjar),retained_app_filename=oldjar.name,backend_sha256=digest,production_trust_changed=False,dependencies_match_prior_accepted_tree=True,jdk_zip_sha256=sha(jdk_zip),jdk_release=release,bundled_jdk_member_count=len(members(runtime)),bundled_jdk_files=members(runtime),note='Original build-evidence describes the prior accepted backend and UI; this record supersedes the old application identity. Full publisher JDK legal materials and corresponding source/build archives retained.')
+    proof=dict(source_revision=revision,prior_app_sha256=old_hash,new_app_sha256=sha(oldjar),retained_app_filename=oldjar.name,backend_sha256=digest,production_trust_changed=False,dependencies_match_prior_accepted_tree=True,jdk_zip_sha256=sha(jdk_zip),jdk_release=release,bundled_jdk_member_count=len(members(runtime)),bundled_jdk_files=members(runtime),note='Original build-evidence describes the prior accepted backend and UI; this record supersedes the old application identity. Full publisher JRE legal materials and corresponding source/build archives retained.')
     (material/'bundled-backend-runtime-provenance.json').write_text(json.dumps(proof,indent=2),encoding='utf-8')
     sums(material)
     # Retain exact recipe source, keep the previous backend evidence untouched.
     for name in ('NooirLauncher.cs','repack-bundled-restore.py','test-bundled-restore-launcher.ps1','verify-doubleclick-native.ps1'):
         shutil.copyfile(source/'desktop/backend-repair'/name,root/'build-recipes'/name)
-    print('PASS: accepted backend, exact dependency/native bytes, application pin, and full publisher JDK verified',revision)
+    print('PASS: accepted backend, exact dependency/native bytes, application pin, and full publisher JRE verified',revision)
 elif mode=='pack':
     output=pathlib.Path(sys.argv[3])
     proof=json.loads((root/'runtime-source/bundled-backend-runtime-provenance.json').read_text())
     jar=pin_jar(app,digest)
     assert sha(jar)==proof['new_app_sha256'] and members(root/'backend-runtime')==proof['bundled_jdk_files']
-    allowed={'Nooir-Hub.exe','START-HERE.txt','SHA256SUMS.txt','build-recipes/NooirLauncher.cs','build-recipes/repack-bundled-restore.py','build-recipes/test-bundled-restore-launcher.ps1','build-recipes/verify-doubleclick-native.ps1','runtime-source/Nooir-Hub-application-source.tar.gz','runtime-source/SHA256SUMS.txt','runtime-source/bundled-backend-runtime-provenance.json',jar.relative_to(root).as_posix()}
+    allowed={'Nooir-Hub.exe','START-HERE.txt','SHA256SUMS.txt','build-recipes/NooirLauncher.cs','build-recipes/repack-bundled-restore.py','build-recipes/test-bundled-restore-launcher.ps1','build-recipes/verify-doubleclick-native.ps1','runtime-source/Nooir-Hub-application-source.tar.gz','runtime-source/SHA256SUMS.txt','runtime-source/bundled-backend-runtime-provenance.json','runtime-source/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip.json',jar.relative_to(root).as_posix()}
     current=members(root)
     assert {n:v for n,v in before.items() if n not in allowed}=={n:v for n,v in current.items() if n not in allowed and not n.startswith('backend-runtime/')},'Unexpected changes to accepted recipient bytes'
     assert 'Nooir-Hub.exe' in current and not (root/'isolated-test-data').exists()

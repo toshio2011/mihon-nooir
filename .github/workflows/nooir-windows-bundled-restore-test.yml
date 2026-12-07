@@ -31,7 +31,7 @@ jobs:
       - name: Check packaging scripts before downloading or compiling
         shell: bash
         run: python -m py_compile desktop/backend-repair/repack-bundled-restore.py desktop/backend-repair/repack-doubleclick-test.py
-      - name: Retrieve accepted package and exact publisher JDK
+      - name: Retrieve accepted package and exact publisher JRE
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,8 +41,10 @@ jobs:
           gh api repos/toshio2011/mihon-nooir/actions/artifacts/15924031877/zip > delivery-input/windows.zip
           printf '%s  %s\n' 0594f8442e44c0b22fa018959b79cd189b8671d0e478882b41ed8011723b401b delivery-input/windows.zip | sha256sum --strict -c -
           unzip -q delivery-input/windows.zip -d delivery-input
-          curl --fail --location --retry 3 --max-time 600 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip' -o delivery-input/jdk.zip
-          printf '%s  %s\n' bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2 delivery-input/jdk.zip | sha256sum --strict -c -
+          curl --fail --location --retry 3 --max-time 600 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip' -o delivery-input/jre.zip
+          printf '%s  %s\n' e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1 delivery-input/jre.zip | sha256sum --strict -c -
+          curl --fail --location --retry 3 --max-time 120 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip.json' -o delivery-input/jre.zip.json
+          printf '%s  %s\n' ff8fd88cd4bce4384d6aac7f41c202396f988c27ec94eadc62e18b4129f57896 delivery-input/jre.zip.json | sha256sum --strict -c -
           grep -F 'JAVA_RUNTIME_VERSION="21.0.13.1+2-LTS"' "$(cygpath -u "$JAVA_HOME")/release"
           grep -F 'SOURCE=".:git:8799347eca78"' "$(cygpath -u "$JAVA_HOME")/release"
           grep -F 'BUILD_SOURCE="git:8d9fd6fa96e5066571a13823b07c2934e5958d8b"' "$(cygpath -u "$JAVA_HOME")/release"
@@ -54,9 +56,9 @@ jobs:
           set -euo pipefail
           root="$(cygpath -u "$RUNNER_TEMP")/nooir-bundled-$GITHUB_RUN_ID/Nooir-Hub-Windows-x64-Isolated-Test"
           pin="$(sha256sum "$root/Nooir-Hub-Windows-Isolated-QA/backend-repair/Suwayomi-Server-v2.4.2366.jar" | cut -d' ' -f1)"
-          gradle -p desktop/compose-preview qaBackup qaCatalogInstall qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$pin" --no-daemon --stacktrace
+          gradle -p desktop/compose-preview qaBackup qaCatalogInstall qaPosition qaBackendIsolation createDistributable "-PnooirQaBackendSha256=$pin" --no-daemon --stacktrace
           test -z "$(git status --porcelain --untracked-files=no)"
-          python desktop/backend-repair/repack-bundled-restore.py prepare "$(cygpath -w "$root")" desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/app delivery-input/jdk.zip .
+          python desktop/backend-repair/repack-bundled-restore.py prepare "$(cygpath -w "$root")" desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/app delivery-input/jre.zip .
       - name: Compile native launcher and update recipient instructions
         shell: pwsh
         run: |
@@ -73,7 +75,7 @@ jobs:
           if (!$text.Contains($old)) { throw 'Original START-HERE anchor missing' }
           $text=$text.Replace($old,'Extract the whole archive to a writable local folder. Double-click')
           $text=$text.Replace('JAVA_HOME, and run Start-Nooir-Hub-Isolated-QA.ps1 in PowerShell 7.','Nooir-Hub.exe. Java 21 is included in backend-runtime; no separate Java installation, JAVA_HOME or PowerShell required. Complete the guided first-time backend setup. Use Backup & restore to review your backup, restore the library, approve trusted repositories, refresh the catalogue and install exact matching extensions. Some legacy/modern sources may remain unresolved. The old PowerShell launcher is retained for diagnostics only.')
-          $text += [Environment]::NewLine + 'Bundled Temurin JDK binary provenance and full member inventory: runtime-source/bundled-backend-runtime-provenance.json. Original build-evidence describes the prior accepted backend and application; the new application identity is in that provenance file. Full JDK legal materials are in backend-runtime/legal; exact corresponding OpenJDK source and Temurin build archive are in runtime-source.'
+          $text += [Environment]::NewLine + 'Bundled Temurin JRE binary provenance and full member inventory: runtime-source/bundled-backend-runtime-provenance.json. Original build-evidence describes the prior accepted backend and application; the new application identity is in that provenance file. Full JRE legal materials are in backend-runtime/legal; exact corresponding OpenJDK source and Temurin build archive are in runtime-source.'
           Set-Content $start $text -Encoding utf8NoBOM
       - name: Verify bundled Java selection and real native backend lifecycle
         shell: pwsh

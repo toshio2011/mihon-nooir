@@ -172,6 +172,17 @@ internal fun readerStep(page:Int,count:Int,doublePage:Boolean,delta:Int):Int =
     if(delta>0) readerSpreadStart(minOf(readerSpreadEnd(page,count,doublePage)+1,count-1),doublePage)
     else readerSpreadStart((page-1).coerceAtLeast(0),doublePage)
 
+// Pinned Suwayomi assigns sourceOrder from oldest to newest. Use the
+// full manga list, not a filtered/reversed UI or guessed chapter number.
+internal fun readerAdjacentChapter(chapters:List<SuwayomiChapter>, currentId:Int, delta:Int):SuwayomiChapter? {
+    require(delta==1 || delta==-1)
+    if(chapters.map{it.id}.distinct().size!=chapters.size ||
+        chapters.map{it.sourceOrder}.distinct().size!=chapters.size) return null
+    val ordered=chapters.sortedBy{it.sourceOrder}
+    val index=ordered.indexOfFirst{it.id==currentId}
+    return if(index<0)null else ordered.getOrNull(index+delta)
+}
+
 private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,start:Int,end:Int,rtl:Boolean):ImageBitmap {
     if(start==end)return decodeReaderPage(client.onlinePage(manifest,start))
     val first=decodeReaderBufferedPage(client.onlinePage(manifest,start))
@@ -248,7 +259,16 @@ private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineCha
 }
 
 @Composable
-private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: SuwayomiChapter, back: () -> Unit) {
+private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapter: SuwayomiChapter, back: () -> Unit) {
+    var chapter by remember(card.id,initialChapter.id){mutableStateOf(initialChapter)}
+    var navigation by remember(card.id){mutableStateOf<Result<List<SuwayomiChapter>>?>(null)}
+    var navigationRevision by remember(card.id){mutableStateOf(0)}
+    LaunchedEffect(client,card.id,navigationRevision){
+        navigation=request{client.manga(card.id).chapters}
+    }
+    val chapterList=navigation?.getOrNull().orEmpty()
+    val previousChapter=remember(chapterList,chapter.id){readerAdjacentChapter(chapterList,chapter.id,-1)}
+    val nextChapter=remember(chapterList,chapter.id){readerAdjacentChapter(chapterList,chapter.id,1)}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
     var openRevision by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -267,11 +287,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
         return
     }
     val defaults=loadedPreferences.getOrDefault(ReaderPreferences())
-    var fitMode by remember(card.id,chapter.id){mutableStateOf(defaults.fit)}
-    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(defaults.rtl)}
-    var doublePage by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Double page")}
-    var continuous by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Continuous")}
-    var continuousZoom by remember(card.id,chapter.id){mutableStateOf(defaults.continuousZoom)}
+    var fitMode by remember(card.id){mutableStateOf(defaults.fit)}
+    var rightToLeft by remember(card.id){mutableStateOf(defaults.rtl)}
+    var doublePage by remember(card.id){mutableStateOf(defaults.mode=="Double page")}
+    var continuous by remember(card.id){mutableStateOf(defaults.mode=="Continuous")}
+    var continuousZoom by remember(card.id){mutableStateOf(defaults.continuousZoom)}
     var preferencesStatus by remember{mutableStateOf(if(loadedPreferences.isFailure)"Saved reader preferences invalid; using defaults. Original retained." else "")}
     var savingPreferences by remember{mutableStateOf(false)}
     var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
@@ -289,12 +309,12 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     val result = manifestResult
     val manifest = result?.getOrNull()
     val readerFocus=remember{FocusRequester()}
-    val scrollState=rememberLazyListState()
+    val scrollState=key(chapter.id){rememberLazyListState()}
     val decodedPages=remember(manifest){mutableStateMapOf<Int,Boolean>()}
     LaunchedEffect(continuous,manifest) {
         if(continuous && manifest!=null) {
             scrollState.scrollToItem(page.coerceIn(0,manifest.pageCount-1))
-            snapshotFlow { scrollState.firstVisibleItemIndex }.collect { page=it }
+            snapshotFlow { scrollState.firstVisibleItemIndex }.collect { page=it.coerceIn(0,manifest.pageCount-1) }
         }
     }
     fun goTo(target:Int){
@@ -317,6 +337,21 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
     var pageDecoded by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
     val canNavigate=continuous||pageReady
+    val atChapterStart=page==0 && (!continuous || !scrollState.canScrollBackward)
+    val atChapterEnd=manifest!=null && (if(continuous) !scrollState.canScrollForward else lastPage+1>=manifest.pageCount)
+    fun canStep(delta:Int):Boolean = manifest!=null && canNavigate && !saving && !saveOpen && !operations.active &&
+        (if(delta>0) !atChapterEnd || nextChapter!=null else !atChapterStart || previousChapter!=null)
+    fun moveChapter(target:SuwayomiChapter?) {
+        if(target!=null && !saving && !saveOpen && !operations.active) chapter=target
+    }
+    fun stepReading(delta:Int) {
+        val opened=manifest?:return
+        if(!canStep(delta))return
+        if(delta>0 && atChapterEnd) moveChapter(nextChapter)
+        else if(delta<0 && atChapterStart) moveChapter(previousChapter)
+        else if(continuous && delta>0 && page==opened.pageCount-1) scope.launch{scrollState.scrollToItem(opened.pageCount)}
+        else goTo(readerStep(page,opened.pageCount,doublePage&&!continuous,delta))
+    }
     val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
     LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
@@ -339,19 +374,22 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             manifest!=null && canSave && manifest.syncConflict==null && page>(savedPage?:Int.MAX_VALUE)){
             saveTarget=page;saveOpen=true;true
         } else if(manifest!=null && canNavigate && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
-            val target=when(event.key){
-                Key.DirectionRight->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1)
-                Key.DirectionLeft->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1)
-                Key.PageDown->readerStep(page,manifest.pageCount,doublePage,1)
-                Key.PageUp->readerStep(page,manifest.pageCount,doublePage,-1)
-                Key.DirectionDown->if(continuous)readerStep(page,manifest.pageCount,false,1) else null
-                Key.DirectionUp->if(continuous)readerStep(page,manifest.pageCount,false,-1) else null
-                Key.MoveHome->0
-                Key.MoveEnd->readerSpreadStart(manifest.pageCount-1,doublePage)
-                Key.Spacebar->readerStep(page,manifest.pageCount,doublePage,if(event.isShiftPressed)-1 else 1)
+            val delta=when(event.key){
+                Key.DirectionRight->if(rightToLeft)-1 else 1
+                Key.DirectionLeft->if(rightToLeft)1 else -1
+                Key.PageDown->1
+                Key.PageUp->-1
+                Key.DirectionDown->if(continuous)1 else null
+                Key.DirectionUp->if(continuous)-1 else null
+                Key.Spacebar->if(event.isShiftPressed)-1 else 1
                 else->null
             }
-            if(target!=null){goTo(target);true}else false
+            when{
+                delta!=null->{stepReading(delta);true}
+                event.key==Key.MoveHome->{goTo(0);true}
+                event.key==Key.MoveEnd->{goTo(readerSpreadStart(manifest.pageCount-1,doublePage));true}
+                else->false
+            }
         } else false
     }.focusable().padding(if(fullscreen.active)0.dp else 16.dp)) {
         if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -375,6 +413,9 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                 TextButton(onClick={continuousZoom=100},enabled=!saving){Text("$continuousZoom%")}
                 TextButton(onClick={continuousZoom=(continuousZoom+10).coerceAtMost(200)},enabled=continuousZoom<200&&!saving){Text("+")}
             }
+            TextButton(onClick={moveChapter(previousChapter)},enabled=previousChapter!=null&&!saving&&!saveOpen&&!operations.active){Text("‹ Prev chapter")}
+            TextButton(onClick={moveChapter(nextChapter)},enabled=nextChapter!=null&&!saving&&!saveOpen&&!operations.active){Text("Next chapter ›")}
+            if(navigation?.isFailure==true)TextButton(onClick={navigationRevision++},enabled=!saving){Text("Retry chapters")}
             TextButton(enabled=!saving&&!savingPreferences,onClick={
                 val p=ReaderPreferences(fitMode,rightToLeft,if(continuous)"Continuous" else if(doublePage)"Double page" else "Single page",continuousZoom)
                 savingPreferences=true
@@ -430,6 +471,14 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                                 items(manifest.pageCount,key={it}){index->
                                     ContinuousMangaPage(client,manifest,index,imageWidth){i,ready->if(ready)decodedPages[i]=true else decodedPages.remove(i)}
                                 }
+                                item(key="chapter-end"){
+                                    Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                        Text("End of "+chapter.name)
+                                        if(nextChapter!=null)Button(onClick={moveChapter(nextChapter)},enabled=!saving&&!saveOpen&&!operations.active){
+                                            Text("Next: "+nextChapter.name)
+                                        } else Text(if(navigation==null)"Loading chapters…" else "No next chapter available")
+                                    }
+                                }
                             }
                         }
                     }
@@ -452,20 +501,20 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
                         shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1))},enabled=!saving&&canNavigate&&
-                                (if(rightToLeft)lastPage+1<manifest.pageCount else page>0)){Text("‹")}
+                            val leftDelta=if(rightToLeft)1 else -1
+                            val rightDelta=-leftDelta
+                            TextButton(onClick={stepReading(leftDelta)},enabled=canStep(leftDelta)){Text(if(leftDelta>0&&atChapterEnd)"Next chapter" else if(leftDelta<0&&atChapterStart)"Prev chapter" else "‹")}
                             Text("$positionLabel / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
-                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1))},enabled=!saving&&canNavigate&&
-                                (if(rightToLeft)page>0 else lastPage+1<manifest.pageCount)){Text("›")}
+                            TextButton(onClick={stepReading(rightDelta)},enabled=canStep(rightDelta)){Text(if(rightDelta>0&&atChapterEnd)"Next chapter" else if(rightDelta<0&&atChapterStart)"Prev chapter" else "›")}
                         }
                     }
                 }
             }
             if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,-1)) }, enabled = !saving && page > 0 && canNavigate) { Text("Previous") }
+                    TextButton(onClick = { stepReading(-1) }, enabled = canStep(-1)) { Text(if(atChapterStart)"Previous chapter" else "Previous") }
                     Text("$positionLabel / ${manifest.pageCount}")
-                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,1)) }, enabled = !saving && lastPage + 1 < manifest.pageCount && canNavigate) { Text("Next") }
+                    TextButton(onClick = { stepReading(1) }, enabled = canStep(1)) { Text(if(atChapterEnd)"Next chapter" else "Next") }
                 }
                 TextButton(onClick = { saveTarget=page;saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
                     enabled = !saving && canSave &&

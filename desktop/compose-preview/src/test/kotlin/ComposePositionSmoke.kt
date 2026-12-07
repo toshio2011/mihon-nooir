@@ -7,6 +7,18 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
 fun main() {
+    val chapters=listOf(
+        dev.nooir.desktop.suwayomi.SuwayomiChapter(30,"Chapter 3",3.0,3,false),
+        dev.nooir.desktop.suwayomi.SuwayomiChapter(10,"Prologue",-1.0,1,false),
+        dev.nooir.desktop.suwayomi.SuwayomiChapter(20,"Chapter 2",2.0,2,false))
+    check(readerAdjacentChapter(chapters,10,1)?.id==20)
+    check(readerAdjacentChapter(chapters,20,1)?.id==30)
+    check(readerAdjacentChapter(chapters,30,-1)?.id==20)
+    check(readerAdjacentChapter(chapters,10,-1)==null && readerAdjacentChapter(chapters,30,1)==null)
+    check(readerAdjacentChapter(chapters,99,1)==null)
+    check(readerAdjacentChapter(chapters+chapters[0].copy(id=40),20,1)==null)
+    check(readerSpreadEnd(1,3,true)==2 && readerSpreadEnd(3,4,true)==3)
+    println("PASS: source-order chapter transitions, reverse navigation, first/last boundaries and ambiguous ordering refusal")
     val page = AtomicInteger(0)
     val writes = AtomicInteger(0)
     val conflict = AtomicBoolean(false)
