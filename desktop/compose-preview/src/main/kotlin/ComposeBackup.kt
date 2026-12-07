@@ -49,6 +49,9 @@ internal fun ComposeBackup(close: () -> Unit) {
     var selected by remember { mutableStateOf(setOf<DesktopBackupExtensions.Recovery>()) }
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmExtensions by remember { mutableStateOf(false) }
+    var confirmRepositories by remember { mutableStateOf(false) }
+    var confirmRefresh by remember { mutableStateOf(false) }
+    var selectedRepositories by remember { mutableStateOf(setOf<DesktopBackupInspector.Store>()) }
     var message by remember { mutableStateOf("Choose a backup to review. Nothing is installed automatically.") }
     LaunchedEffect(Unit) {
         if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_BACKUP_DIALOG_OPEN")
@@ -75,7 +78,7 @@ internal fun ComposeBackup(close: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !busy, onClick = {
                         val file = backupFile(false) ?: return@OutlinedButton
-                        review = null; plan = null; selected = emptySet()
+                        review = null; plan = null; selected = emptySet(); selectedRepositories = emptySet()
                         work {
                             review = withContext(Dispatchers.IO) {
                                 val checked=api.review(file)
@@ -108,7 +111,7 @@ internal fun ComposeBackup(close: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { confirmRestore = true }, enabled = !busy) { Text("Restore library") }
                             OutlinedButton(onClick = {
-                                plan = null; selected = emptySet()
+                                plan = null; selected = emptySet(); selectedRepositories = emptySet()
                                 work {
                                     plan = withContext(Dispatchers.IO) { api.extensionPlan(current.file,expectedSha256=current.sha256) }
                                     message = "Select compatible packages you trust. Unsupported sources are retained."
@@ -121,9 +124,30 @@ internal fun ComposeBackup(close: () -> Unit) {
                         HorizontalDivider()
                         Text("Extension recovery", style = MaterialTheme.typography.titleMedium)
                         Text("${candidates.size} compatible packages available · ${recoveryPlan.sources.count { it.state == DesktopBackupExtensions.SourceState.UNRESOLVED || it.state == DesktopBackupExtensions.SourceState.AMBIGUOUS }} unresolved sources")
+                        Text("Repositories from your backup", style = MaterialTheme.typography.titleSmall)
                         recoveryPlan.stores.take(100).forEach { store ->
-                            Text("${store.backup.name}: ${store.state.name}", style = MaterialTheme.typography.bodySmall)
+                            val record = store.backup
+                            if (store.state == DesktopBackupExtensions.StoreState.MISSING_REVIEW) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(record in selectedRepositories, { checked ->
+                                        selectedRepositories = if (checked) selectedRepositories + record else selectedRepositories - record
+                                    }, enabled = !busy)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(record.name.ifBlank { "Repository" })
+                                        Text(record.indexUrl, style = MaterialTheme.typography.bodySmall)
+                                        Text("Backup signing identity: ${record.signingKey}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            } else {
+                                Text("${record.name}: ${store.state.name}", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { confirmRepositories = true },
+                                enabled = selectedRepositories.isNotEmpty() && !busy) { Text("Restore repositories (${selectedRepositories.size})") }
+                            OutlinedButton(onClick = { confirmRefresh = true }, enabled = !busy) { Text("Refresh & find extensions") }
+                        }
+                        Text("Select repositories you trust. Changed signing identities are not replaced. Refresh contacts configured repositories; install packages separately.", style = MaterialTheme.typography.bodySmall)
                         candidates.take(100).forEach { item ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(item in selected, { checked ->
@@ -138,7 +162,7 @@ internal fun ComposeBackup(close: () -> Unit) {
                                 }
                             }
                         }
-                        Text("Only exact matches from already configured repositories are offered. Missing or changed repositories still require separate review.")
+                        Text("Only exact package/source matches from configured repositories with matching identities are offered. Some legacy catalogues lack source IDs until installed; unresolved sources remain in the library.")
                         Button(onClick = { confirmExtensions = true }, enabled = selected.isNotEmpty() && !busy) {
                             Text("Recover selected (${selected.size})")
                         }
@@ -165,11 +189,58 @@ internal fun ComposeBackup(close: () -> Unit) {
                 val state = withContext(Dispatchers.IO) {
                     api.await(api.beginRestore(current.file,recovery,current.sha256,current.validation))
                 }
-                plan = null; selected = emptySet()
+                plan = null; selected = emptySet(); selectedRepositories = emptySet()
                 message = "Server restore status: $state. Recovery backup: ${recovery.name}. Review the library before retrying; individual records may fail."
+                if (state == "SUCCESS") {
+                    try {
+                        plan = withContext(Dispatchers.IO) { api.extensionPlan(current.file, expectedSha256=current.sha256) }
+                        message = "Library restored. Review repositories and recover compatible extensions below."
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { message = "Library restore reported SUCCESS. Extension review unavailable; use Review extensions to inspect the local server." }
+                }
             }
         }) { Text("Choose recovery backup") } },
         dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancel") } })
+    if (confirmRepositories) AlertDialog(onDismissRequest = { confirmRepositories = false },
+        title = { Text("Restore selected trusted repositories?") },
+        text = { Text("Contact ${selectedRepositories.size} selected repository URLs from your backup. Verify their official identity first. The server may normalize an index URL or follow redirects. If a returned identity differs, the batch stops for review; server metadata may already have changed. No packages are installed.") },
+        confirmButton = { Button(onClick = {
+            confirmRepositories = false
+            val current = review ?: return@Button
+            val approved = selectedRepositories.toList()
+            work {
+                var completed = 0
+                try {
+                    withContext(Dispatchers.IO) {
+                        for (store in approved) {
+                            api.restoreReviewedRepository(current.file, store, current.sha256)
+                            completed++
+                        }
+                    }
+                    message = "$completed repository identities confirmed. Refresh & find extensions next."
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { message = "$completed repositories confirmed; stopped on an unconfirmed identity or connection. Inspect the repository list before retrying." }
+                finally { selectedRepositories = emptySet(); selected = emptySet(); plan = null }
+                plan = withContext(Dispatchers.IO) { api.extensionPlan(current.file, expectedSha256=current.sha256) }
+            }
+        }) { Text("Approve repositories") } },
+        dismissButton = { TextButton(onClick = { confirmRepositories = false }) { Text("Cancel") } })
+    if (confirmRefresh) AlertDialog(onDismissRequest = { confirmRefresh = false },
+        title = { Text("Refresh repositories and find compatible extensions?") },
+        text = { Text("The local server contacts all configured repositories and refreshes the catalogue. No packages are installed automatically. Review matched packages afterwards.") },
+        confirmButton = { Button(onClick = {
+            confirmRefresh = false
+            val current = review ?: return@Button
+            selected = emptySet(); selectedRepositories = emptySet(); plan = null
+            work {
+                plan = withContext(Dispatchers.IO) {
+                    api.refreshExtensionCatalogue()
+                    api.extensionPlan(current.file, expectedSha256=current.sha256)
+                }
+                message = "Catalogue refreshed. Choose the exact matching extensions you trust."
+            }
+        }) { Text("Refresh & find") } },
+        dismissButton = { TextButton(onClick = { confirmRefresh = false }) { Text("Cancel") } })
     if (confirmExtensions) AlertDialog(onDismissRequest = { confirmExtensions = false },
         title = { Text("Recover trusted extensions?") },
         text = { Text("Install ${selected.size} explicitly selected packages? Extensions execute code in the local server. Matching repository metadata is not proof of trust. Failed or changed packages will be skipped, and no automatic retries will occur.") },

@@ -1,0 +1,24 @@
+name: Nooir desktop restore source gate
+on:
+  push:
+    branches: [release-candidate/nooir-hub-consolidated-20261204]
+    paths: ['.github/workflows/nooir-desktop-restore-source-gate.yml']
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Compile actual desktop UI and run focused source gate
+        run: gradle -p desktop/compose-preview compileKotlin qaBackendIsolation --no-daemon --stacktrace

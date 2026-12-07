@@ -215,6 +215,31 @@ class DesktopBackupTransport(endpoint: String) {
         return store
     }
 
+    /**
+     * User-approved restore of an exact repository record from the reviewed backup.
+     * Do not guess URLs, replace configured signing identities, or install extensions.
+     * A remote response can already have changed server metadata; uncertain results
+     * stop the batch and require review rather than automatic retry or rollback.
+     */
+    fun restoreReviewedRepository(file:File,approved:DesktopBackupInspector.Store,expectedSha256:String):DesktopBackupExtensions.Store {
+        val summary=DesktopBackupInspector.inspect(input(file,expectedSha256).inputStream())
+        require(summary.stores.singleOrNull{it.indexUrl==approved.indexUrl}==approved &&
+            approved.reviewableHttps && approved.signingKey.isNotBlank()) { "Repository approval changed; review backup again" }
+        val existing=extensionStores().singleOrNull{it.indexUrl==approved.indexUrl}
+        if(existing!=null){
+            require(existing.signingKey==approved.signingKey && existing.legacy==approved.legacy) {
+                "Existing repository identity differs; no replacement attempted"
+            }
+            return existing
+        }
+        val added=addReviewedRepository(approved.indexUrl)
+        require(added.indexUrl==approved.indexUrl && added.signingKey==approved.signingKey &&
+            added.legacy==approved.legacy) {
+            "Repository metadata differs from backup; inspect server before installing extensions"
+        }
+        return added
+    }
+
     private fun String.endsWithAnyRepositorySuffix():Boolean =
         listOf("/repo.json","/index.min.json","/index.pb","/index.json").any{endsWith(it)}
 

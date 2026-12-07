@@ -32,7 +32,16 @@ internal static class NooirLauncher {
             path=Path.GetFullPath(path);
             if (!Path.GetFileName(path).Equals("java.exe",StringComparison.OrdinalIgnoreCase))
                 path=Path.Combine(path,"bin","java.exe");
-            if (!File.Exists(path) || Under(path,Root)) return null;
+            if (!File.Exists(path)) return null;
+            // The separately shipped backend JDK is a sibling of the actual
+            // app image, never a replacement for its embedded UI runtime.
+            string bundled=Path.Combine(Root,"backend-runtime","bin","java.exe");
+            if (Under(path,Root) && !path.Equals(bundled,StringComparison.OrdinalIgnoreCase)) return null;
+            if (path.Equals(bundled,StringComparison.OrdinalIgnoreCase)) {
+                for (var d=new DirectoryInfo(Path.GetDirectoryName(path));d!=null;d=d.Parent)
+                    if ((d.Attributes&FileAttributes.ReparsePoint)!=0) return null;
+                if(Reparse(path))return null;
+            }
             // Require a real JDK distribution root and Java 21 version. Do not execute
             // an arbitrary PATH shim or a binary from the extracted test directory.
             string home=Directory.GetParent(Path.GetDirectoryName(path)).FullName;
@@ -78,6 +87,7 @@ internal static class NooirLauncher {
     }
     static string DetectJava() {
         var candidates=new List<string>();
+        candidates.Add(Path.Combine(Root,"backend-runtime","bin","java.exe"));
         candidates.Add(Environment.GetEnvironmentVariable("JAVA_HOME"));
         candidates.AddRange(RegistryHomes());
         candidates.AddRange(KnownHomes());
