@@ -1,0 +1,96 @@
+name: Collect pinned Windows runtime source materials (review only)
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-runtime-source-materials.yml']
+permissions:
+  contents: read
+jobs:
+  source-materials:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Retrieve exact runtime source and build recipe revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p review scratch
+          for spec in 'jdk21u 8799347eca78943c35c07c3b1842df37f0467f11' 'temurin-build 8d9fd6fa96e5066571a13823b07c2934e5958d8b'; do
+            read -r name rev <<< "$spec"
+            git init -q "scratch/$name"
+            git -C "scratch/$name" fetch --depth=1 "https://github.com/adoptium/$name.git" "$rev"
+            test "$(git -C "scratch/$name" rev-parse FETCH_HEAD)" = "$rev"
+            git -C "scratch/$name" ls-tree -r -z "$rev" > "review/$name-tree.bin"
+            git -C "scratch/$name" archive --format=tar.gz --prefix="$name/" "$rev" > "review/$name-source.tar.gz"
+            printf '%s %s\n' "$name" "$rev" >> review/source-revisions.txt
+          done
+          git -C scratch/jdk21u show FETCH_HEAD:LICENSE > review/jdk21u-LICENSE.txt
+          git -C scratch/jdk21u show FETCH_HEAD:ADDITIONAL_LICENSE_INFO > review/jdk21u-ADDITIONAL_LICENSE_INFO.txt
+          git -C scratch/temurin-build show FETCH_HEAD:LICENSE > review/temurin-build-LICENSE.txt
+          test "$(git hash-object review/jdk21u-LICENSE.txt)" = 8b400c7ab81b7b18baff3f81d597f5e511883134
+          test "$(git hash-object review/jdk21u-ADDITIONAL_LICENSE_INFO.txt)" = ff700cd09f6ea0cc497f68169fd5c210bdaa7c2b
+          test "$(git hash-object review/temurin-build-LICENSE.txt)" = d5dd862b1759bce588502bc0a7d4040e5fa9154e
+      - name: Verify source archives against recorded Git tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, tarfile, hashlib, json
+          root=pathlib.Path('review')
+          report={}
+          for name in ('jdk21u','temurin-build'):
+              expected={}
+              for item in (root/f'{name}-tree.bin').read_bytes().split(b'\0'):
+                  if not item: continue
+                  meta,path=item.split(b'\t',1)
+                  mode,kind,oid=meta.split()
+                  if kind != b'blob':
+                      raise SystemExit(f'Unresolved non-blob source dependency: {path!r}')
+                  expected[path.decode()] = (mode.decode(),oid.decode())
+              seen=set()
+              with tarfile.open(root/f'{name}-source.tar.gz','r:gz') as archive:
+                  for item in archive:
+                      if item.isdir(): continue
+                      assert item.name.startswith(name+'/'),item.name
+                      path=item.name[len(name)+1:]
+                      assert path not in seen and path in expected,path
+                      mode,oid=expected[path]
+                      if item.issym():
+                          assert mode=='120000',path
+                          data=item.linkname.encode()
+                      else:
+                          assert item.isfile() and mode in ('100644','100755'),path
+                          assert bool(item.mode & 0o111)==(mode=='100755'),path
+                          data=archive.extractfile(item).read()
+                      blob=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+                      assert blob==oid,path
+                      seen.add(path)
+              assert seen==set(expected),f'{name}: omitted {len(set(expected)-seen)} paths'
+              report[name]={'verified_git_blobs':len(seen)}
+          (root/'source-tree-verification.json').write_text(json.dumps(report,indent=2))
+          print(report)
+          PY
+      - name: Collect pinned framework notice and exact API signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=34a1b9c951c38537ab96b69bc308f6e0884823f5
+          curl --fail --location --retry 3 "https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/$rev/NOTICE" -o review/AOSP-framework-NOTICE.txt
+          test "$(git hash-object review/AOSP-framework-NOTICE.txt)" = 4e699635e0418df49ba5b11631d001ad6a641ca6
+          curl --fail --location --retry 3 "https://android.googlesource.com/platform/frameworks/base/+/$rev/api/current.txt?format=TEXT" | base64 -d > review/AOSP-current-api.txt
+          printf '%s  %s\n' 6d47e06890825e07701ab909a2d0d0dd9ce70e2110358b1df353379aa2c38418 review/AOSP-current-api.txt | sha256sum -c -
+          printf '%s\n' "AOSP frameworks/base $rev" >> review/source-revisions.txt
+          cat > review/REVIEW-ONLY.txt <<'EOF'
+          Source materials for prior Temurin 21.0.13.1+2 runtime provenance and source-generated Android declarations review.
+          No Windows executable, JDK binary, SDK binary, backend binary or APK is included.
+          These pinned sources must still be matched to the final runtime and package. Generated declaration attribution, third-party native/shaded dependencies, complete corresponding source and durable recipient access remain separate review gates.
+          This artifact is not legal clearance or permission to redistribute a final binary.
+          EOF
+          (cd review && sha256sum -- * > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pinned-runtime-source-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 30
