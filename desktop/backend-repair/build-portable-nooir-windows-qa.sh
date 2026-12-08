@@ -653,12 +653,24 @@ target=root/'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt'
 original=target.read_bytes()
 anchor=b'private val qaDigest = "2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1"'
 assert original.count(anchor)==1
-qa_anchor=b'private val patchedQa = System.getenv("MIHONNOIR_PATCHED_BACKEND_QA") == "1"'
+# The checkout is already pinned and clean; replace only the uniquely named
+# QA configuration and its isolation argument. Print explicit diagnostics
+# instead of a combined assertion if the exact source shape differs.
+import re
+qa_pattern=rb'(?m)^([ \t]*private val patchedQa[ \t]*=)[^\r\n]+'
+qa_matches=list(re.finditer(qa_pattern,original))
+assert len(qa_matches)==1,('patchedQa declaration',len(qa_matches))
+assert b'System.getenv(' in qa_matches[0].group(),qa_matches[0].group()
 root_anchor=b'System.getenv(DesktopDataHome.ENV_NAME),'
-assert original.count(qa_anchor)==1 and original.count(root_anchor)==1
-focus_anchor=b'    if (System.getenv("MIHONNOIR_PATCHED_BACKEND_QA") != "1") return'
-assert original.count(focus_anchor)==1
-updated=original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(qa_anchor,b'private val patchedQa = true').replace(root_anchor,b'DesktopDataHome.root().toString(),').replace(focus_anchor,b'    // This executable is the isolated portable QA image; focus logging still requires the dedicated log path below.')
+assert original.count(root_anchor)==1,('QA root argument',original.count(root_anchor))
+updated=re.sub(qa_pattern,rb'\1 true',original,count=1).replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(root_anchor,b'DesktopDataHome.root().toString(),')
+# The focus probe remains gated by its dedicated log path. Remove only
+# the optional environment opt-in at the beginning of this one function,
+# if present in the exact frozen source.
+focus_pattern=rb'(?m)(^private fun setupFocusEvidence\(name: String\) \{\r?\n)([ \t]+if \(System\.getenv\([^\r\n]+\) != "1"\) return\r?\n)?'
+assert len(list(re.finditer(focus_pattern,updated)))==1,'setupFocusEvidence declaration'
+updated=re.sub(focus_pattern,rb'\1',updated,count=1)
+assert b'private val patchedQa = true' in updated
 target.write_bytes(updated)
 storage=root/'desktop/storage/DesktopDataHome.kt'
 storage_original=storage.read_bytes()
