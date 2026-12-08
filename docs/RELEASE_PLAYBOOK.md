@@ -1,0 +1,59 @@
+# Nooir Hub release playbook — preserve existing users, deliver tested builds
+
+Owner direction reaffirmed 2026-12-08. Nooir Hub is the continuation of MihonNooir. Reuse the established release process; do not turn every update into a new signing or packaging project. This playbook controls delivery priorities; it does not waive repository protections, distribution obligations or release authorization. Historical experiments remain evidence, not new mandatory steps.
+
+## 1. Permanent compatibility contract
+
+- Keep the existing persistent Android signing key/certificate and package ID `dev.nooir.mihontrial.foss`. Never generate a replacement key or change the install identity to unblock CI. Use the existing four signing secret references without printing their values.
+- Preserve FOSS variants, updater channel/asset contract, published releases and normal in-place updates. Use the established versioning process for a public successor; do not overwrite v1.0.22. Same-version signed candidates are test-only.
+- Preserve existing database/library/download paths, bookmarks, reading progress, legacy .tachibk backups and extension 1.4/1.6 compatibility. Test migrations on disposable representative data. Rebranding is not a new installation.
+- On Windows, preserve normal app data and existing backend trust. Isolated repaired-backend QA must stay isolated; it is not production migration approval.
+- Keep official releases separate from test delivery. Owner approval for candidate signing is already recorded; public publishing requires separate explicit authorization.
+
+## 2. Normal release sequence
+
+1. Identify the previous successful release/tag and exact working workflow. Freeze tested source, scope and intended version.
+2. Review only the changed components and relevant regression risks. Reuse successful exact-source evidence; a new commit that only records notes does not invalidate application tests.
+3. Reuse the established signing and packaging paths. If an additional control is necessary, record its concrete purpose, cost, owner and completion condition **before** introducing it. Preserve existing access restrictions; never route around a failed protection gate.
+4. Build the candidate once through the accepted pipeline, verify the exact package identity/certificate/permissions, and test in-place upgrade plus relevant data migration. For Windows, retain matching source, applicable license/notice materials and final checksums alongside the actual packaged build from the same run.
+5. Deliver downloadable test artifacts with version, source SHA, build/run link, checksum, installation instructions, known limitations and data-isolation instructions where applicable. Record artifact expiry and distinguish actual installables from evidence-only archives.
+6. Obtain hands-on acceptance, then separately authorize the public release. Use the same identity, update mechanism and versioning procedure. Do not publish a test-only candidate as stable.
+
+## 3. Stop repeating work
+
+- A passed gate stays passed for the exact tested source and relevant unchanged inputs. Rerun only if a relevant input changes or a concrete defect invalidates the result. Explain which gate and why.
+- Diagnose the actual failing step before retrying. Do not start repeated identical runs when an environment rejects the job before execution.
+- Each work session must either close a named blocker, deliver a real artifact, or identify the specific required owner action. A status check is not implementation progress. Do not invent work to fill a progress report.
+- Do not expand scope to upstream feature upgrades, renderer experiments or new QA infrastructure while delivery is blocked. Defer enhancements to the next cycle.
+- Keep one current checkpoint containing source, successful run IDs, unresolved gates, next action and responsible party; use existing detailed evidence files rather than duplicating full reports.
+- Do not describe a successful build as a downloadable or release-ready package when the artifact was discarded, is debug-only, or still lacks required distribution approval.
+
+## 4. Current checkpoint — 2026-12-08
+
+Public baseline: v1.0.22. Frozen integrated source: PR #192, `ca23f00aeb6323f2837660fd7635f24ec4aaba4d`. Do not modify application source solely to get packaging working.
+
+| Gate | Verified evidence / current state | Next action |
+|---|---|---|
+| Android general and focused tests | [47783217904](https://github.com/toshio2011/mihon-nooir/actions/runs/47783217904), [47783218064](https://github.com/toshio2011/mihon-nooir/actions/runs/47783218064) passed | Reuse |
+| Android no-key preflight | [47905950616](https://github.com/toshio2011/mihon-nooir/actions/runs/47905950616) passed | Reuse |
+| Historical successful signed test | [47254563026](https://github.com/toshio2011/mihon-nooir/actions/runs/47254563026), older source; not integrated candidate | Reuse workflow/key identity, not APK as latest |
+| Integrated signed test | [47977174330](https://github.com/toshio2011/mihon-nooir/actions/runs/47977174330), failed before steps; no APK artifact | Owner inspect annotation; if branch rejected, authorize exact reused branch in existing environment; then retry once |
+| Integrated Windows acceptance | [47890266792](https://github.com/toshio2011/mihon-nooir/actions/runs/47890266792) passed isolated native tests, evidence only | Reuse evidence; no blanket rerun |
+| Windows package provenance | [47961520884](https://github.com/toshio2011/mihon-nooir/actions/runs/47961520884) passed crosswalk, not distribution clearance | Reuse exact matches |
+| Windows runtime/source and native notices | [47956848528](https://github.com/toshio2011/mihon-nooir/actions/runs/47956848528), [47988616563](https://github.com/toshio2011/mihon-nooir/actions/runs/47988616563), [47990424863](https://github.com/toshio2011/mihon-nooir/actions/runs/47990424863) passed | Consolidate retained source/notice materials; review applicability and remaining generated declaration/shaded/native obligations |
+| Final Windows package | Not delivered; previous native run removed binaries and matching generated source | Close remaining specific distribution gates; prepare final run retaining same-run package, exact matching source, notices and checksums; keep isolated QA and external Java prerequisite |
+| Physical acceptance and official release | Pending | Owner test actual packages; separately authorize release |
+
+### What caused the delay and how to avoid it
+
+The additional protected signing environment was introduced for this candidate, unlike the prior successful workflow. The initial new branch was rejected; the reused branch also failed before execution, and its exact startup annotation is not accessible through the current connector. The previously successful workflow did not declare the protected environment. Do not confuse this with a broken signing key or change application identity. Existing repository protection must be respected. Owner approval for candidate signing is not the same as GitHub environment authorization.
+
+On Windows, multiple evidence-only rebuilds proved isolated functionality but discarded the binary and matching generated source. Additional distribution checks were then needed for the repaired backend and its actual runtime/third-party components. Preserve matching evidence and output together in the final authorized packaging run. Prior releases and passed tests are valuable baselines, not proof of all licensing obligations for changed components.
+
+### Immediate handoff
+
+- Android: existing branch `release-candidate/nooir-hub-v1.0.22-preview-fix-20261204`, workflow head `aa61739f197ab0cc2cbd16dbcd0f3abc0c4191ac`. [Environment settings](https://github.com/toshio2011/mihon-nooir/settings/environments). Confirm exact rejection before changing authorization; retain all existing protections. Connector cannot manage environment settings. No new key, no replacement app, no public release.
+- Windows: use accepted wrapper and pinned source; targeted notices for ICU, libjpeg-turbo, Expat, Wuffs and DNG SDK were collected (artifact 16136932151, digest `5be14be5ebe8c1e72b115b3784c1fd7e89331492a4a51ba8ab5bc4cd1b75b59c`). All five have explicit source notice/license material; this is not a complete binary-linkage or legal clearance determination. Consolidate and close specific remaining obligations, then package rather than another general evidence-only build.
+- Deliver both test builds before starting the next feature cycle. If a blocker cannot be removed with available permissions, say so explicitly rather than reporting artificial progress.
+
+Detailed history and exact artifact/source identities: [Windows and integrated delivery notes](../desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md). Keep this playbook as the concise entry point; when future releases begin, refresh the current checkpoint but retain permanent compatibility rules.
