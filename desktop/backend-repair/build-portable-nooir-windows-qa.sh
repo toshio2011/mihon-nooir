@@ -656,7 +656,9 @@ assert original.count(anchor)==1
 qa_anchor=b'private val patchedQa = System.getenv("MIHONNOIR_PATCHED_BACKEND_QA") == "1"'
 root_anchor=b'System.getenv(DesktopDataHome.ENV_NAME),'
 assert original.count(qa_anchor)==1 and original.count(root_anchor)==1
-updated=original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(qa_anchor,b'private val patchedQa = true').replace(root_anchor,b'DesktopDataHome.root().toString(),')
+focus_anchor=b'    if (System.getenv("MIHONNOIR_PATCHED_BACKEND_QA") != "1") return'
+assert original.count(focus_anchor)==1
+updated=original.replace(anchor,b'private val qaDigest = "'+digest.encode()+b'"').replace(qa_anchor,b'private val patchedQa = true').replace(root_anchor,b'DesktopDataHome.root().toString(),').replace(focus_anchor,b'    // This executable is the isolated portable QA image; focus logging still requires the dedicated log path below.')
 target.write_bytes(updated)
 storage=root/'desktop/storage/DesktopDataHome.kt'
 storage_original=storage.read_bytes()
@@ -715,6 +717,46 @@ pathlib.Path('evidence/portable-qa-source.patch').write_bytes(subprocess.check_o
 pathlib.Path('evidence/rebranded-qa-backend-pin.json').write_text(json.dumps(dict(rebrand_source='ca23f00aeb6323f2837660fd7635f24ec4aaba4d',backend_sha256=digest,changed_files=sorted(changed),production_trust_changed=False,portable_qa=True),indent=2))
 PY
 gradle -p rebrand/desktop/compose-preview createDistributable --no-daemon --stacktrace
+# Report actual resolved artifacts for the two build classpaths. This captures
+# transitive and local dependencies, not merely directly declared versions.
+cat > dependency-inventory.init.gradle <<'NOOIR_GRADLE'
+allprojects { p ->
+    p.tasks.register('nooirResolvedRuntimeInventory') {
+        doLast {
+            def cfg = p.configurations.findByName('runtimeClasspath')
+            if (cfg == null || !cfg.canBeResolved) throw new GradleException("No runtimeClasspath for " + p.path)
+            def sha = { File f ->
+                def md = java.security.MessageDigest.getInstance('SHA-256')
+                f.withInputStream { stream ->
+                    byte[] b = new byte[65536]
+                    int n
+                    while ((n = stream.read(b)) != -1) md.update(b,0,n)
+                }
+                md.digest().encodeHex().toString()
+            }
+            def artifacts = cfg.incoming.artifacts.artifacts
+            def result = artifacts.collect { a ->
+                def f = a.file
+                if (!f.isFile()) throw new GradleException("Non-file runtime artifact " + f.name)
+                def id = a.id.componentIdentifier
+                def record = [component:id.displayName, filename:f.name, sha256:sha(f), bytes:f.length()]
+                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                    record.group=id.group
+                    record.module=id.module
+                    record.version=id.version
+                }
+                record
+            }.sort { a,b -> (a.component <=> b.component) ?: (a.filename <=> b.filename) }
+            def output = new File(System.getProperty('nooir.inventory.output'))
+            output.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(result))
+            println("Resolved " + result.size() + " runtime artifacts for " + p.path)
+        }
+    }
+}
+NOOIR_GRADLE
+init="$(cygpath -w "$(pwd)/dependency-inventory.init.gradle")"
+gradle -p rebrand/desktop/compose-preview -I "$init" "-Dnooir.inventory.output=$(cygpath -w "$(pwd)/evidence/desktop-resolved-runtime.json")" nooirResolvedRuntimeInventory --no-daemon
+(cd upstream && ./gradlew -I "$init" "-Dnooir.inventory.output=$(cygpath -w "$(pwd)/../evidence/backend-resolved-runtime.json")" :server:nooirResolvedRuntimeInventory --no-daemon)
 )
 
 cat > local-stage-and-test.ps1 <<'NOOIR_STAGE_PS'
@@ -834,8 +876,8 @@ $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
 @{"archiveSha256"=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant();"files"=$staged.Count;"backendSha256"=$expected;"distributable"=$false} | ConvertTo-Json | Set-Content -LiteralPath "$proof/rebranded-archive.json"
 Push-Location rebrand
 try {
-  # No executable or candidate ZIP survives artifact upload. The remaining
-  # test runs from this extracted image, not the staging directory.
+  # Test the extracted exact image, not the staging directory. Public
+  # artifact upload is a separate gate in the delivery workflow.
   if (!(Test-Path -LiteralPath "$image/backend-java/bin/java.exe")) { throw 'Bundled backend JDK missing' }
   $oldJavaHome = $env:JAVA_HOME
   $oldPath = $env:Path
@@ -852,7 +894,7 @@ try {
   if (!(Test-Path -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa'))) { throw 'Direct EXE did not create isolated test root' }
   $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
   New-Item -ItemType Directory -Path $cache -Force | Out-Null
-  'NOOIR_ISOLATED_BACKEND_QA_V1' | Set-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa')
+  if ((Get-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa') -Raw).Trim() -cne 'NOOIR_ISOLATED_BACKEND_QA_V1') { throw 'Direct EXE created incorrect isolation marker' }
   $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
   'existing cache must remain untouched' | Set-Content -LiteralPath $marker
   $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
