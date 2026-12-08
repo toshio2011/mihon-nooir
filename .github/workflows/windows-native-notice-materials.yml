@@ -1,0 +1,64 @@
+name: Collect exact Windows native publisher notices (review only)
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-native-notice-materials.yml']
+permissions:
+  contents: read
+jobs:
+  native-notices:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Obtain pinned Skia publisher release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p scratch review
+          tag=m132-a00c390e98-1
+          asset=Skia-$tag-windows-Release-x64.zip
+          gh release view "$tag" --repo JetBrains/skia-pack --json tagName,assets,url > review/publisher-release.json
+          gh release download "$tag" --repo JetBrains/skia-pack --pattern "$asset" --dir scratch
+          sha256sum "scratch/$asset" > review/publisher-asset-sha256.txt
+      - name: Verify ICU bytes and retain exact publisher notices only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re,zipfile
+          root=pathlib.Path('review')
+          archive=next(pathlib.Path('scratch').glob('*.zip'))
+          report=[]
+          with zipfile.ZipFile(archive) as z:
+              names=[i.filename for i in z.infolist() if not i.is_dir()]
+              assert len(names)==len(set(names))
+              icu=[n for n in names if pathlib.PurePosixPath(n).name=='icudtl.dat']
+              assert len(icu)==1,icu
+              digest=hashlib.sha256(z.read(icu[0])).hexdigest()
+              assert digest=='9ae98c06cbb0ea43c5cd6b5725310c008c65e46072421a1118cb88e1de9a8b92',digest
+              for n in names:
+                  base=pathlib.PurePosixPath(n).name.upper()
+                  if not re.match(r'^(LICENSE|LICENCE|NOTICE|COPYING|COPYRIGHT|PATENTS|FTL|GPLV2)(?:[._ -]|$)',base):
+                      continue
+                  info=z.getinfo(n)
+                  assert info.file_size<=2*1024*1024,n
+                  raw=z.read(info)
+                  sha=hashlib.sha256(raw).hexdigest()
+                  out=root/'notices'/f'{sha}.txt'
+                  out.parent.mkdir(exist_ok=True)
+                  out.write_bytes(raw)
+                  report.append(dict(member=n,sha256=sha,bytes=len(raw)))
+              assert report,'Publisher asset contained no notices'
+              (root/'native-notice-inventory.json').write_text(json.dumps(dict(asset=archive.name,icu_member=icu[0],icu_sha256=digest,notices=report,limitations=['Exact ICU bytes match integrated Skiko native evidence.','Publisher asset notices alone are not a complete inventory of linked DLL components.','No native binary or static library retained.']),indent=2))
+              print(f'PASS: ICU data matches tested package; collected {len(report)} exact publisher notice entries')
+          PY
+          (cd review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-publisher-notice-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 30
