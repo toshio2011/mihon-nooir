@@ -14,15 +14,14 @@ The screenshot ZIP contains the real application captures referenced beside each
 
 The repaired-backend development candidate has passed native Windows synthetic tests for launch, setup, chapter/bookmark/page persistence across restart and normal shutdown. The final downloadable test package is not available yet. The public v1.0.22 preview linked above is unchanged.
 
-Once an authorized isolated test package is delivered:
+The required owner test delivery is a single self-contained portable ZIP. Once a compliant package is available:
 
-1. Extract it into a **new, dedicated folder**. Keep your normal installation and original backups.
-2. Install a trusted Java 21 JDK separately and set `JAVA_HOME` to its installation directory. The test backend uses this external Java installation; the desktop app retains its own runtime.
-3. Close your own existing local backend/application before testing. Port 4567 must be free; never terminate unrelated processes.
-4. Open `Start-Nooir-Hub-Isolated-QA.ps1` with PowerShell 7 from the delivery directory. The launcher sets a dedicated marked `isolated-test-data` folder and the QA-only backend settings. Do not launch the EXE directly for this isolated test or point it at your normal library.
-5. Test with a disposable library/backup copy: setup, browse and read, save reading position, close normally, reopen, and verify the saved state. Also test backup interchange, extensions, conversion and transfers with material you are entitled to use.
+1. Extract the ZIP into a new, dedicated folder. Keep your normal installation and original backups.
+2. Close your own running desktop application/reading service if necessary.
+3. Double-click the included EXE. The test build must automatically use a separate test data directory and include its required runtimes and repaired reading service. No PowerShell, separate Java installation, environment variables or additional prerequisite downloads.
+4. Test with a disposable backup copy: browse, read, save progress, close normally and reopen. Verify reading progress, extensions, backup interchange, conversion and transfers.
 
-Keep the provided matching source, notices and checksums with the test build. This procedure is not a production migration or updater instruction. Final package distribution review and physical acceptance are still pending. [Engineering delivery notes](../desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md).
+These are delivery requirements, not a claim that the final test EXE is already available. The external-Java developer wrapper and UI-only bootstrap are not supported owner test downloads. Final package distribution review, automatic isolation, self-contained launch verification and physical acceptance remain pending. [Engineering delivery notes](../desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md).
 
 ## 1. Download and launch
 
