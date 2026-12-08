@@ -25,6 +25,13 @@ Raspberry pink (#E83B83), deep plum (#811344), blush (#FFF0F6), rounded NH monog
 - [ ] Verify desktop portable updater, launcher/install identity, existing data root and synthetic library/backend migration; keep rollback possible.
 - [ ] Update user guides/screenshots and publish rebrand note only once test gates and distribution review pass. Do not bump or release from this documentation-only checkpoint.
 
+### Verified checkpoint — 8 December 2026
+
+- Android signed test candidate `ca23f00`: all five variants passed package/version, official signer and permission verification; Android 16 in-place upgrade retained UID 10216. [Signed run](https://github.com/toshio2011/mihon-nooir/actions/runs/47977174330). This does not close the full authorities/component or real-library migration checklist above.
+- Owner testing: online reading works with a functioning source; MangaK HTTP 502 was also observed outside the app. Marking previous chapters as read restored expected next-unread Resume behavior. No reader changes were needed for those observations.
+- Windows isolated native package acceptance passed with synthetic persistence and normal shutdown. [Native verification](https://github.com/toshio2011/mihon-nooir/actions/runs/47890266792). Final distributable package, physical desktop acceptance and remaining updater/rebrand checks are open.
+- Keep historical screenshots labeled; new captures may be added after the text guide pass. Do not advertise the development candidate as a public release. [Current release playbook](RELEASE_PLAYBOOK.md).
+
 ## Draft release note (publish only after verification)
 
 ### Nooir Hub — formerly MihonNooir
