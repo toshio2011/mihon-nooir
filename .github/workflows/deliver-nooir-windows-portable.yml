@@ -97,6 +97,17 @@ jobs:
           for id in 16092500095 15445081508 15560562217; do
             test "$(gh api repos/toshio2011/mihon-nooir/actions/artifacts/$id --jq .expired)" = false
           done
+      - name: Stage pinned WebView before building portable package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16182342918/zip > cef-reviewed.zip
+          printf '%s  %s\n' 4fac41a8b668339ffdc19701fe4ebd1aeac1df318aad1e14af4d367515719763 cef-reviewed.zip | sha256sum --strict -c -
+          curl --fail --location --retry 3 --max-time 300 'https://cache-redirector.jetbrains.com/intellij-jbr/jbr_jcef-25.0.4-windows-x64-b508.27.tar.gz' -o cef-runtime.tar.gz
+          python desktop/backend-repair/stage-portable-cef.py cef-reviewed.zip cef-runtime.tar.gz cef-staged cef-source-notices
+          rm cef-runtime.tar.gz
       - name: Build actual portable image and exercise direct EXE and native restart
         shell: bash
         env:
@@ -105,7 +116,11 @@ jobs:
           set -euo pipefail
           dest="$(cygpath -u "$RUNNER_TEMP")/np-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           printf '%s\n' "$(cygpath -w "$dest")" > portable-build-root.txt
+          export NOOIR_CEF_STAGE_DIR="$(cygpath -w "$(pwd)/cef-staged")"
           bash desktop/backend-repair/build-portable-nooir-windows-qa.sh "$dest"
+          grep -F 'PASS: bundled WebView seeded byte-for-byte; no CEF download or reported initialization failure' "$dest/evidence/portable-cef-result.txt"
+          test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/webview-runtime/libcef.dll"
+          test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/webview-runtime/jcef.dll"
           grep -F 'PASS: direct EXE creates isolated data and uses bundled Java; no external setup' "$dest/evidence/portable-java-result.txt"
           test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe"
           test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/backend-java/bin/java.exe"
@@ -126,7 +141,9 @@ jobs:
           cp -R "$dest/evidence/exact-package-legal-text" "$out/"
           cp "$dest/evidence/exact-package-distribution-inventory.json" "$dest/evidence/portable-qa-source.patch" "$dest/evidence/rebranded-package-tree-sha256.txt" "$dest/evidence/portable-java-runtime.json" "$dest/evidence/portable-java-result.txt" "$dest/evidence/persistence-seed-proof.txt" "$dest/evidence/persistence-restart-proof.txt" "$dest/evidence/graceful-result.txt" "$dest/evidence/rebranded-qa-backend-pin.json" "$out/"
           git -C "$dest/rebrand" archive --format=tar.gz --prefix=Nooir-Hub-source/ ca23f00aeb6323f2837660fd7635f24ec4aaba4d > "$out/Nooir-Hub-source.tar.gz"
-          cp desktop/backend-repair/build-portable-nooir-windows-qa.sh "$out/"
+          cp desktop/backend-repair/build-portable-nooir-windows-qa.sh desktop/backend-repair/stage-portable-cef.py "$out/"
+          cp "$dest/evidence/portable-cef-result.txt" "$out/"
+          cp -R cef-source-notices "$out/"
           cp "$dest/evidence/desktop-resolved-runtime.json" "$dest/evidence/backend-resolved-runtime.json" "$out/"
           if [ -f desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json ]; then
             cp desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json "$out/"
@@ -170,6 +187,16 @@ jobs:
               records=json.loads((root/(scope+'-resolved-runtime.json')).read_text())
               assert records and all(r['sha256'] and r['component'] and r['filename'] for r in records)
               print(scope, 'resolved runtime artifacts',len(records))
+          # Match the actual packaged Chromium files to the verified publisher
+          # inventory as well as retaining the original legal materials.
+          cef=json.loads((root/'cef-source-notices/installed-layout.json').read_text())
+          package=root.parent/'Nooir-Hub-Windows-Isolated-QA/webview-runtime'
+          actual={p.relative_to(package).as_posix() for p in package.rglob('*') if p.is_file()}
+          assert actual==set(cef['entries']),('CEF package tree differs',actual^set(cef['entries']))
+          for name,rec in cef['entries'].items():
+              with (package/name).open('rb') as f:
+                  assert hashlib.file_digest(f,'sha256').hexdigest()==rec['sha256'],name
+          print('PASS: all bundled WebView files match publisher archive')
           # The exact final package and source can now be reviewed. Tests
           # and collected license text alone do not establish compliance.
           PY
@@ -194,7 +221,9 @@ jobs:
               assert review['precollected_materials_sha256']=='9fd9ceae623405c0ec30d85f68f37d99d569cca19ded63446ee52bfda4904104'
               assert review['runtime_version']=='21.0.13.1+2'
               assert review['reviewer'].strip()
-              for component in ('modified_backend','generated_declarations','shaded_dependencies','native_dependencies','bundled_jdk','durable_corresponding_source'):
+              assert review['cef_stage_recipe_git_blob']==subprocess.check_output(['git','hash-object',str(root/'stage-portable-cef.py')],text=True).strip()
+              assert review['cef_review_materials_sha256']=='4fac41a8b668339ffdc19701fe4ebd1aeac1df318aad1e14af4d367515719763'
+              for component in ('modified_backend','generated_declarations','shaded_dependencies','native_dependencies','bundled_jdk','bundled_cef_jbr_chromium','durable_corresponding_source'):
                   decision=review['decisions'][component]
                   assert decision['resolved'] is True and decision['basis'].strip(),component
               # Reject approval that does not cover the exact resolved dependency identities.
