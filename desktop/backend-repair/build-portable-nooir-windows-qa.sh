@@ -16,6 +16,10 @@ if [[ $# != 1 ]]; then echo 'Usage: bash build-local-nooir-windows.sh NEW_EMPTY_
 for tool in git gh python java javac gradle pwsh curl sha256sum base64; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
 python -c 'import sys; assert sys.version_info[:2]==(3,12) and not sys.flags.optimize'
 test -n "$JAVA_HOME"
+test -n "${NOOIR_CEF_STAGE_DIR:-}"
+test -d "$NOOIR_CEF_STAGE_DIR"
+NOOIR_CEF_STAGE_DIR="$(cd "$NOOIR_CEF_STAGE_DIR" && pwd -W)"
+export NOOIR_CEF_STAGE_DIR
 javac -version 2>&1 | grep -E '^javac 21([.]|$)'
 gradle --version | grep -F 'Gradle 8.12.1'
 if [[ -n "${NOOIR_QA_ARCHIVE_DIR:-}" ]]; then
@@ -717,6 +721,39 @@ new=b'''    // Compiled only into the isolated portable QA image. The normal bui
                 require(!java.nio.file.Files.isSymbolicLink(p) && p.toRealPath().startsWith(data)) { "Isolated data contains an external link" }
             }
         }
+        // Seed the upstream WebView location from the verified bundled
+        // publisher image, before any managed backend can start. Never
+        // replace an existing runtime or touch the normal data directory.
+        val bundled = image.resolve("webview-runtime")
+        val release = bundled.resolve("release")
+        val expected = "JCEF_VERSION_DETAILED=144.0.15-g72717cf-chromium-144.0.7559.172-api-1.21-262-b52"
+        require(java.nio.file.Files.isRegularFile(release) &&
+            release.toRealPath().startsWith(image) &&
+            java.nio.file.Files.readAllLines(release).any { it == expected }) { "Bundled WebView version mismatch" }
+        val cef = data.resolve("managed-suwayomi/bin/kcef")
+        if (!java.nio.file.Files.exists(cef, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            java.nio.file.Files.createDirectories(cef.parent)
+            require(cef.parent.toRealPath().startsWith(data)) { "Unsafe WebView install directory" }
+            val staging = java.nio.file.Files.createTempDirectory(cef.parent, "nooir-cef-")
+            java.nio.file.Files.walk(bundled).use { paths ->
+                paths.forEach { p ->
+                    require(!java.nio.file.Files.isSymbolicLink(p) && p.toRealPath().startsWith(image)) { "Unsafe bundled WebView path" }
+                    val to = staging.resolve(bundled.relativize(p))
+                    if (java.nio.file.Files.isDirectory(p)) java.nio.file.Files.createDirectories(to)
+                    else {
+                        require(java.nio.file.Files.isRegularFile(p)) { "Invalid WebView file" }
+                        java.nio.file.Files.copy(p, to)
+                    }
+                }
+            }
+            java.nio.file.Files.move(staging, cef, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }
+        require(cef.toRealPath().startsWith(data) &&
+            java.nio.file.Files.isRegularFile(cef.resolve("libcef.dll")) &&
+            java.nio.file.Files.isRegularFile(cef.resolve("jcef.dll")) &&
+            java.nio.file.Files.readAllLines(cef.resolve("release")).any { it == expected }) {
+            "Isolated WebView installation is missing or differs from the bundled version"
+        }
         data
     }
 
@@ -790,6 +827,9 @@ if (!(Test-Path "$image/backend-java/legal")) { throw 'Bundled Java legal materi
 @{javaSha256=(Get-FileHash -LiteralPath $bundledJava -Algorithm SHA256).Hash.ToLowerInvariant();version=$javaVersion;bundledBackendJdk=$true} | ConvertTo-Json | Set-Content -LiteralPath "$proof/portable-java-runtime.json"
 New-Item -ItemType Directory -Path "$image/backend-repair" | Out-Null
 Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+if (Test-Path -LiteralPath "$image/webview-runtime") { throw 'Unexpected preexisting WebView runtime' }
+Copy-Item -LiteralPath $env:NOOIR_CEF_STAGE_DIR -Destination "$image/webview-runtime" -Recurse
+if (!(Test-Path -LiteralPath "$image/webview-runtime/libcef.dll")) { throw 'Missing bundled Chromium' }
 Copy-Item -LiteralPath "$proof/server-build-provenance.json","$proof/generated-backend-runtime.json" -Destination "$image/backend-repair"
 function Get-TreeIdentity([string]$RootPath) {
   $absolute = (Resolve-Path -LiteralPath $RootPath).Path
@@ -904,6 +944,9 @@ try {
   Remove-Item Env:MIHONNOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
   & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle 'Nooir Hub · 1.0.22-preview · Compose experiment'
   if (!(Test-Path -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa'))) { throw 'Direct EXE did not create isolated test root' }
+  $cef = Join-Path $qa 'managed-suwayomi/bin/kcef'
+  if (!(Test-Path -LiteralPath (Join-Path $cef 'libcef.dll'))) { throw 'Direct EXE did not seed bundled WebView' }
+  if (Compare-Object -ReferenceObject @(Get-TreeIdentity "$image/webview-runtime") -DifferenceObject @(Get-TreeIdentity $cef) -CaseSensitive) { throw 'Seeded WebView differs from package' }
   $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
   New-Item -ItemType Directory -Path $cache -Force | Out-Null
   if ((Get-Content -LiteralPath (Join-Path $qa '.nooir-isolated-backend-qa') -Raw).Trim() -cne 'NOOIR_ISOLATED_BACKEND_QA_V1') { throw 'Direct EXE created incorrect isolation marker' }
@@ -938,6 +981,10 @@ try {
     if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Patched cache changed' }
     $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
     if (!(Test-Path -LiteralPath $serverLog)) { throw 'Missing owned backend log' }
+    if (Select-String -LiteralPath $serverLog -SimpleMatch 'Downloading CEF from Github','Failed to set up CEF') { throw 'Bundled WebView attempted a download or initialization failed' }
+    $installedRelease = Join-Path $qa 'managed-suwayomi/bin/kcef/release'
+    if ((Get-FileHash -LiteralPath $installedRelease -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath "$image/webview-runtime/release" -Algorithm SHA256).Hash) { throw 'Bundled WebView release changed' }
+    'PASS: bundled WebView seeded byte-for-byte; no CEF download or reported initialization failure during native setup/restart' | Set-Content -LiteralPath "$proof/portable-cef-result.txt"
     $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
     $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
     if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two actual graceful child exits, got $normalExits exits and $parentRequests requests" }
@@ -1095,7 +1142,7 @@ INTERNAL QA BUILD — distribution review still required.
 Extract the complete package into a new dedicated folder.
 Double-click MihonNooir-Compose-Preview.exe. No separate Java,
 PowerShell, or prerequisite download. The repaired service and Java
-runtime are bundled, and the EXE automatically uses isolated-test-data.
+runtime and WebView are bundled, and the EXE automatically uses isolated-test-data.
 Do not copy test data over your ordinary library.
 NOOIR_PORTABLE_README
 
