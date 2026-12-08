@@ -1,0 +1,79 @@
+name: Consolidate Windows delivery source and notice materials
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-delivery-materials.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  consolidate:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact previously accepted inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p inputs delivery-materials
+          for spec in 'historical 15746508472 30212001341eaeb07f485d077edc448dfac899700b82e19f64d326f4e3f90126' 'crosswalk 16122319993 631e515ff3c3fcaac644897acd4200cf8ba1bdb35d3f729c6bb5c239650c88a6' 'runtime 16121162103 dffd0a483093eb1f859aa63dfd2805a907ed3338be5b79015efd9f32d4d54055' 'native-publisher 16135242772 4c84a75848c67c673fe0b1383c9127ed40c6779ddf97ee5b8293741e820e2da9' 'native-source 16136932151 5be14be5ebe8c1e72b115b3784c1fd7e89331492a4a51ba8ab5bc4cd1b75b59c'; do
+            read -r name id sha <<< "$spec"
+            gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$id/zip" > "inputs/$name.zip"
+            printf '%s  %s\n' "$sha" "inputs/$name.zip" | sha256sum --strict -c -
+            printf '%s %s %s\n' "$name" "$id" "$sha" >> delivery-materials/INPUT-ARTIFACTS.txt
+          done
+      - name: Consolidate actual verified source archives and applicable notice inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,stat,zipfile,shutil
+          root=pathlib.Path('delivery-materials')
+          def read_one(z,name):
+              hits=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+              assert len(hits)==1,(name,hits)
+              return z.read(hits[0])
+          with zipfile.ZipFile('inputs/crosswalk.zip') as c,zipfile.ZipFile('inputs/historical.zip') as h:
+              report=json.loads(read_one(c,'package-provenance-crosswalk.json'))
+              assert len(report['identical_jars'])==44
+              assert len(report['reusable_notice_records'])==249
+              dest=root/'matching-historical-notices'
+              dest.mkdir()
+              for n in report['reusable_notice_records']:
+                  raw=read_one(h,n['sha256']+'.txt')
+                  assert len(raw)==n['bytes'] and hashlib.sha256(raw).hexdigest()==n['sha256']
+                  (dest/(n['sha256']+'.txt')).write_bytes(raw)
+              (root/'matching-notice-records.json').write_text(json.dumps(report['reusable_notice_records'],indent=2))
+              (root/'package-provenance-crosswalk.json').write_text(json.dumps(report,indent=2))
+          for name in ('runtime','native-publisher','native-source'):
+              dest=root/name
+              dest.mkdir()
+              with zipfile.ZipFile('inputs/'+name+'.zip') as z:
+                  assert len(z.namelist())==len(set(z.namelist()))
+                  for entry in z.infolist():
+                      p=pathlib.PurePosixPath(entry.filename)
+                      assert not p.is_absolute() and '..' not in p.parts
+                      assert not stat.S_ISLNK(entry.external_attr>>16)
+                      if entry.is_dir(): continue
+                      assert p.suffix.lower() not in ('.exe','.dll','.jar','.apk','.class','.lib','.so')
+                      target=dest.joinpath(*p.parts)
+                      target.parent.mkdir(parents=True,exist_ok=True)
+                      with z.open(entry) as a,target.open('wb') as b: shutil.copyfileobj(a,b)
+          # Keep exact root licenses, source pins and review references from the repository.
+          shutil.copytree('desktop/backend-repair/distribution-review/skiko-0.9.4.2',root/'skiko-skia')
+          (root/'READ-ME.txt').write_text('Pre-collected Windows distribution materials for frozen ca23f00.\nAttach only after final package identities are reconciled. These are source and notice inputs, not executable builds or legal clearance. Final same-run backend source, actual final package inventory/notices and generated declaration/shaded/native review remain required. No SDK binary or Windows executable included.\n')
+          print('Consolidated 249 matching historical notice records, pinned runtime source, Skiko/Skia and targeted native notice inputs.')
+          PY
+          (cd delivery-materials && find . -type f ! -path './SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-windows-precollected-delivery-materials
+          path: delivery-materials/
+          if-no-files-found: error
+          retention-days: 30
