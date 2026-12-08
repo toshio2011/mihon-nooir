@@ -1,0 +1,89 @@
+name: Reconcile integrated Windows package provenance (read-only evidence)
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-package-provenance-crosswalk.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reconcile:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve verified evidence archives, not binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p inputs review
+          for spec in 'current 16092119398 657c1ef9449095880842fe595e67ce943be25f3c74f09a590b1863dbad737432' 'historical 15746508472 30212001341eaeb07f485d077edc448dfac899700b82e19f64d326f4e3f90126' 'runtime 16121162103 dffd0a483093eb1f859aa63dfd2805a907ed3338be5b79015efd9f32d4d54055'; do
+            read -r name id sha <<< "$spec"
+            gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$id/zip" > "inputs/$name.zip"
+            printf '%s  %s\n' "$sha" "inputs/$name.zip" | sha256sum --strict -c -
+          done
+      - name: Match exact component hashes and identify remaining review gaps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re,zipfile
+          root=pathlib.Path('review')
+          def read_one(z,name):
+              hits=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+              assert len(hits)==1,(name,hits)
+              return z.read(hits[0])
+          def tree(data):
+              result={}
+              for line in data.decode('utf-8-sig').splitlines():
+                  path,sha=line.rsplit(' ',1)
+                  assert path not in result and re.fullmatch('[a-f0-9]{64}',sha),(path,sha)
+                  result[path]=sha
+              return result
+          with zipfile.ZipFile('inputs/current.zip') as c,zipfile.ZipFile('inputs/historical.zip') as h,zipfile.ZipFile('inputs/runtime.zip') as r:
+              new=tree(read_one(c,'rebranded-package-tree-sha256.txt'))
+              old=tree(read_one(h,'rebranded-package-tree-sha256.txt'))
+              inv=json.loads(read_one(h,'exact-package-distribution-inventory.json'))
+              assert len(new)>100 and len(old)>100
+              assert not any(p.startswith('backend-java/') for p in new)
+              same=sorted(p for p in new if old.get(p)==new[p])
+              changed=sorted(p for p in new if p in old and old[p]!=new[p])
+              added=sorted(set(new)-set(old))
+              removed=sorted(set(old)-set(new))
+              jars={j['path']:j for j in inv['jars']}
+              current_jars={p:s for p,s in new.items() if p.lower().endswith('.jar')}
+              verified=[]
+              outstanding=[]
+              for p,sha in sorted(current_jars.items()):
+                  record=jars.get(p)
+                  if record and old.get(p)==sha==record['sha256']:
+                      verified.append(record)
+                  else:
+                      outstanding.append({'path':p,'sha256':sha,'historical_sha256':old.get(p)})
+              notices=[n for n in inv['notices'] if n['container'] in same]
+              for n in notices:
+                  raw=read_one(h,n['sha256']+'.txt')
+                  assert len(raw)==n['bytes'] and hashlib.sha256(raw).hexdigest()==n['sha256'],n
+              runtime=json.loads(read_one(r,'source-tree-verification.json'))
+              assert runtime['jdk21u']['verified_git_blobs']==69051
+              assert runtime['temurin-build']['verified_git_blobs']==154
+              old_runtime=inv['runtime']['runtime']
+              runtime_files=[p for p in new if p.startswith('runtime/')]
+              runtime_delta=[p for p in runtime_files if p not in same]
+              backend='backend-repair/Suwayomi-Server-v2.4.2366.jar'
+              assert backend in new
+              report=dict(current_files=len(new),historical_files=len(old),identical_files=same,changed_files=changed,added_files=added,removed_files=removed,identical_jars=verified,unmatched_jars=outstanding,reusable_notice_records=notices,historical_runtime_release=old_runtime['release'],runtime_files=len(runtime_files),runtime_delta=runtime_delta,backend_sha256=new[backend],pinned_runtime_source_review=runtime,limitations=['Matching bytes permit reuse of collected notice evidence, not blanket legal clearance.','Changed or unmatched components require exact-package review.','Corresponding source and durable recipient access, generated declaration attribution, nested/native dependencies and final distribution approval remain separate.'])
+              (root/'package-provenance-crosswalk.json').write_text(json.dumps(report,indent=2))
+              print(f"Current files: {len(new)}; identical: {len(same)}; changed: {len(changed)}; added: {len(added)}; removed: {len(removed)}")
+              print(f"JARs: {len(current_jars)}; exact historical matches: {len(verified)}; unmatched: {len(outstanding)}")
+              print(f"Reusable notice records: {len(notices)}; runtime files differing: {len(runtime_delta)}")
+              print('PASS: verified evidence crosswalk, not distribution clearance')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-provenance-crosswalk-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 30
