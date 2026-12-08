@@ -1,0 +1,180 @@
+name: Nooir Hub Windows UI-only test delivery
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/nooir-windows-ui-test-delivery.yml']
+permissions:
+  contents: read
+jobs:
+  windows-ui:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Compile frozen frontend once and obtain published baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
+          base=https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22
+          curl --fail --location --retry 3 "$base/MihonNooir-Compose-Windows-1.0.22-x64.zip" -o published.zip
+          curl --fail --location --retry 3 "$base/SHA256SUMS-compose-windows.txt" -o published-checksums.txt
+      - name: Prepare app-only candidate with exact dependency matching
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > launcher-template.ps1 <<'POWERSHELL'
+          param([switch]$PrepareOnly,[string]$VerifiedBaselineZip)
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $PSScriptRoot 'Nooir-Hub-UI-Test'
+          $baseSha = '__BASE_SHA__'
+          $oldJarSha = '__OLD_JAR_SHA__'
+          $newJarSha = '__NEW_JAR_SHA__'
+          $jarRel = '__JAR_REL__'
+          $payload = Join-Path $PSScriptRoot 'Nooir-Hub-UI.jar'
+          function Assert-Hash([string]$File,[string]$Expected) {
+            if (!(Test-Path -LiteralPath $File -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Expected) {
+              throw "Missing or mismatched file: $File"
+            }
+          }
+          Assert-Hash $payload $newJarSha
+          if (!(Test-Path -LiteralPath $root)) {
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $archive = Join-Path $root 'published-v1.0.22.zip'
+            if ($VerifiedBaselineZip) { Copy-Item -LiteralPath $VerifiedBaselineZip -Destination $archive }
+            else { Invoke-WebRequest -Uri 'https://github.com/toshio2011/mihon-nooir/releases/download/v1.0.22/MihonNooir-Compose-Windows-1.0.22-x64.zip' -OutFile $archive }
+            Assert-Hash $archive $baseSha
+            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $root 'image')
+            $matches = @(Get-ChildItem -LiteralPath (Join-Path $root 'image') -Recurse -File -Filter 'MihonNooir-Compose-Preview.exe')
+            if ($matches.Count -ne 1) { throw 'Expected exactly one published launcher' }
+            $image = $matches[0].Directory.FullName
+            $jar = Join-Path $image $jarRel
+            Assert-Hash $jar $oldJarSha
+            Copy-Item -LiteralPath $payload -Destination $jar -Force
+            Assert-Hash $jar $newJarSha
+            New-Item -ItemType Directory -Path (Join-Path $root 'test-data') | Out-Null
+            'NOOIR_UI_TEST_CA23F00' | Set-Content -LiteralPath (Join-Path $root 'test-data/.nooir-ui-test')
+            Remove-Item -LiteralPath $archive
+          }
+          if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Test root must not be a link' }
+          $matches = @(Get-ChildItem -LiteralPath (Join-Path $root 'image') -Recurse -File -Filter 'MihonNooir-Compose-Preview.exe')
+          if ($matches.Count -ne 1) { throw 'Incomplete test installation; use a fresh extraction folder' }
+          $exe = $matches[0].FullName
+          Assert-Hash (Join-Path $matches[0].Directory.FullName $jarRel) $newJarSha
+          $data = Join-Path $root 'test-data'
+          if (!(Test-Path -LiteralPath $data -PathType Container) -or
+              ((Get-Item -LiteralPath $data).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              (Get-Content -LiteralPath (Join-Path $data '.nooir-ui-test') -Raw).Trim() -cne 'NOOIR_UI_TEST_CA23F00') { throw 'Dedicated test data marker is required' }
+          $normal = [IO.Path]::GetFullPath((Join-Path $HOME '.mihonnooir')).TrimEnd('\')
+          $resolved = [IO.Path]::GetFullPath($data).TrimEnd('\')
+          if ($resolved -eq $normal -or $resolved.StartsWith($normal+'\',[StringComparison]::OrdinalIgnoreCase) -or $normal.StartsWith($resolved+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Test data overlaps normal library' }
+          if (Get-ChildItem -LiteralPath $data -Recurse -Force -Attributes ReparsePoint) { throw 'Test data contains a link' }
+          if ($PrepareOnly) { Write-Output $exe; return }
+          if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Close your own running desktop/backend first. Port 4567 must be free.' }
+          $oldHome = $env:MIHONNOOR_DATA_DIR
+          $oldQa = $env:MIHONNOOR_PATCHED_BACKEND_QA
+          try {
+            $env:MIHONNOOR_DATA_DIR = $resolved
+            Remove-Item Env:MIHONNOOR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+            Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -Wait
+          } finally {
+            $env:MIHONNOOR_DATA_DIR = $oldHome
+            $env:MIHONNOOR_PATCHED_BACKEND_QA = $oldQa
+          }
+          POWERSHELL
+          python - <<'PY'
+          import collections, hashlib, pathlib, shutil, zipfile, re, json
+          def sha(p):
+              with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          def jars(image): return sorted((image/'app').glob('*.jar'))
+          def app_jar(image):
+              found=[]
+              for p in jars(image):
+                  with zipfile.ZipFile(p) as z:
+                      if 'dev/nooir/desktop/compose/MainKt.class' in z.namelist(): found.append(p)
+              assert len(found)==1,found
+              return found[0]
+          def member_identity(p):
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None,p
+                  return tuple(sorted((i.filename,hashlib.sha256(z.read(i)).hexdigest()) for i in z.infolist() if not i.is_dir()))
+          def dependencies(image,app):
+              return collections.Counter(member_identity(p) for p in jars(image) if p!=app)
+          def native(image):
+              return {p.relative_to(image/'app').as_posix():sha(p) for p in (image/'app').rglob('*') if p.is_file() and p.suffix.lower() in ('.dll','.dat','.so','.dylib')}
+          archive=pathlib.Path('published.zip')
+          manifest=pathlib.Path('published-checksums.txt').read_text(encoding='utf-8-sig')
+          name='MihonNooir-Compose-Windows-1.0.22-x64.zip'
+          matches=[m.group(1).lower() for line in manifest.splitlines() if (m:=re.fullmatch(r'([a-fA-F0-9]{64})\s+\*?(?:\./)?'+re.escape(name),line.strip()))]
+          assert len(matches)==1 and sha(archive)==matches[0], 'Official ZIP checksum mismatch'
+          with zipfile.ZipFile(archive) as z:
+              dest=pathlib.Path('published').resolve()
+              for e in z.infolist():
+                  assert dest in (dest/e.filename).resolve().parents,e.filename
+              z.extractall(dest)
+          old=list(pathlib.Path('published').rglob('MihonNooir-Compose-Preview.exe'))
+          assert len(old)==1,old
+          old=old[0].parent
+          new=pathlib.Path('desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview')
+          assert (new/'MihonNooir-Compose-Preview.exe').is_file()
+          old_app,new_app=app_jar(old),app_jar(new)
+          assert dependencies(old,old_app)==dependencies(new,new_app), 'Existing published dependency members differ; no app-only delivery'
+          assert native(old)==native(new), 'Existing native dependencies differ; no app-only delivery'
+          with zipfile.ZipFile(new_app) as z:
+              assert z.testzip() is None
+              classes=[i.filename for i in z.infolist() if i.filename.endswith('.class')]
+              assert classes and all(n.startswith('dev/nooir/') for n in classes), 'Unexpected third-party classes in payload'
+              assert not any(i.filename.lower().endswith(('.jar','.dll','.exe','.so','.dylib','.apk','.aar')) for i in z.infolist()), 'Embedded executable dependency'
+          out=pathlib.Path('ui-delivery');out.mkdir()
+          shutil.copyfile(new_app,out/'Nooir-Hub-UI.jar')
+          shutil.copyfile('LICENSE',out/'LICENSE')
+          template=pathlib.Path('launcher-template.ps1').read_text()
+          rel=old_app.relative_to(old).as_posix()
+          for token,value in {'__BASE_SHA__':matches[0],'__OLD_JAR_SHA__':sha(old_app),'__NEW_JAR_SHA__':sha(new_app),'__JAR_REL__':rel}.items():
+              assert token in template
+              template=template.replace(token,value)
+          (out/'Start-Nooir-Hub-UI-Test.ps1').write_text(template,encoding='utf-8')
+          (out/'README.txt').write_text('Nooir Hub UI-only Windows test, source ca23f00aeb6323f2837660fd7635f24ec4aaba4d.\nThis is an intermediate app-only payload. It obtains the existing official v1.0.22 portable package from GitHub, verifies its recorded SHA-256 and replaces only our application JAR in a new isolated copy. It uses the original official backend and runtime, NOT the repaired backend. The original launcher filename/icon can remain. It does not validate repaired-backend restore, migration or legacy extensions. Never use your regular data directory. Close your own desktop/backend first. Extract this artifact into a dedicated new directory and run Start-Nooir-Hub-UI-Test.ps1 with PowerShell. No release/updater changes.\nApplication source: https://github.com/toshio2011/mihon-nooir/tree/ca23f00aeb6323f2837660fd7635f24ec4aaba4d\n')
+          (out/'provenance.json').write_text(json.dumps(dict(source='ca23f00aeb6323f2837660fd7635f24ec4aaba4d',baseline_sha256=matches[0],old_app_sha256=sha(old_app),new_app_sha256=sha(new_app),old_app_path=rel,dependency_jars=len(jars(old))-1,native_files=native(old),repaired_backend=False),indent=2))
+          print('PASS: app-only payload; all published dependency JAR members and native bytes match; no dependency or repaired backend binary in artifact')
+          PY
+      - name: Exercise exact user preparation script and native launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated listener already running' }
+          $base = (Resolve-Path published.zip).Path
+          $exe = & ./ui-delivery/Start-Nooir-Hub-UI-Test.ps1 -PrepareOnly -VerifiedBaselineZip $base
+          Remove-Item Env:MIHONNOOR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+          & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle 'Nooir Hub · 1.0.22-preview · Compose experiment'
+          Remove-Item -LiteralPath ./ui-delivery/Nooir-Hub-UI-Test -Recurse -Force
+          if (@(Get-ChildItem -LiteralPath ./ui-delivery -Recurse -File -Filter '*.jar').Count -ne 1) { throw 'Expected app JAR only' }
+      - name: Record delivery checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui-delivery
+          sha256sum -- * > SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-hub-windows-ui-test-ca23f00
+          path: ui-delivery/
+          if-no-files-found: error
+          retention-days: 7
