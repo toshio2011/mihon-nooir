@@ -59,7 +59,9 @@ jobs:
               with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
           full=properties(jdk/'release')
           linked=properties(out/'release')
-          assert full['JAVA_RUNTIME_VERSION']=='21.0.13.1+2',full
+          assert full['JAVA_RUNTIME_VERSION']=='21.0.13.1+2-LTS',full
+          assert full['SEMANTIC_VERSION']=='21.0.13.1+2',full
+          assert full['SOURCE']=='.:git:8799347eca78' and full['BUILD_SOURCE']=='git:8d9fd6fa96e5066571a13823b07c2934e5958d8b',full
           assert linked['JAVA_VERSION']==full['JAVA_VERSION'],linked
           assert sha(jdk/'bin/server/jvm.dll')==sha(out/'bin/server/jvm.dll'),'Jlink JVM identity mismatch'
           print('PASS: exact JDK and linked runtime release metadata and JVM identity')
@@ -151,7 +153,9 @@ jobs:
           # through the JVM DLL identity, rather than require absent metadata.
           linked=report['runtime']['runtime']
           bundled=report['runtime']['backend-java']
-          assert bundled['release'].get('JAVA_RUNTIME_VERSION')=='21.0.13.1+2',bundled['release']
+          assert bundled['release'].get('JAVA_RUNTIME_VERSION')=='21.0.13.1+2-LTS',bundled['release']
+          assert bundled['release'].get('SEMANTIC_VERSION')=='21.0.13.1+2',bundled['release']
+          assert bundled['release'].get('SOURCE')=='.:git:8799347eca78' and bundled['release'].get('BUILD_SOURCE')=='git:8d9fd6fa96e5066571a13823b07c2934e5958d8b',bundled['release']
           assert bundled['release'].get('JAVA_VERSION')=='21.0.13.1',bundled['release']
           assert linked['release'].get('JAVA_VERSION')==bundled['release']['JAVA_VERSION'],linked['release']
           assert linked['jvm_sha256']==bundled['jvm_sha256'],('Linked JVM differs from verified bundled JDK',linked['jvm_sha256'],bundled['jvm_sha256'])
