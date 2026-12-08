@@ -46,6 +46,30 @@ jobs:
           assert '21.0.13.1+2' in r, 'Runtime changed; source review must be reconciled before build'
           PY
           bash -n desktop/backend-repair/build-portable-nooir-windows-qa.sh
+          # Exercise the exact scratch patch against frozen sources before the
+          # costly backend build. Fake digest input is for patch syntax only;
+          # never used by the actual candidate or uploaded.
+          git init -q patch-preflight/rebrand
+          git -C patch-preflight/rebrand config core.autocrlf false
+          git -C patch-preflight/rebrand config core.longpaths true
+          git -C patch-preflight/rebrand fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          git -C patch-preflight/rebrand checkout --detach FETCH_HEAD
+          python - <<'PY'
+          import pathlib,hashlib,json,subprocess,sys
+          recipe=pathlib.Path('desktop/backend-repair/build-portable-nooir-windows-qa.sh').read_text()
+          marker="Build disposable rebranded Windows application with exact tested QA backend digest"
+          block=recipe.split(marker,1)[1].split("python - <<'PY'\n",1)[1].split("\nPY\n",1)[0]
+          root=pathlib.Path('patch-preflight')
+          jar=root/'runtime-inputs/candidate/Suwayomi-Server-v2.4.2366.jar'
+          jar.parent.mkdir(parents=True)
+          jar.write_bytes(b'PRECHECK ONLY - NOT A JAR')
+          evidence=root/'evidence'
+          evidence.mkdir()
+          (evidence/'generated-backend-runtime.json').write_text(json.dumps(dict(passed=True,platform='windows-x64',candidate_sha256=hashlib.sha256(jar.read_bytes()).hexdigest())))
+          subprocess.run([sys.executable,'-c',block],cwd=root,check=True)
+          print('PASS: portable startup patch applies to exact clean frozen source')
+          PY
+          rm -rf patch-preflight
           gh api repos/toshio2011/mihon-nooir/actions/artifacts/16141360093/zip > portable-materials.zip
           printf '%s  %s\n' 9fd9ceae623405c0ec30d85f68f37d99d569cca19ded63446ee52bfda4904104 portable-materials.zip | sha256sum --strict -c -
           # Wrapper verifies original harness, baseline and inventory before use.
