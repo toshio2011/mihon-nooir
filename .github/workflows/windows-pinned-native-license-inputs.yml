@@ -1,0 +1,84 @@
+name: Collect pinned missing Windows native dependency notices
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-pinned-native-license-inputs.yml']
+permissions:
+  contents: read
+jobs:
+  native-source-notices:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source pins and collect missing upstream notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,hashlib,json,pathlib,re,time,urllib.error,urllib.parse,urllib.request
+          deps=pathlib.Path('desktop/backend-repair/distribution-review/skiko-0.9.4.2/skia-DEPS.txt').read_bytes()
+          assert hashlib.sha1(b'blob '+str(len(deps)).encode()+b'\0'+deps).hexdigest()=='16d496c2b7a20905a699b88c995364bc0fc79a4b'
+          pins=dict(re.findall(r'"third_party/externals/([^"]+)"\s*:\s*"([^"]+)"',deps.decode()))
+          root=pathlib.Path('review')
+          root.mkdir()
+          entries=[]; missing=[]
+          specs={
+            'icu': ('LICENSE','LICENSE.html','icu4c/LICENSE','source/LICENSE','README.chromium'),
+            'libjpeg-turbo': ('LICENSE.md','LICENSE.txt','README.ijg','simd/nasm/jsimdext.inc','README.chromium'),
+            'expat': ('COPYING','expat/COPYING','LICENSE','README.chromium'),
+            'wuffs': ('LICENSE','LICENSE.txt','LICENSE-APACHE','LICENSE-MIT','NOTICE','README.md'),
+            'dng_sdk': ('LICENSE','LICENSE.txt','NOTICE','README.md','README','README.chromium'),
+          }
+          # These candidates are derived from pinned Skia GN defaults and publisher
+          # build flags; source notice retrieval is not binary-linkage proof.
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      req=urllib.request.Request(url,headers={'User-Agent':'nooir-source-notice-review/1'})
+                      with urllib.request.urlopen(req,timeout=25) as f:
+                          return f.read(2*1024*1024+1)
+                  except urllib.error.HTTPError as e:
+                      if e.code==404: return None
+                      if i==2: raise
+                  except (OSError,TimeoutError):
+                      if i==2: raise
+                  time.sleep(i+1)
+          for component,paths in specs.items():
+              url,rev=pins[component].rsplit('@',1)
+              assert re.fullmatch(r'[0-9a-f]{40}',rev)
+              base=url.rstrip('/')+'/+/'+rev+'/'
+              # Confirm exact pinned revision exists.
+              meta=fetch(url.rstrip('/')+'/+/'+rev+'?format=JSON')
+              assert meta is not None,component
+              info=json.loads(meta.decode().removeprefix(")]}'\n"))
+              assert info['commit']==rev,(component,info.get('commit'))
+              before=len(entries)
+              for name in paths:
+                  uri=base+urllib.parse.quote(name,safe='/')+'?format=TEXT'
+                  raw=fetch(uri)
+                  if raw is None: continue
+                  data=base64.b64decode(raw)
+                  assert 0<len(data)<=2*1024*1024
+                  sha=hashlib.sha256(data).hexdigest()
+                  dest=root/'notices'/component/name
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(data)
+                  entries.append(dict(component=component,revision=rev,source=uri,member=name,sha256=sha,bytes=len(data)))
+              legal=[x for x in entries[before:] if re.match(r'(LICENSE|COPYING|NOTICE|README\.ijg)',pathlib.PurePosixPath(x['member']).name,re.I)]
+              if not legal: missing.append(component)
+              print(component,'pinned revision',rev,'retained',len(entries)-before,'files; explicit license/notice',len(legal))
+          (root/'notice-inventory.json').write_text(json.dumps(dict(entries=entries,missing_explicit_notice=missing,limitations='Exact upstream source materials only; review applicability, native linking, ICU data and generated declarations separately.'),indent=2))
+          print('Missing explicit notices:',missing)
+          PY
+          (cd review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: windows-pinned-native-license-inputs-review-only
+          path: review/
+          if-no-files-found: error
+          retention-days: 30
