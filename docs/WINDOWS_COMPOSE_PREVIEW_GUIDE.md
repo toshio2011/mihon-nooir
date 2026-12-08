@@ -10,6 +10,20 @@ The screenshot ZIP contains the real application captures referenced beside each
 
 **On this page:** [Install](#1-download-and-launch) · [Update](#update-mihonnooir) · [Backup](#2-restore-your-library-and-extensions) · [Read](#3-library-browse-and-reading) · [Export](#4-export-manga-for-an-e-reader) · [Convert](#5-universal-converter-local-manga-pdf-and-epub) · [Web](#6-web-to-epub) · [Queue](#7-activity-queue) · [Transfer](#8-send-to-device)
 
+## Upcoming Nooir Hub isolated Windows test (not the public download)
+
+The repaired-backend development candidate has passed native Windows synthetic tests for launch, setup, chapter/bookmark/page persistence across restart and normal shutdown. The final downloadable test package is not available yet. The public v1.0.22 preview linked above is unchanged.
+
+Once an authorized isolated test package is delivered:
+
+1. Extract it into a **new, dedicated folder**. Keep your normal installation and original backups.
+2. Install a trusted Java 21 JDK separately and set `JAVA_HOME` to its installation directory. The test backend uses this external Java installation; the desktop app retains its own runtime.
+3. Close your own existing local backend/application before testing. Port 4567 must be free; never terminate unrelated processes.
+4. Open `Start-Nooir-Hub-Isolated-QA.ps1` with PowerShell 7 from the delivery directory. The launcher sets a dedicated marked `isolated-test-data` folder and the QA-only backend settings. Do not launch the EXE directly for this isolated test or point it at your normal library.
+5. Test with a disposable library/backup copy: setup, browse and read, save reading position, close normally, reopen, and verify the saved state. Also test backup interchange, extensions, conversion and transfers with material you are entitled to use.
+
+Keep the provided matching source, notices and checksums with the test build. This procedure is not a production migration or updater instruction. Final package distribution review and physical acceptance are still pending. [Engineering delivery notes](../desktop/backend-repair/LOCAL_WINDOWS_TEST_BUILD.md).
+
 ## 1. Download and launch
 
 Extract the ZIP (and the inner ZIP if present), then open the application folder and run **MihonNooir-Compose-Preview.exe**. Keep the UI runtime and backend-java folders together. No separate Java installation is intended. This is an unsigned portable preview, not an installer or in-place upgrade.
