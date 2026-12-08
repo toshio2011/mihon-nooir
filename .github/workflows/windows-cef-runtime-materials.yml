@@ -1,0 +1,141 @@
+name: Verify pinned Windows WebView runtime and source notices
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-cef-runtime-materials.yml']
+permissions:
+  contents: read
+jobs:
+  cef-materials:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Identify exact publisher release and Windows x64 CEF archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cef-review cef-scratch
+          gh api repos/JetBrains/JetBrainsRuntime/releases/tags/jbr-release-25.0.4b508.27 > cef-scratch/release.json
+          python3 - <<'PY'
+          import json,pathlib,re,urllib.parse
+          release=json.loads(pathlib.Path('cef-scratch/release.json').read_text())
+          assert release['tag_name']=='jbr-release-25.0.4b508.27'
+          def suitable(url):
+              p=urllib.parse.urlsplit(url)
+              n=urllib.parse.unquote(p.path.rsplit('/',1)[-1]).lower()
+              return (p.scheme=='https' and p.hostname in ('github.com','cache-redirector.jetbrains.com','download.jetbrains.com','download-cdn.jetbrains.com','cache-redirector.jetbrains.net') and 'jcef' in n and 'windows' in n and ('x64' in n or 'amd64' in n) and 'sdk' not in n and n.endswith('.tar.gz'))
+          candidates=list(dict.fromkeys(u for u in re.findall(r'https://[^\s<>"\[\]()]+',release.get('body') or '') if suitable(u)))
+          assets=[a for a in release.get('assets',[]) if suitable(a['browser_download_url'])]
+          if not candidates: candidates=[a['browser_download_url'] for a in assets]
+          assert len(candidates)==1,('Ambiguous or missing publisher Windows x64 CEF archive',candidates)
+          url=candidates[0]
+          basename=urllib.parse.urlsplit(url).path.rsplit('/',1)[-1]
+          asset=next((a for a in assets if a['name']==basename),{})
+          # Keep only public release metadata, never the API response's other fields.
+          info=dict(tag=release['tag_name'],release_url=release['html_url'],download_url=url,filename=basename,asset_digest=asset.get('digest'),asset_bytes=asset.get('size'),source_revision='4af5e1194b7f34a396bd56f25eef17624eb60400',expected_jcef='144.0.15-g72717cf-chromium-144.0.7559.172-api-1.21-262-b37')
+          pathlib.Path('cef-review/publisher-identity.json').write_text(json.dumps(info,indent=2))
+          pathlib.Path('cef-scratch/url.txt').write_text(url)
+          print(info)
+          PY
+          url="$(cat cef-scratch/url.txt)"
+          curl --fail --location --retry 3 --max-time 300 "$url" -o cef-scratch/runtime.tar.gz
+          # Publisher release body ordinarily links a separate .checksum file.
+          # If the API lacks SHA256 digest, require an authoritative checksum
+          # rather than treating our local hash as independent verification.
+          curl --fail --location --retry 2 --max-time 60 "$url.checksum" -o cef-scratch/publisher.checksum || rm -f cef-scratch/publisher.checksum
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re
+          p=pathlib.Path('cef-review/publisher-identity.json')
+          info=json.loads(p.read_text())
+          archive=pathlib.Path('cef-scratch/runtime.tar.gz')
+          with archive.open('rb') as f: sha=hashlib.file_digest(f,'sha256').hexdigest()
+          with archive.open('rb') as f: sha512=hashlib.file_digest(f,'sha512').hexdigest()
+          expected=info.get('asset_digest')
+          checksum=pathlib.Path('cef-scratch/publisher.checksum')
+          verified=[]
+          if expected:
+              assert expected=='sha256:'+sha,('Publisher digest mismatch',expected,sha)
+              verified.append('GitHub release asset SHA256')
+          if checksum.exists():
+              raw=checksum.read_text()
+              candidates=re.findall(r'(?<![0-9a-fA-F])(?:[0-9a-fA-F]{128}|[0-9a-fA-F]{64})(?![0-9a-fA-F])',raw)
+              assert len(candidates)==1 and candidates[0].lower() in (sha,sha512),'Publisher checksum mismatch'
+              verified.append('Publisher checksum sidecar')
+              pathlib.Path('cef-review/publisher.checksum.txt').write_text(raw)
+          assert verified,'No independent publisher checksum found'
+          if info.get('asset_bytes') is not None: assert archive.stat().st_size==info['asset_bytes']
+          info.update(archive_sha256=sha,archive_bytes=archive.stat().st_size,verification=verified)
+          p.write_text(json.dumps(info,indent=2))
+          PY
+      - name: Record exact CEF archive layout, native hashes and embedded license texts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re,tarfile
+          out=pathlib.Path('cef-review')
+          legal=out/'license-text'
+          legal.mkdir()
+          info=json.loads((out/'publisher-identity.json').read_text())
+          entries={}
+          texts=[]
+          releases=[]
+          with tarfile.open('cef-scratch/runtime.tar.gz','r:gz') as tar:
+              for m in tar:
+                  p=pathlib.PurePosixPath(m.name)
+                  assert not p.is_absolute() and '..' not in p.parts and '\\' not in m.name and ':' not in m.name,m.name
+                  if m.isdir(): continue
+                  assert m.isfile(),('Unexpected nonregular Windows archive entry',m.name)
+                  assert m.name not in entries,m.name
+                  f=tar.extractfile(m)
+                  h=hashlib.sha256()
+                  is_text=any(x.lower()=='legal' for x in p.parts[:-1]) or bool(re.match(r'(?i)^(license|licence|notice|copying|copyright|additional_license|third.party|credits)([._ -]|$)',p.name))
+                  keep=is_text or p.name=='release'
+                  if keep:
+                      assert m.size<=32*1024*1024,m.name
+                      data=f.read()
+                      assert len(data)==m.size
+                      h.update(data)
+                      if p.name=='release':
+                          releases.append((m.name,data.decode('utf-8')))
+                      if is_text:
+                          digest=h.hexdigest()
+                          (legal/(digest+'.txt')).write_bytes(data)
+                          texts.append(dict(path=m.name,sha256=digest,bytes=m.size))
+                  else:
+                      for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
+                  entries[m.name]=dict(bytes=m.size,sha256=h.hexdigest())
+          matching=[(n,t) for n,t in releases if 'JCEF_VERSION_DETAILED=' in t]
+          assert len(matching)==1,('Expected one CEF release file',len(matching))
+          n,t=matching[0]
+          actual=next(x.split('=',1)[1] for x in t.splitlines() if x.startswith('JCEF_VERSION_DETAILED='))
+          assert actual.split('-chromium')[0]==info['expected_jcef'].split('-chromium')[0],actual
+          assert any(pathlib.PurePosixPath(n).name.lower()=='libcef.dll' for n in entries)
+          assert any(pathlib.PurePosixPath(n).name.lower()=='jcef.dll' for n in entries)
+          assert texts,'No embedded legal material'
+          (out/'CEF-release.txt').write_text(t)
+          (out/'archive-inventory.json').write_text(json.dumps(dict(entries=entries,notices=texts,release_member=n,version=actual),indent=2))
+          print('Verified publisher archive identity and version:',actual,len(entries),'files',len(texts),'notice occurrences')
+          PY
+          rev=4af5e1194b7f34a396bd56f25eef17624eb60400
+          for name in LICENSE ADDITIONAL_LICENSE_INFO; do
+            curl --fail --location --retry 3 "https://raw.githubusercontent.com/JetBrains/JetBrainsRuntime/$rev/$name" -o "cef-review/JBR-$name.txt"
+          done
+          test "$(git hash-object cef-review/JBR-LICENSE.txt)" = 8b400c7ab81b7b18baff3f81d597f5e511883134
+          test "$(git hash-object cef-review/JBR-ADDITIONAL_LICENSE_INFO.txt)" = ff700cd09f6ea0cc497f68169fd5c210bdaa7c2b
+          # Keep source locations and publisher notices, not the runtime itself.
+          cat > cef-review/README.txt <<'EOF'
+          Pinned publisher CEF runtime provenance for Nooir Hub Windows. No runtime binaries are included in this artifact. Archive identity, CEF version and embedded license text are verified. This does not by itself establish complete corresponding source or all Chromium/JCEF/native third-party distribution obligations. Resolve these and verify the installed offline startup before including the runtime in a public portable build.
+          JetBrainsRuntime source: https://github.com/JetBrains/JetBrainsRuntime/tree/4af5e1194b7f34a396bd56f25eef17624eb60400
+          Suwayomi extraction and version contract: https://github.com/Suwayomi/Suwayomi-Server/blob/40bc5da57820324ed0ae724cbbc020cc4673b594/server/src/main/kotlin/suwayomi/tachidesk/server/util/CEFManager.kt
+          EOF
+          (cd cef-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-windows-cef-pinned-runtime-materials
+          path: cef-review/
+          if-no-files-found: error
+          retention-days: 30
