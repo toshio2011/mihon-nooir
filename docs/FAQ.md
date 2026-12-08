@@ -10,7 +10,20 @@
 
 ### Will the upcoming Nooir Hub update change my library or extensions?
 
-The development candidate is intended to preserve existing library data, reading progress, legacy backups and compatible extension-library 1.4/1.6 support. It adds database migrations and changes how unnamed scanlators are represented. Physical upgrade, legacy restore, extension and Android–Windows interchange verification are pending. Back up first, keep downloaded files separately, and do not uninstall or downgrade to troubleshoot. See the [upgrade guidance](GETTING_STARTED.md#upcoming-database-update--development-candidate-only).
+The development candidate is intended to preserve existing library data, reading progress, legacy backups and compatible extension-library 1.4/1.6 support. It adds database migrations and changes how unnamed scanlators are represented. The signed development candidate passed an Android 16 in-place upgrade test, and initial owner testing confirmed online reading and next-unread Resume behavior. Full real-library migration, legacy restore and extension/Android–Windows interchange acceptance remain pending. Back up first, keep downloaded files separately, and do not uninstall or downgrade to troubleshoot. See the [upgrade guidance](GETTING_STARTED.md#upcoming-database-update--development-candidate-only).
+
+### Why does online reading fail with HTTP 502, Cloudflare or “Failed to load pages”?
+
+Extensions connect to independent source websites; the extension repository does not host their chapters. If a website returns HTTP 502 (Bad Gateway) in WebView, that may be a source or CDN outage rather than an app defect. Compare the same chapter in the source website and try another working source. A successful download does not prove that live page requests are healthy.
+
+- Update the affected extension through its trusted repository. Open the source in WebView and complete any normal human verification offered by the site.
+- Try Wi-Fi or mobile data and another chapter/source. If the same source fails in ordinary Mihon, report the source-specific issue to its extension maintainer.
+- If the website works but the app does not, try **More → Settings → Data and storage → Clear chapter cache** (where available), or Android App info → Storage → Clear cache. Do not clear app storage/data or delete downloaded chapters.
+- If all sources fail, report the app version, extension name/version, exact error and whether downloads or online pages work. See [Mihon troubleshooting](https://mihon.app/docs/guides/troubleshooting/).
+
+### Why does Resume open an earlier chapter after I skip ahead?
+
+The manga details Resume action follows Mihon's next-unread-chapter behavior. Earlier unread chapters may take priority over a later chapter you opened manually. Open the later chapter directly to continue its saved position, or use History to find your recent reading. If you intentionally want to skip earlier chapters, long-press the target chapter and choose **Mark previous as read**. This changes read status; it is optional. Do not mark chapters read merely to troubleshoot lost page progress. If reopening the same chapter manually loses its saved page, report that separately.
 
 ### Where is the chapter picker?
 
