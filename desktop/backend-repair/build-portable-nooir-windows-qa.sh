@@ -670,8 +670,8 @@ new=b'''    // Compiled only into the isolated portable QA image. The normal bui
         val home = java.nio.file.Path.of(System.getProperty("java.home")).toRealPath()
         require(home.fileName.toString() == "runtime") { "Portable QA runtime missing" }
         val image = home.parent
-        val java = image.resolve("backend-java/bin/java.exe")
-        require(java.nio.file.Files.isRegularFile(java)) { "Bundled backend runtime missing" }
+        val backendJava = image.resolve("backend-java/bin/java.exe")
+        require(java.nio.file.Files.isRegularFile(backendJava) && backendJava.toRealPath().startsWith(image)) { "Bundled backend runtime missing or external" }
         val data = image.resolve("isolated-test-data")
         fun canonical(p: Path): Path {
             var base = p
@@ -686,10 +686,9 @@ new=b'''    // Compiled only into the isolated portable QA image. The normal bui
         val configured = System.getenv(ENV_NAME)?.takeIf { it.isNotBlank() }
         if (configured != null) {
             val other = canonical(rootFor(configured, System.getProperty("user.home")))
-            require(!data.startsWith(other) && !other.startsWith(data)) { "QA directory overlaps configured library" }
+            require(other == data || (!data.startsWith(other) && !other.startsWith(data))) { "QA directory overlaps configured library" }
         }
         val marker = data.resolve(".nooir-isolated-backend-qa")
-        val files = java.nio.file.Files::class.java
         if (!java.nio.file.Files.exists(data, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             java.nio.file.Files.createDirectory(data)
             java.nio.file.Files.writeString(marker, "NOOIR_ISOLATED_BACKEND_QA_V1", java.nio.file.StandardOpenOption.CREATE_NEW)
@@ -708,11 +707,6 @@ new=b'''    // Compiled only into the isolated portable QA image. The normal bui
     }
 
     fun root(): Path = testRoot'''
-# Avoid shadowing the java package in Kotlin.
-new=new.replace(b'val java = image.resolve',b'val backendJava = image.resolve').replace(b'isRegularFile(java))',b'isRegularFile(backendJava))').replace(b'        val files = java.nio.file.Files::class.java\n',b'')
-# CI verifier sets MIHONNOIR_DATA_DIR to the test root itself. Permit that
-# exact value only during the runner test, without allowing it to select a root.
-new=new.replace(b'require(!data.startsWith(other) && !other.startsWith(data))',b'require(other == data || (!data.startsWith(other) && !other.startsWith(data)))')
 assert storage_original.count(old)==1
 storage.write_bytes(storage_original.replace(old,new))
 changed={'desktop/compose-preview/src/main/kotlin/ComposeBackend.kt','desktop/storage/DesktopDataHome.kt'}
