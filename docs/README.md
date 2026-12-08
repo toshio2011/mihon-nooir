@@ -1,4 +1,4 @@
-# MihonNooir user guides
+# Nooir Hub (formerly MihonNooir) user guides
 
 Everything you need to install, read, convert and transfer your books.
 
@@ -12,7 +12,7 @@ Everything you need to install, read, convert and transfer your books.
 | Windows x64 (v1.0.22 Compose portable preview) | [Windows user guide (with visual walkthrough)](WINDOWS_COMPOSE_PREVIEW_GUIDE.md) |
 | Windows ARM64, macOS, Linux and legacy Windows x64 | [Native desktop previews and downloads](NATIVE_DESKTOP_GUIDE.md) |
 
-Both platforms share version 1.0.22. Android is officially signed; Windows is an unsigned portable preview. Firmware-aware transfer requires compatible reader firmware.
+The published Android app is still named MihonNooir. Both published platforms share version 1.0.22. Android is officially signed; Windows is an unsigned portable preview. Firmware-aware transfer requires compatible reader firmware.
 
 ## Read and convert
 
@@ -39,6 +39,6 @@ Both platforms share version 1.0.22. Android is officially signed; Windows is an
 
 ## Help and updates
 
-[Frequently asked questions](FAQ.md) · [Update policy](UPDATES.md) · [Reader diagnostic samples](READER_INTEROP_DIAGNOSTICS.md) · [Release notes](releases/)
+[Frequently asked questions (including online reading and Resume)](FAQ.md) · [Update policy](UPDATES.md) · [Contributor release playbook](RELEASE_PLAYBOOK.md) · [Reader diagnostic samples](READER_INTEROP_DIAGNOSTICS.md) · [Release notes](releases/)
 
 Keep your original books and backups. Device compatibility depends on installed firmware and supported formats.
