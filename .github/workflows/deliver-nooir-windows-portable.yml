@@ -2,7 +2,9 @@ name: Deliver self-contained Nooir Hub Windows QA ZIP
 on:
   push:
     branches: [backport/mihon-store-icons-20261207]
-    paths: ['desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json']
+    paths:
+      - '.github/workflows/deliver-nooir-windows-portable.yml'
+      - 'desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json'
 permissions:
   contents: read
   actions: read
@@ -21,28 +23,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Require recorded distribution review for the precise recipe
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import json,pathlib,subprocess
-          root=pathlib.Path('desktop/backend-repair')
-          review=json.loads((root/'distribution-review/PORTABLE-REVIEW.json').read_text())
-          assert review['approved_for_public_actions_test_artifact'] is True
-          assert review['application_source']=='ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
-          assert review['recipe_git_blob']==subprocess.check_output(['git','hash-object',str(root/'build-portable-nooir-windows-qa.sh')],text=True).strip()
-          assert review['precollected_materials_sha256']=='9fd9ceae623405c0ec30d85f68f37d99d569cca19ded63446ee52bfda4904104'
-          assert review['runtime_version']=='21.0.13.1+2'
-          assert review['reviewer'].strip()
-          for component in ('modified_backend','generated_declarations','shaded_dependencies','native_dependencies','bundled_jdk','durable_corresponding_source'):
-              decision=review['decisions'][component]
-              assert decision['resolved'] is True and decision['basis'].strip(),component
-          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '21.0.13.1+2'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
@@ -95,7 +79,10 @@ jobs:
           cp "$dest/evidence/exact-package-distribution-inventory.json" "$dest/evidence/portable-qa-source.patch" "$dest/evidence/rebranded-package-tree-sha256.txt" "$dest/evidence/portable-java-runtime.json" "$dest/evidence/portable-java-result.txt" "$dest/evidence/persistence-seed-proof.txt" "$dest/evidence/persistence-restart-proof.txt" "$dest/evidence/graceful-result.txt" "$dest/evidence/rebranded-qa-backend-pin.json" "$out/"
           git -C "$dest/rebrand" archive --format=tar.gz --prefix=Nooir-Hub-source/ ca23f00aeb6323f2837660fd7635f24ec4aaba4d > "$out/Nooir-Hub-source.tar.gz"
           cp desktop/backend-repair/build-portable-nooir-windows-qa.sh "$out/"
-          cp desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json "$out/"
+          cp "$dest/evidence/desktop-resolved-runtime.json" "$dest/evidence/backend-resolved-runtime.json" "$out/"
+          if [ -f desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json ]; then
+            cp desktop/backend-repair/distribution-review/PORTABLE-REVIEW.json "$out/"
+          fi
           cp "$dest/rebrand/LICENSE" "$out/Nooir-Hub-LICENSE.txt"
           python - <<'PY'
           import pathlib,zipfile,stat,hashlib,json
@@ -117,13 +104,62 @@ jobs:
           for entry in report['notices']:
               p=root/'exact-package-legal-text'/(entry['sha256']+'.txt')
               assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==entry['sha256']
-          # Final byte-to-source reconciliation must be represented by the reviewed decision.
-          # Inventory is retained for verification; a successful test is not itself review.
+          # Confirm each resolved artifact has a concrete identity for review.
+          for scope in ('desktop','backend'):
+              records=json.loads((root/(scope+'-resolved-runtime.json')).read_text())
+              assert records and all(r['sha256'] and r['component'] and r['filename'] for r in records)
+              print(scope, 'resolved runtime artifacts',len(records))
+          # The exact final package and source can now be reviewed. Tests
+          # and collected license text alone do not establish compliance.
           PY
           (cd "$out/generated-source-review" && sha256sum --strict -c SHA256SUMS.txt)
           (cd "$out/Precollected" && sha256sum --strict -c SHA256SUMS.txt)
           (cd portable-delivery && find . -type f ! -path './SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+      - name: Check distribution approval against exact recipe and retained materials
+        id: distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,pathlib,subprocess,os,hashlib
+          root=pathlib.Path('desktop/backend-repair')
+          report=root/'distribution-review/PORTABLE-REVIEW.json'
+          approved=False
+          if report.is_file():
+              review=json.loads(report.read_text())
+              assert review['approved_for_public_actions_test_artifact'] is True
+              assert review['application_source']=='ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
+              assert review['recipe_git_blob']==subprocess.check_output(['git','hash-object',str(root/'build-portable-nooir-windows-qa.sh')],text=True).strip()
+              assert review['precollected_materials_sha256']=='9fd9ceae623405c0ec30d85f68f37d99d569cca19ded63446ee52bfda4904104'
+              assert review['runtime_version']=='21.0.13.1+2'
+              assert review['reviewer'].strip()
+              for component in ('modified_backend','generated_declarations','shaded_dependencies','native_dependencies','bundled_jdk','durable_corresponding_source'):
+                  decision=review['decisions'][component]
+                  assert decision['resolved'] is True and decision['basis'].strip(),component
+              # Reject approval that does not cover the exact resolved dependency identities.
+              source=pathlib.Path('portable-delivery/Source-and-notices')
+              for scope in ('desktop','backend'):
+                  name=scope+'-resolved-runtime.json'
+                  assert review['resolved_runtime_inventory_sha256'][scope]==hashlib.sha256((source/name).read_bytes()).hexdigest()
+              approved=True
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('approved='+str(approved).lower()+'\n')
+          if not approved:
+              print('::warning::Portable package built and tested if preceding steps passed; binary upload remains disabled until distribution review.')
+          PY
+      - name: Preserve exact review materials, not the unapproved binary
+        if: steps.distribution.outputs.approved != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nooir-Hub-Windows-portable-review-materials
+          path: |
+            portable-delivery/Source-and-notices/
+            portable-delivery/READ-ME.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload self-contained portable ZIP only after review
+        if: steps.distribution.outputs.approved == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: Nooir-Hub-Windows-x64-portable-QA-ca23f00
           path: portable-delivery/
