@@ -1,6 +1,6 @@
-name: Verify signed Nooir Hub v1.0.22 preview crash fix
-# Standard isolated signing branch, as used for the previous v1.0.22 candidate.
-# Owner approved ordinary Actions test artifacts; public repository artifact visibility applies.
+name: Verify signed Nooir Hub integrated v1.0.22 test candidate
+# Owner authorized candidate-only test builds in the 2026-12-08 conversation.
+# Isolated push trigger; retain the android-candidate-signing environment and its approval gates.
 # No GitHub Release, tag or main-branch changes. Upload only after successful signed upgrade.
 on:
   push:
@@ -12,44 +12,63 @@ permissions:
 concurrency:
   group: mihon-nooir-integrated-1.0.22-signing-qa
   cancel-in-progress: false
-
 jobs:
   signed-candidate:
-    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/release-candidate/nooir-hub-v1.0.22-preview-fix-20261204' && github.event_name == 'push'
+    if: github.repository == 'toshio2011/mihon-nooir' && github.event_name == 'push' && github.ref == 'refs/heads/release-candidate/nooir-hub-v1.0.22-preview-fix-20261204'
+    environment: android-candidate-signing
     runs-on: ubuntu-latest
     timeout-minutes: 250
     steps:
-      - name: Checkout frozen release source
+      - name: Checkout existing signing workflow branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-
+      - name: Verify only existing signing workflow changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor ecc4c7677030adfd28a55467cc6ab27a0822943f HEAD
+          test "$(git diff --name-only ecc4c7677030adfd28a55467cc6ab27a0822943f HEAD)" = '.github/workflows/verify-nooir-hub-v1.0.22-signing.yml'
+          test "$GITHUB_REF" = 'refs/heads/release-candidate/nooir-hub-v1.0.22-preview-fix-20261204'
+      - name: Checkout frozen release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify frozen candidate identity and Android source
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = 'refs/heads/release-candidate/nooir-hub-v1.0.22-preview-fix-20261204'
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor 0f19422f2f6a2f76c8e74dbccd0cfacd326b0184 HEAD
-          git diff --exit-code 0f19422f2f6a2f76c8e74dbccd0cfacd326b0184 HEAD -- . ':!.github/workflows/verify-nooir-hub-v1.0.22-signing.yml'
+          test "$(git rev-parse HEAD)" = 'ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
           test "$(cat config/version.txt)" = '1.0.22'
           test "$(cat desktop/windows-version.txt)" = '1.0.22'
-          git diff --exit-code 0f19422f2f6a2f76c8e74dbccd0cfacd326b0184 HEAD -- overlay config tools .github/scripts .github/workflows/build-apk.yml
+          test "$(cat config/mihon-upstream.sha)" = 'feadad5e1e2bf638be6e2ca317d11657b09d4596'
           echo 'Candidate-only signing; read-only GitHub permissions; no publishing.'
-      - name: Require exact preview-fix debug and emulator CI acceptance
-        timeout-minutes: 100
+      - name: Require exact general and focused Android CI acceptance
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          run=47254295135
-          test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/$run --jq .head_sha)" = '0f19422f2f6a2f76c8e74dbccd0cfacd326b0184'
-          gh run watch "$run" --repo toshio2011/mihon-nooir --exit-status --interval 30
-          test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/$run --jq .conclusion)" = success
-          gh api repos/toshio2011/mihon-nooir/actions/runs/$run/jobs --paginate --jq '.jobs[] | select(.name == "android-panel-zip-smoke") | .conclusion' | grep -Fxq success
-          echo 'Accepted exact preview-fix debug and Android emulator regression run.'
+          for run in 47783217904 47783218064; do
+            test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/$run --jq .head_sha)" = 'ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
+            test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/$run --jq .conclusion)" = success
+          done
+          gh api repos/toshio2011/mihon-nooir/actions/runs/47783217904/jobs --paginate --jq '.jobs[] | select(.name == "android-panel-zip-smoke") | .conclusion' | grep -Fxq success
+          gh api repos/toshio2011/mihon-nooir/actions/runs/47783218064/jobs --paginate --jq '.jobs[] | select(.name == "focused") | .conclusion' | grep -Fxq success
+          echo 'Accepted exact candidate debug build, emulator and focused migration/backup tests.'
+      - name: Require accepted no-key preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ca23f00aeb6323f2837660fd7635f24ec4aaba4d'
+          test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/47905950616 --jq .head_sha)" = '745f7776458f9bda546adaea3c108d41cb56d75c'
+          test "$(gh api repos/toshio2011/mihon-nooir/actions/runs/47905950616 --jq .conclusion)" = success
       - name: Validate host tests and offline diagnostic inspector
         shell: bash
         run: |
@@ -375,7 +394,7 @@ jobs:
       - name: Upload verified signed test APKs after emulator upgrade passes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: nooir-hub-v1.0.22-preview-fix-signed-test-candidate
+          name: nooir-hub-v1.0.22-ca23f00-signed-test-candidate
           path: |
             candidate-v1.0.22/*-foss.apk
             candidate-v1.0.22/SHA256SUMS.txt
