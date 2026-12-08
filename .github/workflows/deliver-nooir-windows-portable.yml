@@ -26,7 +26,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21.0.13.1+2'
+          # setup-java uses SemVer and the prior passing tool-cache encoded
+          # 21.0.13.1+2 as 21.0.13+100000002.0. Use its proven selector;
+          # the following release-file check still enforces exact identity.
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
