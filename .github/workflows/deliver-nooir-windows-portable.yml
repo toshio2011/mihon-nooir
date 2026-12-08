@@ -46,6 +46,25 @@ jobs:
           assert '21.0.13.1+2' in r, 'Runtime changed; source review must be reconciled before build'
           PY
           bash -n desktop/backend-repair/build-portable-nooir-windows-qa.sh
+          # Exercise the actual jlink release format before the expensive
+          # build. Verify the JVM binary from this runtime's own JDK.
+          python - <<'PY'
+          import pathlib,os,subprocess,hashlib,re
+          jdk=pathlib.Path(os.environ['JAVA_HOME'])
+          out=pathlib.Path('runtime-preflight')
+          subprocess.run([str(jdk/'bin/jlink.exe'),'--add-modules','java.base','--output',str(out)],check=True)
+          def properties(p):
+              return dict(re.findall(r'(?m)^([A-Z_]+)="([^"]*)"$',p.read_text()))
+          def sha(p):
+              with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          full=properties(jdk/'release')
+          linked=properties(out/'release')
+          assert full['JAVA_RUNTIME_VERSION']=='21.0.13.1+2',full
+          assert linked['JAVA_VERSION']==full['JAVA_VERSION'],linked
+          assert sha(jdk/'bin/server/jvm.dll')==sha(out/'bin/server/jvm.dll'),'Jlink JVM identity mismatch'
+          print('PASS: exact JDK and linked runtime release metadata and JVM identity')
+          PY
+          rm -rf runtime-preflight
           # Exercise the exact scratch patch against frozen sources before the
           # costly backend build. Fake digest input is for patch syntax only;
           # never used by the actual candidate or uploaded.
@@ -126,8 +145,19 @@ jobs:
                   dst=material.joinpath(*p.parts);dst.parent.mkdir(parents=True,exist_ok=True);dst.write_bytes(z.read(i))
           report=json.loads((root/'exact-package-distribution-inventory.json').read_text())
           assert set(report['runtime'])=={'runtime','backend-java'}
-          for runtime in report['runtime'].values():
-              assert '21.0.13.1+2' in runtime['release'].get('JAVA_RUNTIME_VERSION',''), runtime['release']
+          # jpackage/jlink creates a minimal release file: JAVA_VERSION and
+          # MODULES, but no JAVA_RUNTIME_VERSION. Require the full JDK's
+          # exact version and independently bind the linked runtime to it
+          # through the JVM DLL identity, rather than require absent metadata.
+          linked=report['runtime']['runtime']
+          bundled=report['runtime']['backend-java']
+          assert bundled['release'].get('JAVA_RUNTIME_VERSION')=='21.0.13.1+2',bundled['release']
+          assert bundled['release'].get('JAVA_VERSION')=='21.0.13.1',bundled['release']
+          assert linked['release'].get('JAVA_VERSION')==bundled['release']['JAVA_VERSION'],linked['release']
+          assert linked['jvm_sha256']==bundled['jvm_sha256'],('Linked JVM differs from verified bundled JDK',linked['jvm_sha256'],bundled['jvm_sha256'])
+          assert bundled['java_exe'], 'Bundled Java launcher missing'
+          (root/'runtime-correspondence.json').write_text(json.dumps(dict(version=bundled['release']['JAVA_RUNTIME_VERSION'],linked_jvm_sha256=linked['jvm_sha256'],bundled_jvm_sha256=bundled['jvm_sha256'],note='Linked runtime has minimal release metadata. JVM byte identity and exact version match; this is not blanket source or license clearance.'),indent=2))
+          print('PASS: linked UI runtime and full bundled JDK have matching JVM bytes and version')
           for entry in report['notices']:
               p=root/'exact-package-legal-text'/(entry['sha256']+'.txt')
               assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==entry['sha256']
@@ -175,7 +205,7 @@ jobs:
               print('::warning::Portable package built and tested if preceding steps passed; binary upload remains disabled until distribution review.')
           PY
       - name: Preserve exact review materials, not the unapproved binary
-        if: steps.distribution.outputs.approved != 'true'
+        if: always() && steps.distribution.outputs.approved != 'true' && hashFiles('portable-delivery/Source-and-notices/exact-package-distribution-inventory.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: Nooir-Hub-Windows-portable-review-materials
