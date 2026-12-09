@@ -60,7 +60,8 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash -euo pipefail -c 'adb install -r upstream/app/build/outputs/apk/foss/app-universal-foss.apk; adb install -r upstream/app/build/outputs/apk/androidTest/foss/app-foss-androidTest.apk; adb shell am instrument -w -r -e class dev.nooir.mangabridge.NooirOversizedCbzInstrumentedTest,dev.nooir.mangabridge.NooirSelectedPreviewInstrumentedTest dev.nooir.mihontrial.foss.test/androidx.test.runner.AndroidJUnitRunner | tee android-oversized-cbz-results.txt; grep -F "OK (3 tests)" android-oversized-cbz-results.txt; grep -F "INSTRUMENTATION_CODE: -1" android-oversized-cbz-results.txt'
+          script: >-
+            bash -euo pipefail -c 'adb install -r upstream/app/build/outputs/apk/foss/app-universal-foss.apk; adb install -r upstream/app/build/outputs/apk/androidTest/foss/app-foss-androidTest.apk; adb shell am instrument -w -r -e class dev.nooir.mangabridge.NooirOversizedCbzInstrumentedTest,dev.nooir.mangabridge.NooirSelectedPreviewInstrumentedTest dev.nooir.mihontrial.foss.test/androidx.test.runner.AndroidJUnitRunner | tee android-oversized-cbz-results.txt; grep -F "OK (3 tests)" android-oversized-cbz-results.txt; grep -F "INSTRUMENTATION_CODE: -1" android-oversized-cbz-results.txt'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
