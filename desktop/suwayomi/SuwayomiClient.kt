@@ -28,6 +28,13 @@ data class SuwayomiManga(
     val author: String,
     val chapters: List<SuwayomiChapter>,
     val firstUnreadId: Int? = null,
+    val description: String? = null,
+    val status: String? = null,
+    val genres: List<String> = emptyList(),
+    val sourceName: String? = null,
+    val realUrl: String? = null,
+    val updateStrategy: String? = null,
+    val chaptersAgeSeconds: Long? = null,
 )
 
 /** Source IDs are signed 64-bit hashes serialized as GraphQL LongString; valid IDs may be negative. */
@@ -90,6 +97,8 @@ data class SuwayomiFeedPage(val entries: List<SuwayomiFeedEntry>, val totalCount
 data class SuwayomiDownload(val chapterId:Int,val mangaId:Int,val mangaTitle:String,val chapterName:String,
     val state:String,val tries:Int,val position:Int)
 data class SuwayomiDownloads(val state:String,val queue:List<SuwayomiDownload>)
+data class SuwayomiLibraryUpdate(val running:Boolean,val total:Int,val finished:Int,
+    val skippedCategories:Int,val skippedManga:Int)
 
 /** Numeric identities from a validated pinned-server chapter-page manifest. */
 data class SuwayomiOnlineChapter internal constructor(
@@ -214,6 +223,42 @@ class SuwayomiClient(
         return found.sortedWith(compareBy<SuwayomiCategory> { it.order }.thenBy { it.id })
     }
 
+    /** Pinned CategoryMutation. Create/rename only; never delete existing categories. */
+    private fun reviewedCategoryName(name:String):String {
+        require(name == name.trim() && name.length in 1..100 && name.none { it.isISOControl() }) {
+            "Enter a category name of 1–100 characters"
+        }
+        return name
+    }
+    fun createCategory(name:String):SuwayomiCategory {
+        val value=reviewedCategoryName(name)
+        val before=categories()
+        require(before.none{it.name.equals(value,ignoreCase=true)}) { "Category already exists" }
+        val row=graphql("mutation NooirCreateCategory { createCategory(input: { name: "+MiniJson.quote(value)+" }) { category { id name order } } }")
+            .obj("createCategory").obj("category")
+        val created=SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+        require(created.id>0 && created.name==value && before.none{it.id==created.id})
+        val after=categories()
+        require(after.singleOrNull{it.id==created.id}==created && before.all{old->after.any{it.id==old.id&&it.name==old.name}}) {
+            "Category creation not confirmed; reload"
+        }
+        return created
+    }
+    fun renameCategory(reviewed:SuwayomiCategory,name:String):SuwayomiCategory {
+        val value=reviewedCategoryName(name)
+        require(reviewed.id>0) { "The system default category cannot be renamed" }
+        val before=categories()
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed) { "Category changed; review again" }
+        require(before.none{it.id!=reviewed.id&&it.name.equals(value,ignoreCase=true)}) { "Category already exists" }
+        if(value==reviewed.name)return reviewed
+        val row=graphql("mutation NooirRenameCategory { updateCategory(input: { id: "+reviewed.id+", patch: { name: "+MiniJson.quote(value)+" } }) { category { id name order } } }")
+            .obj("updateCategory").obj("category")
+        val changed=SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+        require(changed==reviewed.copy(name=value))
+        require(categories().singleOrNull{it.id==reviewed.id}==changed) { "Category rename not confirmed; reload" }
+        return changed
+    }
+
     fun library(offset: Int = 0, limit: Int = 100, categoryId: Int? = null): SuwayomiLibraryPage {
         require(offset in 0..100_000 && limit in 1..200) { "Invalid library pagination" }
         require(categoryId == null || categoryId >= 0)
@@ -245,6 +290,70 @@ class SuwayomiClient(
             "Suwayomi returned invalid library entries"
         }
         return SuwayomiLibraryPage(mangas, total, offset, limit)
+    }
+
+    /** Pinned CategoryMutation.updateMangaCategories; only explicit non-default category links. */
+    fun mangaCategoryIds(id: Int): Set<Int> {
+        require(id > 0)
+        val result = graphql("query NooirMangaCategoryIds { manga(id: $id) { id categories { totalCount nodes { id } } } }").obj("manga")
+        require(result.int("id") == id)
+        val page = result.obj("categories")
+        val ids = page.list("nodes").map { it.asObject().int("id") }
+        require(ids.size == page.int("totalCount") && ids.size <= 1000 && ids.distinct().size == ids.size && ids.all { it >= 0 })
+        return ids.toSet()
+    }
+
+    fun setMangaCategories(id: Int, reviewed: Set<Int>, selected: Set<Int>) {
+        require(id > 0 && reviewed.size <= 1000 && selected.size <= 1000 && selected.all { it > 0 })
+        require(mangaInLibrary(id)) { "Add the title to your library first" }
+        val available = categories().map { it.id }.filter { it > 0 }.toSet()
+        require(selected.all { it in available } && reviewed.all { it > 0 && it in available })
+        require(mangaCategoryIds(id).filter { it > 0 }.toSet() == reviewed) { "Categories changed; review again" }
+        val add = selected - reviewed
+        val remove = reviewed - selected
+        if (add.isEmpty() && remove.isEmpty()) return
+        val patch = "addToCategories: [${add.sorted().joinToString(",")}], removeFromCategories: [${remove.sorted().joinToString(",")}]"
+        val result = graphql("mutation NooirSetMangaCategories { updateMangaCategories(input: { id: $id, patch: { $patch } }) { manga { id } } }").obj("updateMangaCategories").obj("manga")
+        require(result.int("id") == id)
+        require(mangaCategoryIds(id).filter { it > 0 }.toSet() == selected) { "Category change not confirmed" }
+    }
+
+    /** Plain WebUI-compatible notes. Never replace chunked or unfamiliar note metadata.
+     * Missing is distinct from an existing empty value for stale-review checks.
+     */
+    fun mangaNote(id:Int):String? {
+        require(id>0)
+        val manga=graphql("query NooirMangaNote { manga(id: $id) { id meta { mangaId key value } } }").obj("manga")
+        require(manga.int("id")==id)
+        val rows=manga.list("meta").map{it.asObject()}
+        require(rows.size<=10000 && rows.all{it.int("mangaId")==id})
+        val noteRows=rows.filter {
+            val key=it.str("key").lowercase()
+            key=="notes" || key.endsWith("_notes") || key.contains("_notes_") || key.startsWith("notes_")
+        }
+        require(noteRows.all{it.str("key")=="webUI_notes"} && noteRows.size<=1) {
+            "Existing notes use an unsupported format; preserve them in the original client"
+        }
+        return noteRows.singleOrNull()?.str("value")?.also{require(it.length<=4096)}
+    }
+    fun saveMangaNote(id:Int,reviewed:String?,next:String):String {
+        require(id>0 && next.length<=4000) { "Notes are limited to 4000 characters" }
+        require(next.none{it=='\u0000'}) { "Invalid note text" }
+        require(mangaInLibrary(id)) { "Add this manga to your library first" }
+        require(mangaNote(id)==reviewed) { "Note changed; reopen to review" }
+        if(next==reviewed || (reviewed==null && next.isEmpty()))return next
+        val row=graphql("mutation NooirSaveMangaNote { setMangaMeta(input: { meta: { mangaId: $id, key: "+MiniJson.quote("webUI_notes")+", value: "+MiniJson.quote(next)+" } }) { meta { mangaId key value } } }").obj("setMangaMeta").obj("meta")
+        require(row.int("mangaId")==id && row.str("key")=="webUI_notes" && row.str("value")==next)
+        require(mangaNote(id)==next) { "Note save not confirmed; reload before retrying" }
+        return next
+    }
+
+    /** Read current membership independently of the cached browse card. */
+    fun mangaInLibrary(id: Int): Boolean {
+        require(id > 0)
+        val result = graphql("query NooirMangaMembership { manga(id: $id) { id inLibrary } }").obj("manga")
+        require(result.int("id") == id)
+        return result["inLibrary"] as? Boolean ?: error("Missing library status")
     }
 
     /** Official pinned v2.4.2366 updateManga patch; explicit UI action only. */
@@ -387,7 +496,8 @@ class SuwayomiClient(
         val query = """
             query NooirManga {
               manga(id: $id) {
-                id title author
+                id title author description status genre realUrl updateStrategy chaptersAge
+                source { displayName }
                 firstUnreadChapter { id }
                 chapters { nodes { id name chapterNumber sourceOrder isDownloaded isRead lastPageRead isBookmarked uploadDate } }
               }
@@ -415,7 +525,21 @@ class SuwayomiClient(
         val firstUnread = result["firstUnreadChapter"]?.asObject()?.int("id")
         require(firstUnread == null || chapters.any { it.id == firstUnread && it.read != true })
         return SuwayomiManga(result.int("id"), result.str("title"),
-            result["author"] as? String ?: "", chapters, firstUnread)
+            result["author"] as? String ?: "", chapters, firstUnread,
+            description = (result["description"] as? String)?.take(100_000),
+            status = result["status"] as? String,
+            genres = (result["genre"] as? List<*>)?.filterIsInstance<String>()?.take(200).orEmpty(),
+            sourceName = (result["source"] as? Map<*, *>)?.get("displayName") as? String,
+            realUrl = (result["realUrl"] as? String)?.let(::reviewableSourceUrl),
+            updateStrategy = result["updateStrategy"] as? String,
+            chaptersAgeSeconds = result["chaptersAge"]?.let { result.long("chaptersAge") }?.takeIf { it >= 0 })
+    }
+
+    /** A source-provided absolute URL only. Never navigate to local file or executable schemes. */
+    private fun reviewableSourceUrl(value: String): String? {
+        if (value.length !in 1..4096 || value.any { it.isISOControl() || it.isWhitespace() }) return null
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        return value.takeIf { uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawUserInfo == null }
     }
 
     /** Explicit flag-only update. Validate membership against a fresh manga snapshot.
@@ -433,6 +557,27 @@ class SuwayomiClient(
             result.all{it.int("mangaId")==mangaId && (if(read!=null)it["isRead"]==read else it["isBookmarked"]==bookmarked)}) {
             "Server did not confirm every chapter flag; reload before retrying"
         }
+    }
+
+    /** Pinned library updater, distinct from chapter downloads and cached feed reload. */
+    private val updateFields="jobsInfo { isRunning totalJobs finishedJobs skippedCategoriesCount skippedMangasCount }"
+    private fun parseLibraryUpdate(root:Map<String,Any?>):SuwayomiLibraryUpdate {
+        val info=root.obj("jobsInfo")
+        return SuwayomiLibraryUpdate(info["isRunning"] as? Boolean ?: error("Missing updater state"),
+            info.int("totalJobs"),info.int("finishedJobs"),info.int("skippedCategoriesCount"),info.int("skippedMangasCount")).also {
+            require(it.total>=0 && it.finished in 0..it.total && it.skippedCategories>=0 && it.skippedManga>=0)
+        }
+    }
+    fun libraryUpdateStatus():SuwayomiLibraryUpdate =
+        parseLibraryUpdate(graphql("query NooirLibraryUpdateStatus { libraryUpdateStatus { "+updateFields+" } }").obj("libraryUpdateStatus"))
+    /** Explicit action only. Never clear or restart a running update deliberately. */
+    fun requestLibraryUpdate(categoryId:Int?=null):SuwayomiLibraryUpdate {
+        require(!libraryUpdateStatus().running) { "An update is already running; reload" }
+        if(categoryId!=null)require(categories().any{it.id==categoryId}) { "Category no longer exists" }
+        val cats=categoryId?.let{"[$it]"}?:"null"
+        val result=graphql("mutation NooirRequestLibraryUpdate { updateLibrary(input: { categories: "+cats+" }) { updateStatus { "+updateFields+" } } }")
+            .obj("updateLibrary").obj("updateStatus")
+        return parseLibraryUpdate(result)
     }
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */

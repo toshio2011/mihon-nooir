@@ -94,6 +94,26 @@ class DesktopBackupTransport(endpoint: String) {
         require(stores.map{it.indexUrl}.toSet().size==stores.size) { "Duplicate extension store listing" }
         return stores
     }
+    private fun catalogExtension(e:Map<String,Any?>):DesktopBackupExtensions.Extension {
+        val ids=e.obj("source").list("nodes").map{it.asObject().long("id")}.toSet()
+        return DesktopBackupExtensions.Extension(e.str("pkgName"),e.str("name"),e["storeIndexUrl"] as? String,
+            e["isInstalled"] as? Boolean ?: error("Missing install status"),
+            e["isObsolete"] as? Boolean ?: error("Missing obsolete status"),ids,
+            (e["versionCodeLong"] as? String)?.toLongOrNull(),e["versionName"] as? String)
+    }
+
+    /** Pinned ExtensionQuery.ExtensionFilter.pkgName.equalTo. Refuse duplicate or
+     * unexpected rows; a single install never needs to scan every catalogue page. */
+    fun exactCatalogExtension(pkgName:String):DesktopBackupExtensions.Extension? {
+        require(pkgName.length<=250 && pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")))
+        val page=json("query NooirExactCatalog { extensions(filter: { pkgName: { equalTo: "+MiniJson.quote(pkgName)+" } }, first: 2, offset: 0) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName source { nodes { id } } } } }").obj("extensions")
+        val rows=page.list("nodes")
+        require(page.int("totalCount") in 0..1 && rows.size==page.int("totalCount")) { "Package absent, ambiguous or incomplete" }
+        return rows.singleOrNull()?.asObject()?.let(::catalogExtension)?.also {
+            require(it.pkgName==pkgName) { "Unexpected package returned by server" }
+        }
+    }
+
     fun extensionCatalog():List<DesktopBackupExtensions.Extension> {
         val all=mutableListOf<DesktopBackupExtensions.Extension>()
         var offset=0
@@ -101,14 +121,7 @@ class DesktopBackupTransport(endpoint: String) {
             val page=json("query NooirBackupCatalog { extensions(first: 50, offset: $offset) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName source { nodes { id } } } } }").obj("extensions")
             val total=page.int("totalCount");require(total in 0..20_000)
             val rows=page.list("nodes");require(rows.size<=50 && offset+rows.size<=total)
-            rows.forEach{raw->
-                val e=raw.asObject()
-                val ids=e.obj("source").list("nodes").map{it.asObject().long("id")}.toSet()
-                all.add(DesktopBackupExtensions.Extension(e.str("pkgName"),e.str("name"),e["storeIndexUrl"] as? String,
-                    e["isInstalled"] as? Boolean ?: error("Missing install status"),
-                    e["isObsolete"] as? Boolean ?: error("Missing obsolete status"),ids,
-                    (e["versionCodeLong"] as? String)?.toLongOrNull(),e["versionName"] as? String))
-            }
+            rows.forEach{raw->all.add(catalogExtension(raw.asObject()))}
             offset+=rows.size
             if(offset==total)break
             require(rows.isNotEmpty()) { "Incomplete extension catalog" }
@@ -148,6 +161,34 @@ class DesktopBackupTransport(endpoint: String) {
         require(restored==approved.sourceIds) { "Package installed, but some requested sources remain unavailable; inspect WebUI" }
         return restored
     }
+    enum class CatalogInstallStage(val userMessage: String) {
+        REVIEW("Installation stopped before contacting the installer. Review the package and repository again."),
+        MUTATION("The backend did not confirm the install request. Check Installed and backend logs before retrying."),
+        VERIFY("The install response was received, but package or source verification failed. Check Installed and backend logs before retrying.")
+    }
+    enum class CatalogInstallReadback(val detail:String) {
+        NOT_CHECKED(""), UNAVAILABLE("Installed state could not be read."),
+        NOT_INSTALLED("Backend currently reports not installed."),
+        INSTALLED("Backend reports installed; identity and source acceptance still require review."),
+        MISSING("Package no longer exists in the current catalogue.")
+    }
+    class CatalogInstallFailure(val stage: CatalogInstallStage, cause: Exception,
+        val readback:CatalogInstallReadback=CatalogInstallReadback.NOT_CHECKED):
+        IllegalStateException(listOf(stage.userMessage,readback.detail).filter{it.isNotBlank()}.joinToString(" "), cause)
+    private fun readbackAfterInstallFailure(pkgName:String):CatalogInstallReadback {
+        return try {
+            when(exactCatalogExtension(pkgName)?.installed) {
+                true -> CatalogInstallReadback.INSTALLED
+                false -> CatalogInstallReadback.NOT_INSTALLED
+                null -> CatalogInstallReadback.MISSING
+            }
+        } catch (e:InterruptedException) {
+            Thread.currentThread().interrupt()
+            CatalogInstallReadback.UNAVAILABLE
+        } catch (e:java.util.concurrent.CancellationException) { throw e }
+        catch (e:Exception) { CatalogInstallReadback.UNAVAILABLE }
+    }
+
     /**
      * Native catalogue installation, with the same exact-identity checks as backup
      * recovery. Caller must display and obtain explicit approval of the package and
@@ -155,6 +196,8 @@ class DesktopBackupTransport(endpoint: String) {
      */
     fun installCatalogExtension(approved:DesktopBackupExtensions.Extension,
                                 approvedStore:DesktopBackupExtensions.Store):Set<Long> {
+        var stage = CatalogInstallStage.REVIEW
+        try {
         require(!approved.installed && !approved.obsolete &&
             approved.pkgName.length<=250 && approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
             approved.indexUrl==approvedStore.indexUrl &&
@@ -165,24 +208,67 @@ class DesktopBackupTransport(endpoint: String) {
             approvedStore.signingKey,approvedStore.legacy,approvedStore.extensionListUrl.orEmpty())
         require(identity.reviewableHttps && identity.signingKey.isNotBlank()) { "Repository requires review" }
         require(extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore &&
-            extensionCatalog().singleOrNull{it.pkgName==approved.pkgName}==approved) {
+            exactCatalogExtension(approved.pkgName)==approved) {
             "Catalogue changed; review again"
         }
+        stage = CatalogInstallStage.MUTATION
         val result=json("mutation NooirRecoverExtension { updateExtension(input: { id: "+
             MiniJson.quote(approved.pkgName)+", patch: { install: true } }) { extension { pkgName storeIndexUrl isInstalled source { nodes { id } } } } }")
             .obj("updateExtension").obj("extension")
         require(result.str("pkgName")==approved.pkgName && result["storeIndexUrl"]==approvedStore.indexUrl &&
             result["isInstalled"]==true) { "Installation not confirmed" }
+        stage = CatalogInstallStage.VERIFY
         val exposed=result.obj("source").list("nodes").map{it.asObject().long("id")}.toSet()
-        val installed=extensionCatalog().singleOrNull{it.pkgName==approved.pkgName}
+        val installed=exactCatalogExtension(approved.pkgName)
         require(installed!=null && installed.installed && installed.indexUrl==approvedStore.indexUrl &&
             installed.versionCode==approved.versionCode && installed.versionName==approved.versionName &&
             extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore &&
-            installed.sources.containsAll(approved.sources) && exposed.containsAll(approved.sources)) {
+            installed.sources.isNotEmpty() && exposed==installed.sources && installed.sources.containsAll(approved.sources)) {
             "Installation status uncertain; review the catalogue before retrying"
         }
         return installed.sources
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CatalogInstallFailure(stage, e)
+        } catch (e: Exception) {
+            val readback=if(stage==CatalogInstallStage.REVIEW)CatalogInstallReadback.NOT_CHECKED else readbackAfterInstallFailure(approved.pkgName)
+            throw CatalogInstallFailure(stage, e, readback)
+        }
     }
+    /** Explicit reviewed removal of an installed third-party package only.
+     * No manga, chapter, download or note deletion is requested.
+     */
+    fun uninstallCatalogExtension(approved:DesktopBackupExtensions.Extension) {
+        require(approved.installed && approved.sources.isNotEmpty() && 0L !in approved.sources &&
+            approved.pkgName.length<=250 &&
+            approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
+            approved.versionCode!=null && !approved.versionName.isNullOrBlank()) { "Review an installed third-party extension first" }
+        // Keep the backup transport self-contained: legacy desktop tests compile
+        // it independently of SuwayomiClient. Fail closed on missing/unknown states.
+        val jobs=json("query NooirLibraryUpdateStatus { libraryUpdateStatus { jobsInfo { isRunning } } }")
+            .obj("libraryUpdateStatus").obj("jobsInfo")
+        require(jobs["isRunning"]==false) { "Finish library updates before uninstalling" }
+        val downloads=json("query NooirDownloadStatus { downloadStatus { state queue { state } } }").obj("downloadStatus")
+        require(downloads.str("state") in setOf("STARTED","STOPPED")) { "Unknown downloader state" }
+        val queue=downloads.list("queue")
+        require(queue.size<=10000 && queue.all{it.asObject().str("state") in setOf("FINISHED","ERROR")}) {
+            "Finish active downloads before uninstalling"
+        }
+        require(exactCatalogExtension(approved.pkgName)==approved) { "Extension changed; reload and review" }
+        // Obsolete packages may disappear entirely and return a null extension.
+        val payload=json("mutation NooirUninstallExtension { updateExtension(input: { id: "+
+            MiniJson.quote(approved.pkgName)+", patch: { uninstall: true } }) { extension { pkgName isInstalled } } }")
+            .obj("updateExtension")["extension"]
+        if(payload!=null) {
+            val row=payload.asObject()
+            require(row.str("pkgName")==approved.pkgName && row["isInstalled"]==false) { "Uninstall response not confirmed" }
+        }
+        val fresh=exactCatalogExtension(approved.pkgName)
+        require(fresh==null || !fresh.installed) { "Uninstall not confirmed; reload before retrying" }
+    }
+
     /** Pinned v2.4.2366 AddExtensionStoreInput. Explicit user consent only.
      * Upstream may canonicalize a legacy URL or follow indexV2, and upserts
      * its canonical row. A changed response is reported, never rolled back

@@ -2,6 +2,7 @@ package dev.nooir.desktop.compose
 
 import com.sun.net.httpserver.HttpServer
 import dev.nooir.desktop.suwayomi.DesktopBackupTransport
+import dev.nooir.desktop.suwayomi.SuwayomiClient
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -12,6 +13,23 @@ fun main() {
     val url = "https://example.org/synthetic/repo.json"
     val installed = AtomicBoolean(false)
     val calls = AtomicInteger(0)
+    val rejectMutation = AtomicBoolean(false)
+    val loseResponse = AtomicBoolean(false)
+    val exactQueries = AtomicInteger(0)
+    val fullQueries = AtomicInteger(0)
+    val duplicateRows = AtomicBoolean(false)
+    val membership = AtomicBoolean(false)
+    val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
+    val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    val categoryWrites = AtomicInteger(0)
+    val updateRunning=AtomicBoolean(false)
+    val updateWrites=AtomicInteger(0)
+    val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
+    val chunked=AtomicBoolean(false)
+    val noteWrites=AtomicInteger(0)
+    val uninstallWrites=AtomicInteger(0)
+    val pendingDownloads=AtomicBoolean(false)
+    val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
@@ -20,15 +38,83 @@ fun main() {
         try {
             val q = exchange.requestBody.readNBytes(200001).toString(Charsets.UTF_8)
             val body = when {
+                "NooirMangaNote" in q -> {
+                    val rows=if(chunked.get())"""{"mangaId":1,"key":"webUI_notes_length","value":"2"}""" else
+                        note.get()?.let{"""{"mangaId":1,"key":"webUI_notes","value":"$it"}"""} .orEmpty()
+                    """{"data":{"manga":{"id":1,"meta":[$rows]}}}"""
+                }
+                "NooirSaveMangaNote" in q -> {
+                    check("webUI_notes" in q && "New note" in q)
+                    note.set("New note");noteWrites.incrementAndGet()
+                    """{"data":{"setMangaMeta":{"meta":{"mangaId":1,"key":"webUI_notes","value":"New note"}}}}"""
+                }
+                "NooirMangaMembership" in q -> """{"data":{"manga":{"id":1,"inLibrary":${membership.get()}}}}"""
+                "NooirLibraryMembership" in q -> {
+                    membership.set("inLibrary: true" in q)
+                    """{"data":{"updateManga":{"manga":{"id":1,"inLibrary":${membership.get()}}}}}"""
+                }
+                "NooirLibraryUpdateStatus" in q -> """{"data":{"libraryUpdateStatus":{"jobsInfo":{"isRunning":${updateRunning.get()},"totalJobs":2,"finishedJobs":0,"skippedCategoriesCount":0,"skippedMangasCount":1}}}}"""
+                "NooirRequestLibraryUpdate" in q -> {
+                    check("categories: [2]" in q && updateRunning.compareAndSet(false,true))
+                    updateWrites.incrementAndGet()
+                    """{"data":{"updateLibrary":{"updateStatus":{"jobsInfo":{"isRunning":true,"totalJobs":2,"finishedJobs":0,"skippedCategoriesCount":0,"skippedMangasCount":1}}}}}"""
+                }
+                "NooirCreateCategory" in q -> {
+                    check(createdCategory.compareAndSet(null,"Favorites"))
+                    categoryWrites.incrementAndGet()
+                    """{"data":{"createCategory":{"category":{"id":3,"name":"Favorites","order":3}}}}"""
+                }
+                "NooirRenameCategory" in q -> {
+                    check("id: 3" in q && createdCategory.compareAndSet("Favorites","Favorites renamed"))
+                    categoryWrites.incrementAndGet()
+                    """{"data":{"updateCategory":{"category":{"id":3,"name":"Favorites renamed","order":3}}}}"""
+                }
+                "NooirCategories" in q -> {
+                    val extra=createdCategory.get()
+                    val nodes=if(extra==null)"" else """,{"id":3,"name":"$extra","order":3}"""
+                    """{"data":{"categories":{"totalCount":${if(extra==null)2 else 3},"nodes":[{"id":1,"name":"Reading","order":1},{"id":2,"name":"Finished","order":2}$nodes]}}}"""
+                }
+                "NooirMangaCategoryIds" in q -> {
+                    val ids = categoryIds.get()
+                    val nodes = ids.joinToString(",") { """{"id":$it}""" }
+                    """{"data":{"manga":{"id":1,"categories":{"totalCount":${ids.size},"nodes":[$nodes]}}}}"""
+                }
+                "NooirSetMangaCategories" in q -> {
+                    check("addToCategories: [2]" in q && "removeFromCategories: [1]" in q)
+                    categoryIds.set(setOf(2))
+                    """{"data":{"updateMangaCategories":{"manga":{"id":1}}}}"""
+                }
+                "query NooirManga {" in q -> """{"data":{"manga":{"id":1,"title":"Synthetic manga","author":"QA","description":"Updated description","status":"ONGOING","genre":["Mystery"],"realUrl":"${sourceUrl.get()}","updateStrategy":"ALWAYS_UPDATE","chaptersAge":"86400","source":{"displayName":"Fixture"},"firstUnreadChapter":null,"chapters":{"nodes":[]}}}}"""
                 "NooirBackupStores" in q ->
                     """{"data":{"extensionStores":{"totalCount":1,"nodes":[{"name":"Synthetic","badgeLabel":"QA","signingKey":"${key.get()}","contactWebsite":"https://example.org","contactDiscord":null,"indexUrl":"$url","isLegacy":true,"extensionListUrl":null}]}}}"""
-                "NooirBackupCatalog" in q ->
+                "NooirExactCatalog" in q -> {
+                    exactQueries.incrementAndGet()
+                    check("equalTo:" in q && "synthetic.catalog" in q)
+                    if (duplicateRows.get()) """{"data":{"extensions":{"totalCount":2,"nodes":[${node()},${node()}]}}}"""
+                    else """{"data":{"extensions":{"totalCount":1,"nodes":[${node()}]}}}"""
+                }
+                "NooirBackupCatalog" in q -> {
+                    fullQueries.incrementAndGet()
                     """{"data":{"extensions":{"totalCount":1,"nodes":[${node()}]}}}"""
+                }
+                "NooirDownloadStatus" in q -> {
+                    val queue=if(pendingDownloads.get())"""{"state":"QUEUED","tries":0,"position":0,"chapter":{"id":3,"mangaId":1,"name":"Fixture"},"manga":{"id":1,"title":"Fixture"}}""" else ""
+                    """{"data":{"downloadStatus":{"state":"STOPPED","queue":[$queue]}}}"""
+                }
+                "NooirUninstallExtension" in q -> {
+                    check("uninstall: true" in q && installed.compareAndSet(true,false))
+                    uninstallWrites.incrementAndGet()
+                    """{"data":{"updateExtension":{"extension":{"pkgName":"synthetic.catalog","isInstalled":false}}}}"""
+                }
                 "NooirRecoverExtension" in q -> {
                     check("synthetic.catalog" in q && "install: true" in q)
                     calls.incrementAndGet()
-                    check(installed.compareAndSet(false,true))
-                    """{"data":{"updateExtension":{"extension":${node()}}}}"""
+                    if (rejectMutation.get()) """{"errors":[{"message":"synthetic private diagnostic"}]}"""
+                    else {
+                        check(installed.compareAndSet(false,true))
+                        if (loseResponse.get()) """{"errors":[{"message":"synthetic uncertain response"}]}"""
+                        else """{"data":{"updateExtension":{"extension":${node()}}}}"""
+                    }
                 }
                 else -> error("Unexpected operation")
             }.toByteArray()
@@ -42,7 +128,7 @@ fun main() {
         val store = api.extensionStores().single()
         val item = api.extensionCatalog().single()
         check(!item.installed && calls.get() == 0)
-        check(runCatching { api.installCatalogExtension(item.copy(versionCode = null), store) }.isFailure)
+        check((runCatching { api.installCatalogExtension(item.copy(versionCode = null), store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure)?.stage == DesktopBackupTransport.CatalogInstallStage.REVIEW)
         key.set("changed-key")
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
         key.set("synthetic-key")
@@ -50,10 +136,212 @@ fun main() {
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
         check(calls.get() == 0)
         version.set("7")
-        check(api.installCatalogExtension(item, store) == setOf(42L))
-        check(calls.get() == 1 && api.extensionCatalog().single().installed)
+        duplicateRows.set(true)
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
-        check(calls.get() == 1)
+        check(calls.get() == 0)
+        duplicateRows.set(false)
+        rejectMutation.set(true)
+        val rejected = runCatching { api.installCatalogExtension(item, store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure
+        check(rejected?.stage == DesktopBackupTransport.CatalogInstallStage.MUTATION)
+        check(rejected?.message?.contains("synthetic private diagnostic") == false)
+        check(!installed.get() && calls.get() == 1)
+        check(rejected?.readback == DesktopBackupTransport.CatalogInstallReadback.NOT_INSTALLED)
+        check(fullQueries.get() == 1)
+        rejectMutation.set(false)
+        check(api.installCatalogExtension(item, store) == setOf(42L))
+        check(calls.get() == 2 && api.extensionCatalog().single().installed)
+        check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
+        check(calls.get() == 2)
+        check(fullQueries.get() == 2 && exactQueries.get() >= 4)
+        installed.set(false)
+        loseResponse.set(true)
+        val uncertain = runCatching { api.installCatalogExtension(item, store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure
+        check(uncertain?.readback == DesktopBackupTransport.CatalogInstallReadback.INSTALLED)
+        check(calls.get() == 3 && installed.get() && fullQueries.get() == 2)
         println("PASS: reviewed catalogue install and stale identity refusal")
+        println("PASS: targeted lookup and uncertain mutation readback")
+        val client = SuwayomiClient("http://127.0.0.1:" + server.address.port)
+        check(!client.mangaInLibrary(1))
+        check(client.setMangaInLibrary(1, true) && client.mangaInLibrary(1))
+        check(client.mangaCategoryIds(1) == setOf(1))
+        check(runCatching { client.setMangaCategories(1, emptySet(), setOf(2)) }.isFailure)
+        client.setMangaCategories(1, setOf(1), setOf(2))
+        check(client.mangaCategoryIds(1) == setOf(2))
+        check(!client.setMangaInLibrary(1, false) && !client.mangaInLibrary(1))
+        println("PASS: verified membership, category changes and stale review refusal")
+        check(runCatching{client.createCategory("reading")}.isFailure)
+        val created=client.createCategory("Favorites")
+        check(created.id==3&&created.name=="Favorites")
+        check(runCatching{client.renameCategory(created.copy(name="Stale"),"Favorites renamed")}.isFailure)
+        val renamed=client.renameCategory(created,"Favorites renamed")
+        check(renamed.name=="Favorites renamed"&&categoryWrites.get()==2)
+        check(client.categories().map{it.name}==listOf("Reading","Finished","Favorites renamed"))
+        check(client.mangaCategoryIds(1)==setOf(2))
+        println("PASS: category creation and rename with readback and existing membership preserved")
+        check(!client.libraryUpdateStatus().running)
+        check(runCatching{client.requestLibraryUpdate(999)}.isFailure)
+        check(client.requestLibraryUpdate(2).running)
+        check(client.libraryUpdateStatus().running)
+        check(runCatching{client.requestLibraryUpdate(2)}.isFailure&&updateWrites.get()==1)
+        println("PASS: explicit library update, category validation and active update refusal")
+        val detail = client.manga(1)
+        check(detail.description == "Updated description" && detail.sourceName == "Fixture" && detail.genres == listOf("Mystery"))
+        check(detail.status == "ONGOING" && detail.chaptersAgeSeconds == 86400L && detail.realUrl == sourceUrl.get())
+        for (unsafe in listOf("file:///tmp/test", "javascript:alert(1)", "https://user:password@example.org/test", "relative/path")) {
+            sourceUrl.set(unsafe)
+            check(client.manga(1).realUrl == null)
+        }
+        println("PASS: fresh detail metadata and source URL validation")
+        check(client.setMangaInLibrary(1,true))
+        check(client.mangaNote(1)==null)
+        check(client.saveMangaNote(1,null,"New note")=="New note")
+        check(client.mangaNote(1)=="New note")
+        check(runCatching{client.saveMangaNote(1,null,"Overwrite")}.isFailure)
+        check(runCatching{client.saveMangaNote(1,"New note","a".repeat(4001))}.isFailure)
+        chunked.set(true)
+        check(runCatching{client.mangaNote(1)}.isFailure)
+        check(runCatching{client.saveMangaNote(1,"New note","Overwrite")}.isFailure&&noteWrites.get()==1)
+        chunked.set(false)
+        check(client.mangaNote(1)=="New note")
+        check(!client.setMangaInLibrary(1,false))
+        println("PASS: manga notes, stale review refusal and chunked note preservation")
+        val reviewedRemoval=requireNotNull(api.exactCatalogExtension(item.pkgName))
+        check(reviewedRemoval.installed)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval)}.isFailure&&uninstallWrites.get()==0)
+        updateRunning.set(false)
+        pendingDownloads.set(true)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval)}.isFailure&&uninstallWrites.get()==0)
+        pendingDownloads.set(false)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval.copy(versionName="stale"))}.isFailure&&uninstallWrites.get()==0)
+        api.uninstallCatalogExtension(reviewedRemoval)
+        check(!installed.get()&&uninstallWrites.get()==1)
+        println("PASS: reviewed extension removal and active operation refusal")
     } finally { server.stop(0) }
+    val appearanceRoot=java.nio.file.Files.createTempDirectory("nooir-appearance-test-")
+    try {
+        val store=AppearancePreferenceStore(appearanceRoot)
+        check(store.load()==AppearancePreferences())
+        val choice=AppearancePreferences(false,NooirAccent.PINK)
+        store.save(choice)
+        check(AppearancePreferenceStore(appearanceRoot).load()==choice)
+        check(nooirAppearance(choice).primary==NooirAccent.PINK.light)
+        check(nooirAppearance(choice.copy(dark=true)).primary==NooirAccent.PINK.dark)
+        check(nooirAppearance(AppearancePreferences()).primary==androidx.compose.material3.darkColorScheme().primary)
+        val file=appearanceRoot.resolve("appearance-preferences-v1.txt")
+        java.nio.file.Files.writeString(file,"FUTURE_FORMAT")
+        check(runCatching{store.save(choice)}.isFailure)
+        check(java.nio.file.Files.readString(file)=="FUTURE_FORMAT")
+        println("PASS: appearance persistence, original default and invalid-file protection")
+    } finally { appearanceRoot.toFile().deleteRecursively() }
+    // Explicit CI-only opt-in. Default smoke runs remain network-free.
+    System.getenv("NOOIR_REAL_EXTENSION_FIXTURE_JAR")?.let { verifyRealSignedFixture(java.io.File(it)) }
+}
+
+/** Exercises the actual pinned installer, APK conversion/class loading and reader.
+ * Only an independently signed, locally built synthetic APK is served by the
+ * test HTTPS repository. Never use an existing user library or third-party APK. */
+private fun verifyRealSignedFixture(jar:java.io.File) {
+    check(System.getenv("GITHUB_ACTIONS") == "true") { "Real fixture is isolated CI only" }
+    val root = java.nio.file.Files.createTempDirectory("nooir-real-extension-fixture-")
+    val manager = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root)
+    val pkg = "dev.nooir.qa.extension"
+    val sourceId = 9130000000000416L
+    val repo = "https://127.0.0.1/repo.json"
+    try {
+        val endpoint = manager.start(jar, startupTimeoutSeconds = 150)
+        val transport = DesktopBackupTransport(endpoint)
+        val client = SuwayomiClient(endpoint)
+        check(transport.extensionStores().isEmpty()) { "Fixture backend must start with no configured stores" }
+        check(client.library(0, 100).mangas.isEmpty()) { "Fixture backend must start with an empty library" }
+        // Seed ONLY the loopback QA repository through the real backend mutation.
+        // The production public-HTTPS repository admission policy is unchanged.
+        val request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(endpoint + "/api/graphql"))
+            .timeout(java.time.Duration.ofSeconds(60)).header("Content-Type","application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                """{"query":"mutation FixtureStore { addExtensionStore(input:{indexUrl:\"https://127.0.0.1/repo.json\"}) { extensionStore { indexUrl } } }"}"""
+            )).build()
+        val response = java.net.http.HttpClient.newHttpClient().send(request,java.net.http.HttpResponse.BodyHandlers.ofString())
+        check(response.statusCode() == 200 && !response.body().contains("\"errors\"")) { "Synthetic repository registration failed: " + response.body().take(1000) }
+        val store = transport.extensionStores().single()
+        check(store.indexUrl == repo && store.signingKey.equals(System.getenv("NOOIR_FIXTURE_SIGNER"),ignoreCase=true))
+        transport.refreshExtensionCatalogue()
+        val item = requireNotNull(transport.exactCatalogExtension(pkg)) { "Fixture missing after real catalogue refresh" }
+        check(!item.installed && item.indexUrl == repo && item.versionName == "1.6.1" && item.versionCode == 1L)
+        println("PASS: real pinned server synthetic repository and exact catalogue identity")
+        val registered = transport.installCatalogExtension(item,store)
+        check(registered == setOf(sourceId))
+        check(client.sources(0,100).sources.any { it.id == sourceId })
+        println("PASS: real signed APK installed and loaded through native catalogue transport")
+        val card = client.browse(sourceId,dev.nooir.desktop.suwayomi.SuwayomiBrowseMode.SEARCH,searchTerm="Nooir")
+            .mangas.single { it.title == "Nooir Signed Fixture Manga" }
+        client.refreshManga(card.id)
+        val manga = client.manga(card.id)
+        check(manga.chapters.size == 1 && manga.sourceName != null)
+        check(client.setMangaInLibrary(card.id,true) && client.mangaInLibrary(card.id))
+        val originalNote=client.mangaNote(card.id)
+        check(originalNote==null)
+        val fixtureNote="QA note: \"quoted\"\nSecond line"
+        check(client.saveMangaNote(card.id,originalNote,fixtureNote)==fixtureNote)
+        check(client.mangaNote(card.id)==fixtureNote)
+        check(runCatching{client.saveMangaNote(card.id,originalNote,"Stale write")}.isFailure)
+        println("PASS: real pinned backend manga note read/write and stale-review refusal")
+        val chapter = manga.chapters.single()
+        val opened = client.openOnlineChapter(card.id,chapter.id)
+        check(opened.pageCount == 2)
+        repeat(2) { index ->
+            val image = javax.imageio.ImageIO.read(client.onlinePage(opened,index).inputStream())
+            check(image != null && image.width == 64 && image.height == 96)
+            check(image.getRGB(0,0) == if(index == 0) java.awt.Color.RED.rgb else java.awt.Color.BLUE.rgb)
+            image.flush()
+        }
+        println("PASS: real installed source search, details, membership and two ordered page decodes")
+        // Pinned DownloadManager.addMultipleToQueue automatically starts newly
+        // queued chapters. An unconditional second start can race a tiny job
+        // finishing and then wait for a STARTED event on an empty queue.
+        client.enqueue(listOf(chapter.id))
+        val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(90)
+        while(!client.manga(card.id).chapters.single().downloaded && System.nanoTime()<deadline) {
+            check(client.downloadStatus().queue.none { it.chapterId==chapter.id && it.state=="ERROR" }) { "Fixture download failed" }
+            Thread.sleep(1000)
+        }
+        check(client.manga(card.id).chapters.single().downloaded) { "Fixture download timed out" }
+        val cbz=root.resolve("fixture.cbz").toFile()
+        client.downloadCbz(chapter.id,cbz)
+        java.util.zip.ZipFile(cbz).use { zip ->
+            val images=zip.entries().toList().filter { !it.isDirectory && it.name.lowercase().endsWith(".png") }
+            check(images.size==2) { "Expected two PNG pages in fixture CBZ" }
+        }
+        println("PASS: actual extension chapter download and CBZ export")
+        val reviewedRemoval=requireNotNull(transport.exactCatalogExtension(pkg))
+        transport.uninstallCatalogExtension(reviewedRemoval)
+        check(transport.exactCatalogExtension(pkg)?.installed!=true)
+        check(client.sources(0,100).sources.none{it.id==sourceId})
+        check(client.mangaInLibrary(card.id)&&client.mangaNote(card.id)==fixtureNote)
+        transport.refreshExtensionCatalogue()
+        val reinstall=requireNotNull(transport.exactCatalogExtension(pkg))
+        check(transport.installCatalogExtension(reinstall,store)==setOf(sourceId))
+        check(client.mangaInLibrary(card.id)&&client.mangaNote(card.id)==fixtureNote)
+        check(client.manga(card.id).chapters.single().downloaded)
+        val restored=root.resolve("fixture-reinstalled.cbz").toFile()
+        client.downloadCbz(chapter.id,restored)
+        java.util.zip.ZipFile(restored).use{zip->
+            check(zip.entries().toList().count{!it.isDirectory&&it.name.lowercase().endsWith(".png")}==2)
+        }
+        println("PASS: real uninstall/reinstall preserves library, notes and downloaded chapter")
+    } catch (failure:Throwable) {
+        val log=root.resolve("server-output.log").toFile()
+        if(log.isFile) {
+            // Synthetic test root only; no personal credentials or URLs.
+            java.io.RandomAccessFile(log,"r").use {
+                val count=minOf(it.length(),64L*1024).toInt()
+                it.seek(it.length()-count)
+                val bytes=ByteArray(count)
+                it.readFully(bytes)
+                System.err.println("BEGIN synthetic extension backend diagnostic")
+                System.err.println(bytes.toString(Charsets.UTF_8))
+                System.err.println("END synthetic extension backend diagnostic")
+            }
+        }
+        throw failure
+    } finally { manager.close() }
 }

@@ -34,6 +34,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -218,6 +219,46 @@ internal class ReaderPreferenceStore(private val root:Path=DesktopDataHome.root(
             catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
         }finally{Files.deleteIfExists(temp)}
     }
+}
+
+/** Separate optional appearance preferences; no reader or library migration. */
+internal enum class NooirAccent(val label:String,val light:Color,val dark:Color) {
+    DEFAULT("Default",Color.Unspecified,Color.Unspecified),
+    PINK("Rose",Color(0xFF96436B),Color(0xFFFFAFD2)),
+    BLUE("Ocean",Color(0xFF295F99),Color(0xFFA6C8FF)),
+    GREEN("Forest",Color(0xFF286B48),Color(0xFF91D9AA)),
+    TEAL("Teal",Color(0xFF176B6D),Color(0xFF85D6D8))
+}
+internal data class AppearancePreferences(val dark:Boolean=true,val accent:NooirAccent=NooirAccent.DEFAULT)
+internal class AppearancePreferenceStore(private val root:Path=DesktopDataHome.root()) {
+    private val file=root.resolve("appearance-preferences-v1.txt")
+    fun load():AppearancePreferences {
+        if(Files.notExists(file,NOFOLLOW_LINKS))return AppearancePreferences()
+        require(Files.isRegularFile(file,NOFOLLOW_LINKS))
+        val bytes=Files.newInputStream(file).use{it.readNBytes(257)}
+        require(bytes.size in 1..256)
+        val lines=bytes.toString(Charsets.UTF_8).trimEnd('\r','\n').lines()
+        require(lines.size==3&&lines[0]=="MIHONNOOIR_APPEARANCE_V1")
+        return AppearancePreferences(lines[1].toBooleanStrict(),NooirAccent.valueOf(lines[2]))
+    }
+    fun save(p:AppearancePreferences) {
+        load() // Preserve corrupt or future-version preferences for recovery.
+        Files.createDirectories(root)
+        val temp=Files.createTempFile(root,".appearance-",".tmp")
+        try {
+            Files.writeString(temp,listOf("MIHONNOOIR_APPEARANCE_V1",p.dark.toString(),p.accent.name).joinToString("\n",postfix="\n"))
+            try { Files.move(temp,file,ATOMIC_MOVE,REPLACE_EXISTING) }
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
+        } finally { Files.deleteIfExists(temp) }
+    }
+}
+internal fun nooirAppearance(p:AppearancePreferences):ColorScheme {
+    val base=if(p.dark) darkColorScheme() else lightColorScheme()
+    if(p.accent==NooirAccent.DEFAULT)return base
+    val accent=if(p.dark)p.accent.dark else p.accent.light
+    return base.copy(primary=accent,onPrimary=if(p.dark)Color(0xFF161616) else Color.White,
+        primaryContainer=if(p.dark)p.accent.light else p.accent.dark,
+        onPrimaryContainer=if(p.dark)Color.White else Color(0xFF161616))
 }
 
 @Composable
@@ -495,6 +536,57 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
 }
 
 @Composable
+private fun MangaNotesDialog(client:SuwayomiClient,id:Int,close:()->Unit) {
+    var reviewed by remember(id){mutableStateOf<String?>(null)}
+    var draft by remember(id){mutableStateOf("")}
+    var ready by remember(id){mutableStateOf(false)}
+    var busy by remember(id){mutableStateOf(false)}
+    var message by remember(id){mutableStateOf("")}
+    var discard by remember(id){mutableStateOf(false)}
+    var saveBlocked by remember(id){mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,id){
+        request{client.mangaNote(id)}.fold({
+            reviewed=it;draft=it.orEmpty();ready=true
+        },{
+            message="Notes could not be loaded safely. Existing chunked or unfamiliar notes are not overwritten."
+        })
+    }
+    fun closeReviewed(){
+        if(!busy){if(ready&&draft!=reviewed.orEmpty())discard=true else close()}
+    }
+    AlertDialog(onDismissRequest={closeReviewed()},title={Text("Manga notes")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Private note stored in the local reading service. Plain text or Markdown source; no rich-text rendering.",style=MaterialTheme.typography.bodySmall)
+            if(ready) {
+                OutlinedTextField(draft,{if(it.length<=4000)draft=it},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=150.dp,max=300.dp),label={Text("Notes")})
+                Text("${draft.length} / 4000",style=MaterialTheme.typography.labelSmall)
+            }
+            if(!ready&&message.isBlank())CircularProgressIndicator()
+            if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={Button(enabled=ready&&!busy&&!saveBlocked&&draft!=reviewed.orEmpty()&&draft.length<=4000,onClick={
+            val value=draft
+            val original=reviewed
+            busy=true;message=""
+            scope.launchProtected(operations){
+                try{
+                    val saved=withContext(Dispatchers.IO){client.saveMangaNote(id,original,value)}
+                    reviewed=saved;draft=saved;message="Note saved."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){message="Save not confirmed. Your draft is retained here; reopen and review server notes before retrying.";saveBlocked=true}
+                finally{busy=false}
+            }
+        }){Text("Save")}},
+        dismissButton={TextButton(enabled=!busy,onClick={closeReviewed()}){Text("Close")}})
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Discard draft?")},
+        text={Text("Unsaved changes will be discarded.")},
+        confirmButton={TextButton(onClick=close){Text("Discard")}},
+        dismissButton={TextButton(onClick={discard=false}){Text("Keep editing")}})
+}
+
+@Composable
 private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: String = "‹ Library", refreshAllowed: Boolean = false, back: () -> Unit) {
     var state by remember(card.id) { mutableStateOf<Result<SuwayomiManga>?>(null) }
     var opened by remember(card.id) { mutableStateOf<SuwayomiChapter?>(null) }
@@ -515,6 +607,20 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var downloadConfirm by remember(card.id) { mutableStateOf<List<Int>>(emptyList()) }
     var downloadStatus by remember(card.id) { mutableStateOf("") }
     var downloading by remember(card.id) { mutableStateOf(false) }
+    var membership by remember(card.id) { mutableStateOf<Boolean?>(null) }
+    var membershipBusy by remember(card.id) { mutableStateOf(false) }
+    var membershipRevision by remember(card.id) { mutableStateOf(0) }
+    var membershipStatus by remember(card.id) { mutableStateOf("") }
+    var removeConfirm by remember(card.id) { mutableStateOf(false) }
+    var categoriesOpen by remember(card.id) { mutableStateOf(false) }
+    var categoryOptions by remember(card.id) { mutableStateOf<List<SuwayomiCategory>?>(null) }
+    var originalCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
+    var pickedCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
+    var categoryError by remember(card.id) { mutableStateOf(false) }
+    var detailMenuOpen by remember(card.id) { mutableStateOf(false) }
+    var metadataOpen by remember(card.id) { mutableStateOf(false) }
+    var notesOpen by remember(card.id) { mutableStateOf(false) }
+    var sourceLinkAction by remember(card.id) { mutableStateOf<String?>(null) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
@@ -525,22 +631,156 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
         }
         consumedRefresh = refreshRevision
     }
+    LaunchedEffect(client, card.id, membershipRevision, reloadRevision) {
+        membership = null
+        val result = request { client.mangaInLibrary(card.id) }
+        membership = result.getOrNull()
+        if (result.isFailure && membershipStatus.isBlank()) membershipStatus = "Library status unavailable. Reload to retry."
+    }
+    fun changeMembership(target: Boolean) {
+        membershipBusy = true
+        membershipStatus = ""
+        scope.launchProtected(operations) {
+            try {
+                withContext(Dispatchers.IO) {
+                    client.setMangaInLibrary(card.id, target)
+                    check(client.mangaInLibrary(card.id) == target)
+                }
+                membershipStatus = if (target) "Added to library." else "Removed from library."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { membershipStatus = "Library change not confirmed. Reload before retrying." }
+            finally { membership = null; membershipRevision++; membershipBusy = false }
+        }
+    }
     val chapter = opened
     if (chapter != null) {
         Reader(client, card, chapter) { opened = null; reloadRevision++ }
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
-        TextButton(onClick = back, enabled = !downloading) { Text(backLabel) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = back, enabled = !downloading && !membershipBusy) { Text(backLabel) }
+            Spacer(Modifier.weight(1f))
+            val current = membership
+            TextButton(onClick = { if (current == true) removeConfirm = true else if (current == false) changeMembership(true) },
+                enabled = current != null && !membershipBusy && !downloading) {
+                Text(when (current) { true -> "♥ In library"; false -> "♡ Add to library"; null -> "Library status unavailable" })
+            }
+            Box {
+                TextButton(onClick = { detailMenuOpen = true }, enabled = !membershipBusy && !downloading) { Text("More ⋮") }
+                DropdownMenu(expanded = detailMenuOpen, onDismissRequest = { detailMenuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Refresh") }, enabled = state != null, onClick = { detailMenuOpen = false; refreshRevision++ })
+                    DropdownMenuItem(text = { Text("Reload details") }, onClick = { detailMenuOpen = false; membershipStatus = ""; membershipRevision++; reloadRevision++ })
+                    DropdownMenuItem(text = { Text("Edit categories") }, enabled = current == true, onClick = { detailMenuOpen = false; categoriesOpen = true })
+                    DropdownMenuItem(text = { Text("Manga notes") }, enabled = current == true, onClick = { detailMenuOpen = false; notesOpen = true })
+                    DropdownMenuItem(text = { Text("Full manga details") }, enabled = state?.isSuccess == true, onClick = { detailMenuOpen = false; metadataOpen = true })
+                    DropdownMenuItem(text = { Text("Open source in browser") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Open" })
+                    DropdownMenuItem(text = { Text("Share / copy source link") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Copy" })
+                }
+            }
+        }
+        if (notesOpen) MangaNotesDialog(client,card.id){notesOpen=false}
+        if (metadataOpen) {
+            val detail = state?.getOrNull()
+            AlertDialog(onDismissRequest = { metadataOpen = false }, title = { Text(detail?.title ?: card.title) },
+                text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (detail != null) {
+                        Text(listOfNotNull(detail.status, detail.sourceName).joinToString(" · "))
+                        if (detail.genres.isNotEmpty()) Text(detail.genres.joinToString(" · "))
+                        Text(detail.description.orEmpty().ifBlank { "No description available." })
+                        detail.chaptersAgeSeconds?.let { Text("Chapters last checked ${it / 86400} days ago", style = MaterialTheme.typography.bodySmall) }
+                        detail.updateStrategy?.let { Text("Source update strategy: " + it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
+                    }
+                } }, confirmButton = { TextButton(onClick = { metadataOpen = false }) { Text("Close") } })
+        }
+        val linkAction = sourceLinkAction
+        if (linkAction != null) {
+            val link = state?.getOrNull()?.realUrl
+            AlertDialog(onDismissRequest = { sourceLinkAction = null }, title = { Text(if (linkAction == "Open") "Open source in system browser?" else "Copy source link?") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(link.orEmpty(), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Text(if (linkAction == "Open") "This opens your external browser. Backend login cookies are not shared." else "Review the URL before sharing. Source links may include private information.")
+                } },
+                confirmButton = { Button(enabled = link != null, onClick = {
+                    sourceLinkAction = null
+                    if (link != null) {
+                        try {
+                            if (linkAction == "Open") {
+                                val desktop = java.awt.Desktop.getDesktop()
+                                check(desktop.isSupported(java.awt.Desktop.Action.BROWSE))
+                                desktop.browse(java.net.URI(link))
+                            } else {
+                                java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(link), null)
+                                membershipStatus = "Source link copied."
+                            }
+                        } catch (e: Exception) { membershipStatus = "Source link action unavailable on this desktop." }
+                    }
+                }) { Text(if (linkAction == "Open") "Open browser" else "Copy link") } },
+                dismissButton = { TextButton(onClick = { sourceLinkAction = null }) { Text("Cancel") } })
+        }
+        if (categoriesOpen) {
+            LaunchedEffect(card.id) {
+                categoryOptions = null; categoryError = false
+                val result = request { client.categories().filter { it.id > 0 } to client.mangaCategoryIds(card.id).filter { it > 0 }.toSet() }
+                result.fold({ (options, ids) ->
+                    if (ids.all { id -> options.any { it.id == id } }) {
+                        categoryOptions = options; originalCategories = ids; pickedCategories = ids
+                    } else categoryError = true
+                }, { categoryError = true })
+            }
+            AlertDialog(onDismissRequest = { categoriesOpen = false }, title = { Text("Edit categories") },
+                text = {
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        val options = categoryOptions
+                        if (categoryError) Text("Categories unavailable or changed. Close and reopen to review.")
+                        else if (options == null) CircularProgressIndicator()
+                        else {
+                            if (options.isEmpty()) Text("No custom categories available.")
+                            Text("No custom selection uses the default category.")
+                            options.forEach { category ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = category.id in pickedCategories, onCheckedChange = { checked ->
+                                        pickedCategories = if (checked) pickedCategories + category.id else pickedCategories - category.id
+                                    })
+                                    Text(category.name)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(enabled = categoryOptions != null && !categoryError && !membershipBusy, onClick = {
+                        val reviewed = originalCategories; val selected = pickedCategories
+                        categoriesOpen = false; membershipBusy = true; membershipStatus = ""
+                        scope.launchProtected(operations) {
+                            try {
+                                withContext(Dispatchers.IO) { client.setMangaCategories(card.id, reviewed, selected) }
+                                membershipStatus = "Categories saved."
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { membershipStatus = "Category change not confirmed. Reopen to review." }
+                            finally { membershipBusy = false; reloadRevision++ }
+                        }
+                    }) { Text("Save") }
+                }, dismissButton = { TextButton(onClick = { categoriesOpen = false }) { Text("Cancel") } })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Cover(client, card, Modifier.width(128.dp).height(184.dp))
             Column(Modifier.weight(1f)) {
-                Text(card.title, style = MaterialTheme.typography.headlineMedium)
-                Text(card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                Text(card.description.orEmpty(), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                Text(state?.getOrNull()?.title ?: card.title, style = MaterialTheme.typography.headlineMedium)
+                Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                val detail = state?.getOrNull()
+                val sourceStatus = listOfNotNull(detail?.status?.replace('_', ' '), detail?.sourceName).joinToString(" · ")
+                if (sourceStatus.isNotBlank()) Text(sourceStatus, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!detail?.genres.isNullOrEmpty()) Text(detail!!.genres.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                Text((detail?.description ?: card.description).orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (membershipStatus.isNotBlank()) Text(membershipStatus, style = MaterialTheme.typography.bodySmall)
             }
         }
+        if (removeConfirm) AlertDialog(onDismissRequest = { removeConfirm = false }, title = { Text("Remove from library?") },
+            text = { Text("Remove this title from the library? No explicit download or progress deletion will be requested.") },
+            confirmButton = { Button(onClick = { removeConfirm = false; changeMembership(false) }, enabled = !membershipBusy) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removeConfirm = false }) { Text("Cancel") } })
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Chapters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -553,7 +793,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }
             }
             TextButton(onClick = { filterOpen = true }, enabled = state?.isSuccess == true && !downloading) { Text("Filter / sort") }
-            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh chapters") }
+            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh") }
         }
         val result = state
         if (result == null) CircularProgressIndicator()
@@ -677,6 +917,13 @@ private fun Library(client: SuwayomiClient) {
     var categories by remember { mutableStateOf<List<SuwayomiCategory>>(emptyList()) }
     var categoryId by remember { mutableStateOf<Int?>(null) }
     var categoryError by remember { mutableStateOf(false) }
+    var manageCategories by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
+    var categoryName by remember { mutableStateOf("") }
+    var categoryBusy by remember { mutableStateOf(false) }
+    var categoryMessage by remember { mutableStateOf("") }
+    val categoryOperations=LocalOperations.current
+    val categoryScope=rememberCoroutineScope()
     LaunchedEffect(client, revision) {
         request { client.categories() }.fold({ values ->
             categories = values; categoryError = false
@@ -708,9 +955,45 @@ private fun Library(client: SuwayomiClient) {
         }
     }
     val card = selected
-    if (card != null) Details(client, card) { selected = null }
+    if (card != null) Details(client, card) { selected = null; revision++ }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Library", style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("Library", style = MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            TextButton(onClick={editingCategory=null;categoryName="";categoryMessage="";manageCategories=true},
+                enabled=!categoryError&&!categoryBusy){Text("Manage categories")}
+        }
+        if(manageCategories) AlertDialog(
+            onDismissRequest={if(!categoryBusy)manageCategories=false},
+            title={Text("Manage categories")},
+            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("Create or rename categories without changing manga membership.")
+                categories.filter{it.id>0}.forEach { category ->
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(category.name,modifier=Modifier.weight(1f))
+                        TextButton(enabled=!categoryBusy,onClick={editingCategory=category;categoryName=category.name;categoryMessage=""}){Text("Rename")}
+                    }
+                }
+                if(editingCategory!=null) TextButton(enabled=!categoryBusy,onClick={editingCategory=null;categoryName="";categoryMessage=""}){Text("Create new instead")}
+                OutlinedTextField(categoryName,{categoryName=it.take(100)},enabled=!categoryBusy,singleLine=true,
+                    label={Text(if(editingCategory==null)"New category name" else "Rename category")})
+                if(categoryMessage.isNotBlank()) Text(categoryMessage,style=MaterialTheme.typography.bodySmall)
+            }},
+            confirmButton={Button(enabled=!categoryBusy&&categoryName.isNotBlank(),onClick={
+                val target=editingCategory
+                val name=categoryName.trim()
+                categoryBusy=true;categoryMessage=""
+                categoryScope.launchProtected(categoryOperations) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            if(target==null)client.createCategory(name) else client.renameCategory(target,name)
+                        }
+                        editingCategory=null;categoryName="";categoryMessage="Category saved."
+                    } catch(e:CancellationException){throw e}
+                    catch(e:Exception){categoryMessage="Category change not confirmed. Reload and review before retrying."}
+                    finally{categoryBusy=false;revision++}
+                }
+            }){Text(if(editingCategory==null)"Create" else "Save name")}},
+            dismissButton={TextButton(enabled=!categoryBusy,onClick={manageCategories=false}){Text("Close")}})
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(search, { search = it.take(200);if(it.isBlank())submittedSearch="" }, label = { Text("Search library title or author") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick={submittedSearch=search.trim();offset=0;revision++},enabled=search.isNotBlank()){Text("Search all")}
@@ -793,7 +1076,7 @@ private fun SourceBrowser(client: SuwayomiClient, source: SuwayomiSource, back: 
     }
     val manga = selected
     if (manga != null) {
-        Details(client, manga, backLabel = "‹ Browse", refreshAllowed = true) { selected = null }
+        Details(client, manga, backLabel = "‹ Browse", refreshAllowed = true) { selected = null; revision++ }
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
@@ -896,6 +1179,7 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
     var offset by remember(history) { mutableStateOf(0) }
     var revision by remember(history) { mutableStateOf(0) }
     var selected by remember(history) { mutableStateOf<SuwayomiFeedEntry?>(null) }
+    var updateOpen by remember(history) { mutableStateOf(false) }
     LaunchedEffect(client,history,offset,revision) {
         result = null
         result = request { client.chapterFeed(history,offset,50) }
@@ -911,8 +1195,10 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
     Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(if(history) "History" else "Updates",style=MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            if(!history) TextButton(onClick={updateOpen=true}) {Text("Library update")}
             OutlinedButton(onClick={revision++}) {Text("Reload")}
         }
+        if(!history&&updateOpen) LibraryUpdateDialog(client){updateOpen=false;revision++}
         Text(if(history) "Previously read library chapters, most recent first."
             else "Recently fetched library chapters. Reload reads the local catalogue; it does not refresh remote sources.",
             style=MaterialTheme.typography.bodySmall)
@@ -945,6 +1231,62 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
             }
         }
     }
+}
+
+/** Explicit remote update action; local reload remains unchanged. */
+@Composable
+private fun LibraryUpdateDialog(client:SuwayomiClient,close:()->Unit) {
+    var status by remember { mutableStateOf<SuwayomiLibraryUpdate?>(null) }
+    var categories by remember { mutableStateOf<List<SuwayomiCategory>?>(null) }
+    var categoryId by remember { mutableStateOf<Int?>(null) }
+    var message by remember { mutableStateOf("") }
+    var revision by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,revision) {
+        val result=request { client.libraryUpdateStatus() to client.categories() }
+        result.fold({(s,c)->status=s;categories=c;if(categoryId!=null&&c.none{it.id==categoryId})categoryId=null},
+            {status=null;categories=null;message="Update status unavailable. Reload to check."})
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Library update")},
+        text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val s=status
+            if(s!=null) {
+                Text(if(s.running)"Update running" else "Updater idle")
+                Text("Finished: ${s.finished} / ${s.total} · Skipped manga: ${s.skippedManga} · Skipped categories: ${s.skippedCategories}")
+            } else Text("Updater status not available.")
+            Text("Update scope")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                RadioButton(selected=categoryId==null,onClick={categoryId=null},enabled=!busy);Text("All eligible categories")
+            }
+            categories.orEmpty().forEach { category ->
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=categoryId==category.id,onClick={categoryId=category.id},enabled=!busy);Text(category.name)
+                }
+            }
+            Text("Contacts configured manga sources. A selected category requests a forced category update; all categories use server update rules.",style=MaterialTheme.typography.bodySmall)
+            if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+            TextButton(enabled=!busy,onClick={revision++}){Text("Reload status")}
+        }},
+        confirmButton={Button(enabled=status?.running==false&&categories!=null&&!busy,onClick={confirm=true}){Text("Request update")}},
+        dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Start library update?")},
+        text={Text("Request an update for "+(categories.orEmpty().singleOrNull{it.id==categoryId}?.name?:"all eligible categories")+"? This may contact remote sources.")},
+        confirmButton={Button(onClick={
+            confirm=false;busy=true
+            val target=categoryId
+            scope.launchProtected(operations) {
+                try {
+                    status=withContext(Dispatchers.IO){client.requestLibraryUpdate(target)}
+                    message="Update request accepted. Reload status for current progress."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){status=null;message="Request not confirmed. Reload status before retrying."}
+                finally{busy=false}
+            }
+        }){Text("Start update")}},
+        dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
 
 /** Lightweight vector navigation icons without adding a large icon dependency. */
@@ -991,7 +1333,29 @@ fun main() = application {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
         var batchOpen by remember { mutableStateOf(false) }
-        var dark by remember { mutableStateOf(true) }
+        val appearanceStore=remember { AppearancePreferenceStore() }
+        var appearance by remember { mutableStateOf(AppearancePreferences()) }
+        var appearanceReady by remember { mutableStateOf(false) }
+        var appearanceBusy by remember { mutableStateOf(false) }
+        var appearanceStatus by remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            val loaded=request { appearanceStore.load() }
+            appearance=loaded.getOrDefault(AppearancePreferences())
+            if(loaded.isFailure)appearanceStatus="Saved appearance is invalid; original retained."
+            appearanceReady=true
+        }
+        fun changeAppearance(next:AppearancePreferences) {
+            appearanceBusy=true
+            appearanceStatus=""
+            lifecycle.launch {
+                try {
+                    operations.protect { withContext(Dispatchers.IO){appearanceStore.save(next)} }
+                    appearance=next
+                } catch(e:CancellationException){throw e}
+                catch(e:Exception){appearanceStatus="Appearance not saved. Existing preferences retained."}
+                finally{appearanceBusy=false}
+            }
+        }
         val client = remember { SuwayomiClient() }
         var backendState by remember { mutableStateOf<BackendState>(BackendState.Checking) }
         var setupRevision by remember { mutableStateOf(0) }
@@ -1002,7 +1366,7 @@ fun main() = application {
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
         CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen) {
-        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
                 text = { Text("Finish the active operation before closing Nooir Hub. For a batch, use Pause after current.") },
@@ -1035,9 +1399,28 @@ fun main() = application {
                             "Browse" -> Sources(client)
                             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
                                 Text("More", style = MaterialTheme.typography.headlineMedium)
+                                var appearanceOpen by remember { mutableStateOf(false) }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Dark theme"); Switch(dark, { dark = it })
+                                    Text("Dark theme"); Switch(appearance.dark, { changeAppearance(appearance.copy(dark=it)) }, enabled=appearanceReady&&!appearanceBusy&&!operations.active)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick={appearanceOpen=true}) { Text("Appearance") }
                                 }
+                                if(appearanceOpen) AlertDialog(
+                                    onDismissRequest={if(!appearanceBusy)appearanceOpen=false},
+                                    title={Text("Appearance")},
+                                    text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                        Text("Accent color")
+                                        NooirAccent.entries.forEach { accent ->
+                                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                                RadioButton(selected=appearance.accent==accent,
+                                                    onClick={changeAppearance(appearance.copy(accent=accent))},
+                                                    enabled=appearanceReady&&!appearanceBusy&&!operations.active)
+                                                Text(accent.label)
+                                            }
+                                        }
+                                        if(appearanceStatus.isNotBlank())Text(appearanceStatus,style=MaterialTheme.typography.bodySmall)
+                                    }},
+                                    confirmButton={TextButton(enabled=!appearanceBusy,onClick={appearanceOpen=false}){Text("Close")}})
                                 var converterOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent = { Text("Universal Converter") },
                                     supportingContent = { Text("Local files, PDF, web novels and finished-book inspection") },

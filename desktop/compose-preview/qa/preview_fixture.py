@@ -141,6 +141,14 @@ class Handler(BaseHTTPRequestHandler):
                      "manga": CARDS[i-1]} for i in range(1,4 if history else 7)]
             data = {"data": {"chapters": {"totalCount": len(rows), "nodes": rows[offset:offset+limit]}}}
             marker = "HISTORY_OK" if history else "UPDATES_OK"
+        elif "query NooirMangaMembership" in query:
+            match = re.search(r"manga\(id: ([1-6])\)", query)
+            if not match:
+                self.reply(400, b"unknown fixture manga", "text/plain")
+                return
+            manga_id = int(match.group(1))
+            data = {"data": {"manga": {"id": manga_id, "inLibrary": CARDS[manga_id-1]["inLibrary"]}}}
+            marker = f"MEMBERSHIP_OK {manga_id}"
         elif "query NooirManga" in query and "mutation" not in query:
             match = re.search(r"manga\(id: ([1-6])\)", query)
             if not match:
@@ -152,7 +160,10 @@ class Handler(BaseHTTPRequestHandler):
                          "chapterNumber": float(n), "sourceOrder": n, "isDownloaded": n == 1, "isRead": False, "lastPageRead": 0, "isBookmarked": n == 2, "uploadDate": str(1700000000000+n*1000)}
                         for n in range(1, 5)]
             data = {"data": {"manga": {"id": manga_id, "title": card["title"],
-                                     "author": card["author"], "firstUnreadChapter": {"id": manga_id*100+1}, "chapters": {"nodes": chapters}}}}
+                                     "author": card["author"], "description": card["description"], "status": "ONGOING",
+                                     "genre": ["Adventure", "Mystery"], "realUrl": "https://example.org/qa/manga/" + str(manga_id),
+                                     "source": {"displayName": "Synthetic source"}, "updateStrategy": "ALWAYS_UPDATE", "chaptersAge": "86400",
+                                     "firstUnreadChapter": {"id": manga_id*100+1}, "chapters": {"nodes": chapters}}}}
             marker = f"MANGA_OK {manga_id}"
         elif "mutation NooirChapterPages" in query and re.search(r"chapterId: 101\b", query):
             data = {"data": {"fetchChapterPages": {
