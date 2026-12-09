@@ -27,6 +27,8 @@ fun main() {
     val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
     val chunked=AtomicBoolean(false)
     val noteWrites=AtomicInteger(0)
+    val uninstallWrites=AtomicInteger(0)
+    val pendingDownloads=AtomicBoolean(false)
     val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
@@ -94,6 +96,15 @@ fun main() {
                 "NooirBackupCatalog" in q -> {
                     fullQueries.incrementAndGet()
                     """{"data":{"extensions":{"totalCount":1,"nodes":[${node()}]}}}"""
+                }
+                "NooirDownloadStatus" in q -> {
+                    val queue=if(pendingDownloads.get())"""{"state":"QUEUED","tries":0,"position":0,"chapter":{"id":3,"mangaId":1,"name":"Fixture"},"manga":{"id":1,"title":"Fixture"}}""" else ""
+                    """{"data":{"downloadStatus":{"state":"STOPPED","queue":[$queue]}}}"""
+                }
+                "NooirUninstallExtension" in q -> {
+                    check("uninstall: true" in q && installed.compareAndSet(true,false))
+                    uninstallWrites.incrementAndGet()
+                    """{"data":{"updateExtension":{"extension":{"pkgName":"synthetic.catalog","isInstalled":false}}}}"""
                 }
                 "NooirRecoverExtension" in q -> {
                     check("synthetic.catalog" in q && "install: true" in q)
@@ -194,6 +205,17 @@ fun main() {
         check(client.mangaNote(1)=="New note")
         check(!client.setMangaInLibrary(1,false))
         println("PASS: manga notes, stale review refusal and chunked note preservation")
+        val reviewedRemoval=requireNotNull(api.exactCatalogExtension(item.pkgName))
+        check(reviewedRemoval.installed)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval)}.isFailure&&uninstallWrites.get()==0)
+        updateRunning.set(false)
+        pendingDownloads.set(true)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval)}.isFailure&&uninstallWrites.get()==0)
+        pendingDownloads.set(false)
+        check(runCatching{api.uninstallCatalogExtension(reviewedRemoval.copy(versionName="stale"))}.isFailure&&uninstallWrites.get()==0)
+        api.uninstallCatalogExtension(reviewedRemoval)
+        check(!installed.get()&&uninstallWrites.get()==1)
+        println("PASS: reviewed extension removal and active operation refusal")
     } finally { server.stop(0) }
     val appearanceRoot=java.nio.file.Files.createTempDirectory("nooir-appearance-test-")
     try {
@@ -290,6 +312,22 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
             check(images.size==2) { "Expected two PNG pages in fixture CBZ" }
         }
         println("PASS: actual extension chapter download and CBZ export")
+        val reviewedRemoval=requireNotNull(transport.exactCatalogExtension(pkg))
+        transport.uninstallCatalogExtension(reviewedRemoval)
+        check(transport.exactCatalogExtension(pkg)?.installed!=true)
+        check(client.sources(0,100).sources.none{it.id==sourceId})
+        check(client.mangaInLibrary(card.id)&&client.mangaNote(card.id)==fixtureNote)
+        transport.refreshExtensionCatalogue()
+        val reinstall=requireNotNull(transport.exactCatalogExtension(pkg))
+        check(transport.installCatalogExtension(reinstall,store)==setOf(sourceId))
+        check(client.mangaInLibrary(card.id)&&client.mangaNote(card.id)==fixtureNote)
+        check(client.manga(card.id).chapters.single().downloaded)
+        val restored=root.resolve("fixture-reinstalled.cbz").toFile()
+        client.downloadCbz(chapter.id,restored)
+        java.util.zip.ZipFile(restored).use{zip->
+            check(zip.entries().toList().count{!it.isDirectory&&it.name.lowercase().endsWith(".png")}==2)
+        }
+        println("PASS: real uninstall/reinstall preserves library, notes and downloaded chapter")
     } catch (failure:Throwable) {
         val log=root.resolve("server-output.log").toFile()
         if(log.isFile) {

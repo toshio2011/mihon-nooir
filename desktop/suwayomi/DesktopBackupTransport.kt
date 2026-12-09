@@ -237,6 +237,32 @@ class DesktopBackupTransport(endpoint: String) {
             throw CatalogInstallFailure(stage, e, readback)
         }
     }
+    /** Explicit reviewed removal of an installed third-party package only.
+     * No manga, chapter, download or note deletion is requested.
+     */
+    fun uninstallCatalogExtension(approved:DesktopBackupExtensions.Extension) {
+        require(approved.installed && approved.sources.isNotEmpty() && 0L !in approved.sources &&
+            approved.pkgName.length<=250 &&
+            approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
+            approved.versionCode!=null && !approved.versionName.isNullOrBlank()) { "Review an installed third-party extension first" }
+        val client=SuwayomiClient(base)
+        require(!client.libraryUpdateStatus().running) { "Finish library updates before uninstalling" }
+        require(client.downloadStatus().queue.none{it.state in setOf("QUEUED","DOWNLOADING")}) {
+            "Finish active downloads before uninstalling"
+        }
+        require(exactCatalogExtension(approved.pkgName)==approved) { "Extension changed; reload and review" }
+        // Obsolete packages may disappear entirely and return a null extension.
+        val payload=json("mutation NooirUninstallExtension { updateExtension(input: { id: "+
+            MiniJson.quote(approved.pkgName)+", patch: { uninstall: true } }) { extension { pkgName isInstalled } } }")
+            .obj("updateExtension")["extension"]
+        if(payload!=null) {
+            val row=payload.asObject()
+            require(row.str("pkgName")==approved.pkgName && row["isInstalled"]==false) { "Uninstall response not confirmed" }
+        }
+        val fresh=exactCatalogExtension(approved.pkgName)
+        require(fresh==null || !fresh.installed) { "Uninstall not confirmed; reload before retrying" }
+    }
+
     /** Pinned v2.4.2366 AddExtensionStoreInput. Explicit user consent only.
      * Upstream may canonicalize a legacy URL or follow indexV2, and upserts
      * its canonical row. A changed response is reported, never rolled back

@@ -36,6 +36,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf("Installed") }
     var approval by remember { mutableStateOf<ExtensionApproval?>(null) }
+    var removal by remember { mutableStateOf<DesktopBackupExtensions.Extension?>(null) }
     var status by remember { mutableStateOf("") }
     var repositoryUrl by remember { mutableStateOf("") }
     var addConfirmation by remember { mutableStateOf(false) }
@@ -127,7 +128,11 @@ internal fun ComposeExtensions(back: () -> Unit) {
                                 if (item.obsolete) Text("Obsolete")
                             }
                         }, trailingContent = {
-                            if (item.installed) Text("Installed")
+                            if (item.installed) Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text("Installed")
+                                TextButton(onClick={removal=item},enabled=!installing && item.sources.isNotEmpty() &&
+                                    0L !in item.sources && item.versionCode!=null && !item.versionName.isNullOrBlank()) { Text("Uninstall") }
+                            }
                             else TextButton(onClick = { if (store != null) approval = ExtensionApproval(item, store) },
                                 enabled = valid && !installing) { Text(if (valid) "Install" else "Needs review") }
                         })
@@ -184,6 +189,27 @@ internal fun ComposeExtensions(back: () -> Unit) {
             }
         }) { Text("Refresh") } },
         dismissButton = { TextButton(onClick = { refreshConfirmation = false }) { Text("Cancel") } })
+    val remove=removal
+    if(remove!=null) AlertDialog(onDismissRequest={removal=null},
+        title={Text("Uninstall extension?")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(remove.name,style=MaterialTheme.typography.titleMedium)
+            Text(remove.pkgName)
+            Text("Version: "+remove.versionName)
+            Text("Its sources will become unavailable until a compatible extension is reinstalled. Nooir does not request deletion of your library, downloads or notes. Finish active downloads and library updates before continuing.")
+        }},
+        confirmButton={Button(onClick={
+            removal=null;installing=true;status="Uninstalling…"
+            scope.launchProtected(operations){
+                try {
+                    withContext(Dispatchers.IO){api.uninstallCatalogExtension(remove)}
+                    status="Uninstall confirmed. Source access requires a compatible extension."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){status="Uninstall not confirmed. Check installed extensions, active downloads and library updates; reload before retrying."}
+                finally{installing=false;revision++}
+            }
+        }){Text("Uninstall")}},
+        dismissButton={TextButton(onClick={removal=null}){Text("Cancel")}})
     val pending = approval
     if (pending != null) AlertDialog(
         onDismissRequest = { approval = null },
