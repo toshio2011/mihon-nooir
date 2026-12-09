@@ -36,6 +36,10 @@ Exact snapshot: [run 48216177746](https://github.com/toshio2011/mihon-nooir/acti
 
 Overlapping package/source IDs are potential conflicts, not proof of malicious packages or different content. Verify exact package signer/version/source ownership for each conflict. Don't sum catalogs. Metadata snapshot records selected advertised path vs alternative explicitly; repo.json redirect traversal, all format parity, independent trust, all actual source operations remain open.
 
+## Updated entrypoint snapshot (supersedes first selected counts)
+
+[Run 48216792556](https://github.com/toshio2011/mihon-nooir/actions/runs/48216792556), [artifact 16243157161](https://github.com/toshio2011/mihon-nooir/actions/runs/48216792556/artifacts/16243157161), SHA-256 5c76ceefd792d45a48fac5474cee3ffb2fe1175008bdb89ea45734465da231b6. All 15 associated catalogs parse; **12/15 advertised metadata routes parse**, 3 need review (Yuzono PB 404, Codegeasse legacy array index.json requires index.min.json, AfanJurl missing adjacent repo.json). This is independent metadata parsing, not actual app integration or security validation. Selected catalogs now contain 2,251 unique declared package names and 4,010 nonzero source IDs (including alternative catalogs for the three unresolved routes); do not sum counts or claim runtime compatibility. FelipeGFA legacy entrypoint resolves via index_v2 to modern PB with 1,383 packages, 2,406 IDs (985 API 1.6, 398 API 1.4); wdchocopie repo.json resolves to modern PB (2 packages, 5 IDs). Retain initial snapshot as history, use this updated artifact for latest data. Archive status, languages, verified URLs, counts, exact hashes and per-store overlaps are in JSON. No APKs fetched.
+
 ## Additional engine review and security checkpoints
 
 - Suwayomi development head [4081b05](https://github.com/Suwayomi/Suwayomi-Server/blob/4081b05f02456ec099c85127dfa5253e968d48a7/server/src/main/kotlin/suwayomi/tachidesk/manga/impl/util/PackageTools.kt) retains the 1.3–1.6 range and the commented-out v2 signer extraction. No justification for a backend replacement.
@@ -74,7 +78,8 @@ Each row must use exact package version/digest, reviewed signer, test endpoint a
 - [x] Enumerate 15 candidate repos and advertised catalog paths.
 - [x] Run bounded metadata inventory, gzip PB, JSON and int64 source ID parsing, duplicate counts.
 - [x] Inspect pinned baseline/current stable, preview library version decisions and source schema.
-- [ ] Follow verified repo.json index_v2 redirects and compare canonical publisher metadata; expand discovery to current Komga, Kavita, standalone/regional collections.
+- [x] Follow verified repo.json index_v2 redirects, compare canonical publisher metadata; 12 routes parsed, three need review.
+- [ ] Expand standalone/regional discovery; inspect actual extension source revisions and test representative implementations (Komga source inspected).
 - [ ] Audit effective Android overlay and full pinned/current Suwayomi extension lifecycle including pre-execution cryptographic validation.
 - [ ] Synthetic 1.4/1.5/1.6 and signed/unsigned/wrong-signer/tampered/duplicate/repo key-change negative cases.
 - [ ] Android/Windows approved self-hosted runtime matrix; use synthetic/authorized content only.
