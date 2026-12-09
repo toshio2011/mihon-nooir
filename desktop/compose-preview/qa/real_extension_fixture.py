@@ -80,7 +80,7 @@ MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/androi
     package="dev.nooir.qa.extension" android:versionCode="1" android:versionName="1.6.1">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>
     <uses-feature android:name="tachiyomi.extension"/>
-    <application android:label="Tachiyomi: Nooir Signed Fixture" android:hasCode="true">
+    <application android:label="@string/app_name" android:icon="@drawable/fixture_icon" android:hasCode="true">
         <meta-data android:name="tachiyomi.extension.class" android:value=".FixtureSource"/>
         <meta-data android:name="tachiyomix.name" android:value="Nooir Signed Fixture"/>
         <meta-data android:name="tachiyomix.extensionLib" android:value="1.6"/>
@@ -149,7 +149,17 @@ def main():
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(MANIFEST, encoding="utf-8")
         unsigned = root / "unsigned.apk"
-        run(tools / "aapt2.exe", "link", "-o", unsigned, "--manifest", manifest, "-I", android)
+        # Use normal compiled resources, as real extension APKs do. The previous
+        # manifest-only fixture hit the pinned parser on an empty resource table.
+        values = root / "res" / "values"
+        drawable = root / "res" / "drawable"
+        values.mkdir(parents=True)
+        drawable.mkdir(parents=True)
+        (values / "strings.xml").write_text('<resources><string name="app_name">Tachiyomi: Nooir Signed Fixture</string></resources>', encoding="utf-8")
+        (drawable / "fixture_icon.png").write_bytes(png((255, 0, 0)))
+        compiled = root / "compiled-res.zip"
+        run(tools / "aapt2.exe", "compile", "--dir", root / "res", "-o", compiled)
+        run(tools / "aapt2.exe", "link", "-o", unsigned, "--manifest", manifest, "-I", android, "-R", compiled)
         with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_DEFLATED) as z:
             z.write(dex / "classes.dex", "classes.dex")
         keystore = root / "fixture-signing.p12"

@@ -59,6 +59,10 @@ internal fun ComposeExtensions(back: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back, enabled = !installing) { Text("‹ Browse") }
             Text("Extensions", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            if (tab == "Available") {
+                TextButton(onClick = { refreshConfirmation = true },
+                    enabled = !loading && !installing && snapshot?.stores?.isNotEmpty() == true) { Text("Refresh catalogue") }
+            }
             TextButton(onClick = { revision++ }, enabled = !loading && !installing) { Text("Reload") }
         }
         OutlinedTextField(search, { search = it.take(200) }, label = { Text("Search extensions or repositories") },
@@ -105,6 +109,8 @@ internal fun ComposeExtensions(back: () -> Unit) {
                         .sortedBy { it.name.lowercase() }
                 }
                 Text("${rows.size} extensions")
+                if (tab == "Available") Text("Reload reads cached entries. Refresh catalogue checks configured repositories for current versions before approval.",
+                    style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f)) {
                     items(rows, key = { it.pkgName }) { item ->
                         val store = data.stores.singleOrNull { it.indexUrl == item.indexUrl }
@@ -200,9 +206,12 @@ internal fun ComposeExtensions(back: () -> Unit) {
                 try {
                     val sources = withContext(Dispatchers.IO) { api.installCatalogExtension(pending.item, pending.store) }
                     status = "Installation confirmed · ${sources.size} exposed sources."
+                    tab = "Installed"
                 } catch (e: CancellationException) { throw e }
                 catch (e: DesktopBackupTransport.CatalogInstallFailure) {
-                    status = e.message ?: e.stage.userMessage
+                    status = (e.message ?: e.stage.userMessage) +
+                        if (e.stage == DesktopBackupTransport.CatalogInstallStage.REVIEW)
+                            " Use Refresh catalogue, then review the current version before installing." else ""
                     if (e.readback == DesktopBackupTransport.CatalogInstallReadback.INSTALLED) tab = "Installed"
                 }
                 catch (e: Exception) { status = "Installation state uncertain. Check Installed and backend logs before retrying." }
