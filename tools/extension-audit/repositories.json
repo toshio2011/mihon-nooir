@@ -4,7 +4,7 @@
     "publisher": "keiyoushi/extensions",
     "ref": "repo",
     "prefix": "",
-    "advertised": "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb",
+    "advertised": "https://github.com/keiyoushi/extensions/raw/repo/index.pb",
     "files": [
       "index.pb",
       "index.min.json",
@@ -16,7 +16,7 @@
     "publisher": "yuzono/manga-repo",
     "ref": "repo",
     "prefix": "",
-    "advertised": "https://raw.githubusercontent.com/yuzono/manga-repo/repo/index.pb",
+    "advertised": "https://github.com/yuzono/manga-repo/raw/repo/index.pb",
     "files": [
       "index.pb",
       "index.min.json",
@@ -39,7 +39,7 @@
     "publisher": "manti-X/extensions",
     "ref": "repo",
     "prefix": "",
-    "advertised": "https://raw.githubusercontent.com/manti-X/extensions/repo/index.pb",
+    "advertised": "https://github.com/manti-X/extensions/raw/repo/index.pb",
     "files": [
       "index.pb",
       "index.min.json",
@@ -131,7 +131,7 @@
     "publisher": "Suwayomi/tachiyomi-extension",
     "ref": "repo",
     "prefix": "",
-    "advertised": "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.pb",
+    "advertised": "https://github.com/suwayomi/tachiyomi-extension/raw/repo/index.pb",
     "files": [
       "index.pb",
       "index.min.json",
@@ -154,7 +154,7 @@
     "publisher": "MiguelMA3/mihon-extensions",
     "ref": "mypack",
     "prefix": "",
-    "advertised": "https://raw.githubusercontent.com/MiguelMA3/mihon-extensions/mypack/index.min.json",
+    "advertised": "https://raw.githubusercontent.com/MiguelMA3/mihon-extensions/refs/heads/mypack/index.min.json",
     "files": [
       "index.min.json",
       "index.json",
