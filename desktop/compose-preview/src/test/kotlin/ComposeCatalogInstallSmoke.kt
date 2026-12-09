@@ -20,6 +20,8 @@ fun main() {
     val duplicateRows = AtomicBoolean(false)
     val membership = AtomicBoolean(false)
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
+    val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    val categoryWrites = AtomicInteger(0)
     val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
@@ -34,7 +36,21 @@ fun main() {
                     membership.set("inLibrary: true" in q)
                     """{"data":{"updateManga":{"manga":{"id":1,"inLibrary":${membership.get()}}}}}"""
                 }
-                "NooirCategories" in q -> """{"data":{"categories":{"totalCount":2,"nodes":[{"id":1,"name":"Reading","order":1},{"id":2,"name":"Finished","order":2}]}}}"""
+                "NooirCreateCategory" in q -> {
+                    check(createdCategory.compareAndSet(null,"Favorites"))
+                    categoryWrites.incrementAndGet()
+                    """{"data":{"createCategory":{"category":{"id":3,"name":"Favorites","order":3}}}}"""
+                }
+                "NooirRenameCategory" in q -> {
+                    check("id: 3" in q && createdCategory.compareAndSet("Favorites","Favorites renamed"))
+                    categoryWrites.incrementAndGet()
+                    """{"data":{"updateCategory":{"category":{"id":3,"name":"Favorites renamed","order":3}}}}"""
+                }
+                "NooirCategories" in q -> {
+                    val extra=createdCategory.get()
+                    val nodes=if(extra==null)"" else """,{"id":3,"name":"$extra","order":3}"""
+                    """{"data":{"categories":{"totalCount":${if(extra==null)2 else 3},"nodes":[{"id":1,"name":"Reading","order":1},{"id":2,"name":"Finished","order":2}$nodes]}}}"""
+                }
                 "NooirMangaCategoryIds" in q -> {
                     val ids = categoryIds.get()
                     val nodes = ids.joinToString(",") { """{"id":$it}""" }
@@ -121,6 +137,15 @@ fun main() {
         check(client.mangaCategoryIds(1) == setOf(2))
         check(!client.setMangaInLibrary(1, false) && !client.mangaInLibrary(1))
         println("PASS: verified membership, category changes and stale review refusal")
+        check(runCatching{client.createCategory("reading")}.isFailure)
+        val created=client.createCategory("Favorites")
+        check(created.id==3&&created.name=="Favorites")
+        check(runCatching{client.renameCategory(created.copy(name="Stale"),"Favorites renamed")}.isFailure)
+        val renamed=client.renameCategory(created,"Favorites renamed")
+        check(renamed.name=="Favorites renamed"&&categoryWrites.get()==2)
+        check(client.categories().map{it.name}==listOf("Reading","Finished","Favorites renamed"))
+        check(client.mangaCategoryIds(1)==setOf(2))
+        println("PASS: category creation and rename with readback and existing membership preserved")
         val detail = client.manga(1)
         check(detail.description == "Updated description" && detail.sourceName == "Fixture" && detail.genres == listOf("Mystery"))
         check(detail.status == "ONGOING" && detail.chaptersAgeSeconds == 86400L && detail.realUrl == sourceUrl.get())

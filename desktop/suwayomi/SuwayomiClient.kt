@@ -221,6 +221,42 @@ class SuwayomiClient(
         return found.sortedWith(compareBy<SuwayomiCategory> { it.order }.thenBy { it.id })
     }
 
+    /** Pinned CategoryMutation. Create/rename only; never delete existing categories. */
+    private fun reviewedCategoryName(name:String):String {
+        require(name == name.trim() && name.length in 1..100 && name.none { it.isISOControl() }) {
+            "Enter a category name of 1–100 characters"
+        }
+        return name
+    }
+    fun createCategory(name:String):SuwayomiCategory {
+        val value=reviewedCategoryName(name)
+        val before=categories()
+        require(before.none{it.name.equals(value,ignoreCase=true)}) { "Category already exists" }
+        val row=graphql("mutation NooirCreateCategory { createCategory(input: { name: "+MiniJson.quote(value)+" }) { category { id name order } } }")
+            .obj("createCategory").obj("category")
+        val created=SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+        require(created.id>0 && created.name==value && before.none{it.id==created.id})
+        val after=categories()
+        require(after.singleOrNull{it.id==created.id}==created && before.all{old->after.any{it.id==old.id&&it.name==old.name}}) {
+            "Category creation not confirmed; reload"
+        }
+        return created
+    }
+    fun renameCategory(reviewed:SuwayomiCategory,name:String):SuwayomiCategory {
+        val value=reviewedCategoryName(name)
+        require(reviewed.id>0) { "The system default category cannot be renamed" }
+        val before=categories()
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed) { "Category changed; review again" }
+        require(before.none{it.id!=reviewed.id&&it.name.equals(value,ignoreCase=true)}) { "Category already exists" }
+        if(value==reviewed.name)return reviewed
+        val row=graphql("mutation NooirRenameCategory { updateCategory(input: { id: "+reviewed.id+", patch: { name: "+MiniJson.quote(value)+" } }) { category { id name order } } }")
+            .obj("updateCategory").obj("category")
+        val changed=SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+        require(changed==reviewed.copy(name=value))
+        require(categories().singleOrNull{it.id==reviewed.id}==changed) { "Category rename not confirmed; reload" }
+        return changed
+    }
+
     fun library(offset: Int = 0, limit: Int = 100, categoryId: Int? = null): SuwayomiLibraryPage {
         require(offset in 0..100_000 && limit in 1..200) { "Invalid library pagination" }
         require(categoryId == null || categoryId >= 0)

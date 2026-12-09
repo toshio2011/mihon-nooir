@@ -863,6 +863,13 @@ private fun Library(client: SuwayomiClient) {
     var categories by remember { mutableStateOf<List<SuwayomiCategory>>(emptyList()) }
     var categoryId by remember { mutableStateOf<Int?>(null) }
     var categoryError by remember { mutableStateOf(false) }
+    var manageCategories by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
+    var categoryName by remember { mutableStateOf("") }
+    var categoryBusy by remember { mutableStateOf(false) }
+    var categoryMessage by remember { mutableStateOf("") }
+    val categoryOperations=LocalOperations.current
+    val categoryScope=rememberCoroutineScope()
     LaunchedEffect(client, revision) {
         request { client.categories() }.fold({ values ->
             categories = values; categoryError = false
@@ -896,7 +903,43 @@ private fun Library(client: SuwayomiClient) {
     val card = selected
     if (card != null) Details(client, card) { selected = null; revision++ }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Library", style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("Library", style = MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            TextButton(onClick={editingCategory=null;categoryName="";categoryMessage="";manageCategories=true},
+                enabled=!categoryError&&!categoryBusy){Text("Manage categories")}
+        }
+        if(manageCategories) AlertDialog(
+            onDismissRequest={if(!categoryBusy)manageCategories=false},
+            title={Text("Manage categories")},
+            text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("Create or rename categories without changing manga membership.")
+                categories.filter{it.id>0}.forEach { category ->
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(category.name,modifier=Modifier.weight(1f))
+                        TextButton(enabled=!categoryBusy,onClick={editingCategory=category;categoryName=category.name;categoryMessage=""}){Text("Rename")}
+                    }
+                }
+                if(editingCategory!=null) TextButton(enabled=!categoryBusy,onClick={editingCategory=null;categoryName="";categoryMessage=""}){Text("Create new instead")}
+                OutlinedTextField(categoryName,{categoryName=it.take(100)},enabled=!categoryBusy,singleLine=true,
+                    label={Text(if(editingCategory==null)"New category name" else "Rename category")})
+                if(categoryMessage.isNotBlank()) Text(categoryMessage,style=MaterialTheme.typography.bodySmall)
+            }},
+            confirmButton={Button(enabled=!categoryBusy&&categoryName.isNotBlank(),onClick={
+                val target=editingCategory
+                val name=categoryName.trim()
+                categoryBusy=true;categoryMessage=""
+                categoryScope.launchProtected(categoryOperations) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            if(target==null)client.createCategory(name) else client.renameCategory(target,name)
+                        }
+                        editingCategory=null;categoryName="";categoryMessage="Category saved."
+                    } catch(e:CancellationException){throw e}
+                    catch(e:Exception){categoryMessage="Category change not confirmed. Reload and review before retrying."}
+                    finally{categoryBusy=false;revision++}
+                }
+            }){Text(if(editingCategory==null)"Create" else "Save name")}},
+            dismissButton={TextButton(enabled=!categoryBusy,onClick={manageCategories=false}){Text("Close")}})
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(search, { search = it.take(200);if(it.isBlank())submittedSearch="" }, label = { Text("Search library title or author") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick={submittedSearch=search.trim();offset=0;revision++},enabled=search.isNotBlank()){Text("Search all")}
