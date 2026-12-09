@@ -109,9 +109,9 @@ def main():
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     tools = sorted((p for p in (sdk / "build-tools").iterdir()
                     if (p / "lib/d8.jar").is_file() and (p / "lib/apksigner.jar").is_file()
-                    and (p / "aapt2.exe").is_file()), key=lambda p: p.name, reverse=True)[0]
+                    and (p / "aapt2.exe").is_file()), key=lambda p: (p.name in ("35.0.0", "36.0.0"), p.name), reverse=True)[0]
     android = sorted((p for p in (sdk / "platforms").glob("android-*/android.jar")
-                      if p.is_file()), key=lambda p: p.parent.name, reverse=True)[0]
+                      if p.is_file()), key=lambda p: (p.parent.name in ("android-35", "android-36"), p.parent.name), reverse=True)[0]
     print("Fixture SDK:", tools.name, android.parent.name, flush=True)
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory(prefix="nooir-extension-ci-") as temp:
@@ -144,7 +144,7 @@ def main():
         run(java_home / "bin/jar.exe", "cf", fixture_jar, "-C", classes, ".")
         dex = root / "dex"
         dex.mkdir()
-        run(java, "-jar", tools / "lib/d8.jar", "--min-api", "23", "--lib", android,
+        run(java, "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", "23", "--lib", android,
             "--classpath", server, "--output", dex, fixture_jar)
         manifest = root / "AndroidManifest.xml"
         manifest.write_text(MANIFEST, encoding="utf-8")
