@@ -1,6 +1,8 @@
 package dev.nooir.desktop.compose
 
 import dev.nooir.bridge.ExportFormat
+import dev.nooir.desktop.DesktopImageDecoder
+import dev.nooir.desktop.NooirDesktopCli
 import dev.nooir.bridge.XtcBookPreview
 import dev.nooir.bridge.XtcFormat
 import dev.nooir.desktop.ui.DesktopTextEpubImport
@@ -22,8 +24,8 @@ fun main(args: Array<String>) {
     try {
         val input = root.resolve("Manga chapter 01 - test (local).cbz")
         ZipOutputStream(input.outputStream()).use { zip ->
-            listOf(800 to 1200, 1600 to 1000, 900 to 1800).forEachIndexed { i, (w,h) ->
-                val image = BufferedImage(w,h,BufferedImage.TYPE_INT_RGB)
+            listOf(800 to 1200, 1600 to 1000, 900 to 1800, 6900 to 4913).forEachIndexed { i, (w,h) ->
+                val image = BufferedImage(w,h,if(i==3) BufferedImage.TYPE_BYTE_GRAY else BufferedImage.TYPE_INT_RGB)
                 val g = image.createGraphics()
                 try {
                     g.color = Color.WHITE; g.fillRect(0,0,w,h)
@@ -41,16 +43,25 @@ fun main(args: Array<String>) {
                 zip.write(bytes); zip.closeEntry(); image.flush()
             }
         }
+        val oversized = java.util.zip.ZipFile(input).use { zip ->
+            zip.getInputStream(zip.getEntry("Chapter 01/page 4.png")).use { it.readBytes() }
+        }
+        check(runCatching { DesktopImageDecoder.decode(oversized) }.isFailure) { "Strict decode lost its existing safety limit" }
+        val reduced = DesktopImageDecoder.decode(oversized, allowSubsampling = true)
+        try { check(reduced.width==3450 && reduced.height==2457) } finally { reduced.flush() }
+        println("PASS: 33.9 MP spread sampled to 3450x2457 before raster allocation; strict decode unchanged")
         val original = hash(input)
         check(UniversalInput.COMIC.accepts(input))
         val opts = MangaConversionOptions().copy(layout="PAGED",panelMode="PANEL_BY_PANEL",
             orientation="AUTO_FIT",rightToLeft=true,includeCover=false)
         for (fmt in listOf(ExportFormat.XTC,ExportFormat.XTCH)) {
+            val preview = NooirDesktopCli.previewImage(oversized,"X4",fmt,opts)
+            check(preview.frames.isNotEmpty())
             val target = root.resolve("Converted chapter.${fmt.extension}")
             convertLocalFile(input,target,LocalConversionMode.MANGA,fmt,"X4",opts,DesktopTextEpubImport.Settings())
             val book = XtcBookPreview(target)
             check(book.format == if(fmt==ExportFormat.XTC) XtcFormat.XTC else XtcFormat.XTCH)
-            check(book.pageCount >= 3)
+            check(book.pageCount >= 4)
             var nonblank=false
             for (i in 0 until book.pageCount) {
                 val p=book.page(i)
