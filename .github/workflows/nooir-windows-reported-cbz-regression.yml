@@ -27,9 +27,9 @@ jobs:
           set -euo pipefail
           git init -q candidate
           git -C candidate config core.longpaths true
-          git -C candidate fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git 1582b0733974e9497ec2fe806c07b3b43c4754a3
+          git -C candidate fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git fc8c3535e2b17476376970236bc6fbcaa32cb864
           git -C candidate checkout --detach FETCH_HEAD
-          test "$(git -C candidate rev-parse HEAD)" = 1582b0733974e9497ec2fe806c07b3b43c4754a3
+          test "$(git -C candidate rev-parse HEAD)" = fc8c3535e2b17476376970236bc6fbcaa32cb864
           test -z "$(git -C candidate status --porcelain)"
           cp desktop/backend-repair/ComposeReportedCbzSmoke.kt candidate/desktop/compose-preview/src/test/kotlin/
           cat >> candidate/desktop/compose-preview/build.gradle.kts <<'KOTLIN'
@@ -44,6 +44,7 @@ jobs:
           # Show Android decoder paths and limits from the same source tree.
           git -C candidate grep -n -E 'inSampleSize|inJustDecodeBounds|MAX_(IMAGE_)?PIXELS|25_000_000|BitmapFactory.decode' -- overlay/app/src/main/java/dev/nooir/ > android-decoder-audit.txt || test "$?" = 1
           cat android-decoder-audit.txt
+          git -C candidate grep -n 'DesktopImageDecoder.decode' -- desktop || true
           cd candidate/desktop/compose-preview
           mkdir -p qa-output
           gradle --no-daemon qaLocalConverter "-PqaOutput=$(pwd -W)/qa-output" qaReportedCbz --stacktrace
