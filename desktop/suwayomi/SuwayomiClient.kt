@@ -318,6 +318,36 @@ class SuwayomiClient(
         require(mangaCategoryIds(id).filter { it > 0 }.toSet() == selected) { "Category change not confirmed" }
     }
 
+    /** Plain WebUI-compatible notes. Never replace chunked or unfamiliar note metadata.
+     * Missing is distinct from an existing empty value for stale-review checks.
+     */
+    fun mangaNote(id:Int):String? {
+        require(id>0)
+        val manga=graphql("query NooirMangaNote { manga(id: $id) { id meta { mangaId key value } } }").obj("manga")
+        require(manga.int("id")==id)
+        val rows=manga.list("meta").map{it.asObject()}
+        require(rows.size<=10000 && rows.all{it.int("mangaId")==id})
+        val noteRows=rows.filter {
+            val key=it.str("key").lowercase()
+            key=="notes" || key.endsWith("_notes") || key.contains("_notes_") || key.startsWith("notes_")
+        }
+        require(noteRows.all{it.str("key")=="webUI_notes"} && noteRows.size<=1) {
+            "Existing notes use an unsupported format; preserve them in the original client"
+        }
+        return noteRows.singleOrNull()?.str("value")?.also{require(it.length<=4096)}
+    }
+    fun saveMangaNote(id:Int,reviewed:String?,next:String):String {
+        require(id>0 && next.length<=4000) { "Notes are limited to 4000 characters" }
+        require(next.none{it=='\u0000'}) { "Invalid note text" }
+        require(mangaInLibrary(id)) { "Add this manga to your library first" }
+        require(mangaNote(id)==reviewed) { "Note changed; reopen to review" }
+        if(next==reviewed || (reviewed==null && next.isEmpty()))return next
+        val row=graphql("mutation NooirSaveMangaNote { setMangaMeta(input: { meta: { mangaId: $id, key: "+MiniJson.quote("webUI_notes")+", value: "+MiniJson.quote(next)+" } }) { meta { mangaId key value } } }").obj("setMangaMeta").obj("meta")
+        require(row.int("mangaId")==id && row.str("key")=="webUI_notes" && row.str("value")==next)
+        require(mangaNote(id)==next) { "Note save not confirmed; reload before retrying" }
+        return next
+    }
+
     /** Read current membership independently of the cached browse card. */
     fun mangaInLibrary(id: Int): Boolean {
         require(id > 0)

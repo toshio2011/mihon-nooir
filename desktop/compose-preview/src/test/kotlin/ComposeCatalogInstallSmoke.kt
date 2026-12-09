@@ -24,6 +24,9 @@ fun main() {
     val categoryWrites = AtomicInteger(0)
     val updateRunning=AtomicBoolean(false)
     val updateWrites=AtomicInteger(0)
+    val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
+    val chunked=AtomicBoolean(false)
+    val noteWrites=AtomicInteger(0)
     val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
@@ -33,6 +36,16 @@ fun main() {
         try {
             val q = exchange.requestBody.readNBytes(200001).toString(Charsets.UTF_8)
             val body = when {
+                "NooirMangaNote" in q -> {
+                    val rows=if(chunked.get())"""{"mangaId":1,"key":"webUI_notes_length","value":"2"}""" else
+                        note.get()?.let{"""{"mangaId":1,"key":"webUI_notes","value":"$it"}"""} .orEmpty()
+                    """{"data":{"manga":{"id":1,"meta":[$rows]}}}"""
+                }
+                "NooirSaveMangaNote" in q -> {
+                    check("webUI_notes" in q && "New note" in q)
+                    note.set("New note");noteWrites.incrementAndGet()
+                    """{"data":{"setMangaMeta":{"meta":{"mangaId":1,"key":"webUI_notes","value":"New note"}}}}"""
+                }
                 "NooirMangaMembership" in q -> """{"data":{"manga":{"id":1,"inLibrary":${membership.get()}}}}"""
                 "NooirLibraryMembership" in q -> {
                     membership.set("inLibrary: true" in q)
@@ -168,6 +181,19 @@ fun main() {
             check(client.manga(1).realUrl == null)
         }
         println("PASS: fresh detail metadata and source URL validation")
+        check(client.setMangaInLibrary(1,true))
+        check(client.mangaNote(1)==null)
+        check(client.saveMangaNote(1,null,"New note")=="New note")
+        check(client.mangaNote(1)=="New note")
+        check(runCatching{client.saveMangaNote(1,null,"Overwrite")}.isFailure)
+        check(runCatching{client.saveMangaNote(1,"New note","a".repeat(4001))}.isFailure)
+        chunked.set(true)
+        check(runCatching{client.mangaNote(1)}.isFailure)
+        check(runCatching{client.saveMangaNote(1,"New note","Overwrite")}.isFailure&&noteWrites.get()==1)
+        chunked.set(false)
+        check(client.mangaNote(1)=="New note")
+        check(!client.setMangaInLibrary(1,false))
+        println("PASS: manga notes, stale review refusal and chunked note preservation")
     } finally { server.stop(0) }
     val appearanceRoot=java.nio.file.Files.createTempDirectory("nooir-appearance-test-")
     try {
@@ -230,6 +256,13 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         val manga = client.manga(card.id)
         check(manga.chapters.size == 1 && manga.sourceName != null)
         check(client.setMangaInLibrary(card.id,true) && client.mangaInLibrary(card.id))
+        val originalNote=client.mangaNote(card.id)
+        check(originalNote==null)
+        val fixtureNote="QA note: \"quoted\"\nSecond line"
+        check(client.saveMangaNote(card.id,originalNote,fixtureNote)==fixtureNote)
+        check(client.mangaNote(card.id)==fixtureNote)
+        check(runCatching{client.saveMangaNote(card.id,originalNote,"Stale write")}.isFailure)
+        println("PASS: real pinned backend manga note read/write and stale-review refusal")
         val chapter = manga.chapters.single()
         val opened = client.openOnlineChapter(card.id,chapter.id)
         check(opened.pageCount == 2)

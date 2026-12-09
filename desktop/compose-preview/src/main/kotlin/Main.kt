@@ -536,6 +536,57 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
 }
 
 @Composable
+private fun MangaNotesDialog(client:SuwayomiClient,id:Int,close:()->Unit) {
+    var reviewed by remember(id){mutableStateOf<String?>(null)}
+    var draft by remember(id){mutableStateOf("")}
+    var ready by remember(id){mutableStateOf(false)}
+    var busy by remember(id){mutableStateOf(false)}
+    var message by remember(id){mutableStateOf("")}
+    var discard by remember(id){mutableStateOf(false)}
+    var saveBlocked by remember(id){mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,id){
+        request{client.mangaNote(id)}.fold({
+            reviewed=it;draft=it.orEmpty();ready=true
+        },{
+            message="Notes could not be loaded safely. Existing chunked or unfamiliar notes are not overwritten."
+        })
+    }
+    fun closeReviewed(){
+        if(!busy){if(ready&&draft!=reviewed.orEmpty())discard=true else close()}
+    }
+    AlertDialog(onDismissRequest={closeReviewed()},title={Text("Manga notes")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Private note stored in the local reading service. Plain text or Markdown source; no rich-text rendering.",style=MaterialTheme.typography.bodySmall)
+            if(ready) {
+                OutlinedTextField(draft,{if(it.length<=4000)draft=it},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=150.dp,max=300.dp),label={Text("Notes")})
+                Text("${draft.length} / 4000",style=MaterialTheme.typography.labelSmall)
+            }
+            if(!ready&&message.isBlank())CircularProgressIndicator()
+            if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={Button(enabled=ready&&!busy&&!saveBlocked&&draft!=reviewed.orEmpty()&&draft.length<=4000,onClick={
+            val value=draft
+            val original=reviewed
+            busy=true;message=""
+            scope.launchProtected(operations){
+                try{
+                    val saved=withContext(Dispatchers.IO){client.saveMangaNote(id,original,value)}
+                    reviewed=saved;draft=saved;message="Note saved."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){message="Save not confirmed. Your draft is retained here; reopen and review server notes before retrying.";saveBlocked=true}
+                finally{busy=false}
+            }
+        }){Text("Save")}},
+        dismissButton={TextButton(enabled=!busy,onClick={closeReviewed()}){Text("Close")}})
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Discard draft?")},
+        text={Text("Unsaved changes will be discarded.")},
+        confirmButton={TextButton(onClick=close){Text("Discard")}},
+        dismissButton={TextButton(onClick={discard=false}){Text("Keep editing")}})
+}
+
+@Composable
 private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: String = "‹ Library", refreshAllowed: Boolean = false, back: () -> Unit) {
     var state by remember(card.id) { mutableStateOf<Result<SuwayomiManga>?>(null) }
     var opened by remember(card.id) { mutableStateOf<SuwayomiChapter?>(null) }
@@ -568,6 +619,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var categoryError by remember(card.id) { mutableStateOf(false) }
     var detailMenuOpen by remember(card.id) { mutableStateOf(false) }
     var metadataOpen by remember(card.id) { mutableStateOf(false) }
+    var notesOpen by remember(card.id) { mutableStateOf(false) }
     var sourceLinkAction by remember(card.id) { mutableStateOf<String?>(null) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
@@ -620,12 +672,14 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     DropdownMenuItem(text = { Text("Refresh") }, enabled = state != null, onClick = { detailMenuOpen = false; refreshRevision++ })
                     DropdownMenuItem(text = { Text("Reload details") }, onClick = { detailMenuOpen = false; membershipStatus = ""; membershipRevision++; reloadRevision++ })
                     DropdownMenuItem(text = { Text("Edit categories") }, enabled = current == true, onClick = { detailMenuOpen = false; categoriesOpen = true })
+                    DropdownMenuItem(text = { Text("Manga notes") }, enabled = current == true, onClick = { detailMenuOpen = false; notesOpen = true })
                     DropdownMenuItem(text = { Text("Full manga details") }, enabled = state?.isSuccess == true, onClick = { detailMenuOpen = false; metadataOpen = true })
                     DropdownMenuItem(text = { Text("Open source in browser") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Open" })
                     DropdownMenuItem(text = { Text("Share / copy source link") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Copy" })
                 }
             }
         }
+        if (notesOpen) MangaNotesDialog(client,card.id){notesOpen=false}
         if (metadataOpen) {
             val detail = state?.getOrNull()
             AlertDialog(onDismissRequest = { metadataOpen = false }, title = { Text(detail?.title ?: card.title) },
