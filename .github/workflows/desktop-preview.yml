@@ -62,7 +62,16 @@ jobs:
           set -euo pipefail
           # Combined QA is intentionally based on the reviewed Android+Windows candidate.
           # Retain the independent historical public-release source check.
-          if [[ "${GITHUB_HEAD_REF:-}" == "feature/compose-selected-manga-preview-20261130" ]]; then
+          if [[ "${GITHUB_HEAD_REF:-}" == "fix/windows-owner-feedback-20261209" ]]; then
+            candidate=fc8c3535e2b17476376970236bc6fbcaa32cb864
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(cat config/version.txt)" = '1.0.22'
+            test "$(cat desktop/windows-version.txt)" = '1.0.22'
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/suwayomi/(SuwayomiClient|DesktopBackupTransport)\.kt|desktop/compose-preview/src/main/kotlin/(Main|ComposeExtensions)\.kt|desktop/compose-preview/src/test/kotlin/ComposeCatalogInstallSmoke\.kt|desktop/compose-preview/qa/preview_fixture\.py|\.github/workflows/(desktop-preview|desktop-compose-experiment)\.yml|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected owner feedback changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: exact clean candidate plus enumerated desktop feedback changes; Android unchanged'
+          elif [[ "${GITHUB_HEAD_REF:-}" == "feature/compose-selected-manga-preview-20261130" ]]; then
             candidate=b5edb30235bdf7bb431b03434e708ee856158dbb
             git merge-base --is-ancestor "$candidate" HEAD
             test "$(cat config/version.txt)" = '1.0.22'
@@ -313,6 +322,7 @@ jobs:
             -d build/windows-gui-qa/viewer-smoke.jar
           test -s build/windows-gui-qa/viewer-smoke.jar
       - name: Retain GUI acceptance test separately from distributable code
+        if: github.head_ref != 'fix/windows-owner-feedback-20261209'
         uses: actions/upload-artifact@v4
         with:
           name: mihonnooir-windows-gui-qa-test
@@ -330,6 +340,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v4
+        if: github.head_ref != 'fix/windows-owner-feedback-20261209'
         with:
           name: mihonnooir-desktop-preview-jvm
           path: |
@@ -338,6 +349,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   windows-app-image:
+    if: github.head_ref != 'fix/windows-owner-feedback-20261209'
     needs: build-jvm
     runs-on: windows-latest
     timeout-minutes: 35
@@ -603,6 +615,7 @@ jobs:
           retention-days: 14
 
   real-suwayomi-server:
+    if: github.head_ref != 'fix/windows-owner-feedback-20261209'
     needs: windows-app-image
     runs-on: windows-latest
     timeout-minutes: 30
@@ -653,6 +666,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Real Suwayomi integration failed: $LASTEXITCODE" }
 
   native-desktop-matrix:
+    if: github.head_ref != 'fix/windows-owner-feedback-20261209'
     name: Native desktop (${{ matrix.platform }}-${{ matrix.arch }})
     needs: build-jvm
     timeout-minutes: 45

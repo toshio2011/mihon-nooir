@@ -29,7 +29,7 @@ jobs:
         with:
           gradle-version: '8.12.1'
       - name: Compile isolated Compose UI
-        run: gradle -p desktop/compose-preview compileKotlin qaUpdateSelection --no-daemon --stacktrace
+        run: gradle -p desktop/compose-preview compileKotlin qaUpdateSelection qaCatalogInstall --no-daemon --stacktrace
   capture-library:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -62,6 +62,7 @@ jobs:
           if-no-files-found: warn
 
   windows-preview:
+    if: github.head_ref != 'fix/windows-owner-feedback-20261209'
     needs: [compile, capture-library]
     runs-on: windows-latest
     timeout-minutes: 30

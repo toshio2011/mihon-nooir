@@ -141,6 +141,14 @@ class Handler(BaseHTTPRequestHandler):
                      "manga": CARDS[i-1]} for i in range(1,4 if history else 7)]
             data = {"data": {"chapters": {"totalCount": len(rows), "nodes": rows[offset:offset+limit]}}}
             marker = "HISTORY_OK" if history else "UPDATES_OK"
+        elif "query NooirMangaMembership" in query:
+            match = re.search(r"manga\(id: ([1-6])\)", query)
+            if not match:
+                self.reply(400, b"unknown fixture manga", "text/plain")
+                return
+            manga_id = int(match.group(1))
+            data = {"data": {"manga": {"id": manga_id, "inLibrary": CARDS[manga_id-1]["inLibrary"]}}}
+            marker = f"MEMBERSHIP_OK {manga_id}"
         elif "query NooirManga" in query and "mutation" not in query:
             match = re.search(r"manga\(id: ([1-6])\)", query)
             if not match:

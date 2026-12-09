@@ -520,6 +520,11 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var membershipRevision by remember(card.id) { mutableStateOf(0) }
     var membershipStatus by remember(card.id) { mutableStateOf("") }
     var removeConfirm by remember(card.id) { mutableStateOf(false) }
+    var categoriesOpen by remember(card.id) { mutableStateOf(false) }
+    var categoryOptions by remember(card.id) { mutableStateOf<List<SuwayomiCategory>?>(null) }
+    var originalCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
+    var pickedCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
+    var categoryError by remember(card.id) { mutableStateOf(false) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
@@ -557,7 +562,62 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
-        TextButton(onClick = back, enabled = !downloading && !membershipBusy) { Text(backLabel) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = back, enabled = !downloading && !membershipBusy) { Text(backLabel) }
+            Spacer(Modifier.weight(1f))
+            val current = membership
+            TextButton(onClick = { if (current == true) removeConfirm = true else if (current == false) changeMembership(true) },
+                enabled = current != null && !membershipBusy && !downloading) {
+                Text(when (current) { true -> "♥ In library"; false -> "♡ Add to library"; null -> "Library status unavailable" })
+            }
+            TextButton(onClick = { categoriesOpen = true }, enabled = current == true && !membershipBusy && !downloading) { Text("Edit categories") }
+            TextButton(onClick = { membershipStatus = ""; membershipRevision++; reloadRevision++ }, enabled = !membershipBusy && !downloading) { Text("Reload details") }
+        }
+        if (categoriesOpen) {
+            LaunchedEffect(card.id) {
+                categoryOptions = null; categoryError = false
+                val result = request { client.categories().filter { it.id > 0 } to client.mangaCategoryIds(card.id).filter { it > 0 }.toSet() }
+                result.fold({ (options, ids) ->
+                    if (ids.all { id -> options.any { it.id == id } }) {
+                        categoryOptions = options; originalCategories = ids; pickedCategories = ids
+                    } else categoryError = true
+                }, { categoryError = true })
+            }
+            AlertDialog(onDismissRequest = { categoriesOpen = false }, title = { Text("Edit categories") },
+                text = {
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        val options = categoryOptions
+                        if (categoryError) Text("Categories unavailable or changed. Close and reopen to review.")
+                        else if (options == null) CircularProgressIndicator()
+                        else {
+                            if (options.isEmpty()) Text("No custom categories available.")
+                            Text("No custom selection uses the default category.")
+                            options.forEach { category ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = category.id in pickedCategories, onCheckedChange = { checked ->
+                                        pickedCategories = if (checked) pickedCategories + category.id else pickedCategories - category.id
+                                    })
+                                    Text(category.name)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(enabled = categoryOptions != null && !categoryError && !membershipBusy, onClick = {
+                        val reviewed = originalCategories; val selected = pickedCategories
+                        categoriesOpen = false; membershipBusy = true; membershipStatus = ""
+                        scope.launchProtected(operations) {
+                            try {
+                                withContext(Dispatchers.IO) { client.setMangaCategories(card.id, reviewed, selected) }
+                                membershipStatus = "Categories saved."
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { membershipStatus = "Category change not confirmed. Reopen to review." }
+                            finally { membershipBusy = false; reloadRevision++ }
+                        }
+                    }) { Text("Save") }
+                }, dismissButton = { TextButton(onClick = { categoriesOpen = false }) { Text("Cancel") } })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Cover(client, card, Modifier.width(128.dp).height(184.dp))
             Column(Modifier.weight(1f)) {
@@ -565,17 +625,9 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Text(card.description.orEmpty(), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (membershipStatus.isNotBlank()) Text(membershipStatus, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val current = membership
-            Button(onClick = { if (current == true) removeConfirm = true else if (current == false) changeMembership(true) },
-                enabled = current != null && !membershipBusy && !downloading) {
-                Text(when (current) { true -> "♥ In library"; false -> "♡ Add to library"; null -> "Library status unavailable" })
-            }
-            TextButton(onClick = { membershipStatus = ""; membershipRevision++; reloadRevision++ }, enabled = !membershipBusy && !downloading) { Text("Reload details") }
-        }
-        if (membershipStatus.isNotBlank()) Text(membershipStatus, style = MaterialTheme.typography.bodySmall)
         if (removeConfirm) AlertDialog(onDismissRequest = { removeConfirm = false }, title = { Text("Remove from library?") },
             text = { Text("Remove this title from the library? No explicit download or progress deletion will be requested.") },
             confirmButton = { Button(onClick = { removeConfirm = false; changeMembership(false) }, enabled = !membershipBusy) { Text("Remove") } },

@@ -247,6 +247,32 @@ class SuwayomiClient(
         return SuwayomiLibraryPage(mangas, total, offset, limit)
     }
 
+    /** Pinned CategoryMutation.updateMangaCategories; only explicit non-default category links. */
+    fun mangaCategoryIds(id: Int): Set<Int> {
+        require(id > 0)
+        val result = graphql("query NooirMangaCategoryIds { manga(id: $id) { id categories { totalCount nodes { id } } } }").obj("manga")
+        require(result.int("id") == id)
+        val page = result.obj("categories")
+        val ids = page.list("nodes").map { it.asObject().int("id") }
+        require(ids.size == page.int("totalCount") && ids.size <= 1000 && ids.distinct().size == ids.size && ids.all { it >= 0 })
+        return ids.toSet()
+    }
+
+    fun setMangaCategories(id: Int, reviewed: Set<Int>, selected: Set<Int>) {
+        require(id > 0 && reviewed.size <= 1000 && selected.size <= 1000 && selected.all { it > 0 })
+        require(mangaInLibrary(id)) { "Add the title to your library first" }
+        val available = categories().map { it.id }.filter { it > 0 }.toSet()
+        require(selected.all { it in available } && reviewed.all { it > 0 && it in available })
+        require(mangaCategoryIds(id).filter { it > 0 }.toSet() == reviewed) { "Categories changed; review again" }
+        val add = selected - reviewed
+        val remove = reviewed - selected
+        if (add.isEmpty() && remove.isEmpty()) return
+        val patch = "addToCategories: [${add.sorted().joinToString(",")}], removeFromCategories: [${remove.sorted().joinToString(",")}]"
+        val result = graphql("mutation NooirSetMangaCategories { updateMangaCategories(input: { id: $id, patch: { $patch } }) { manga { id } } }").obj("updateMangaCategories").obj("manga")
+        require(result.int("id") == id)
+        require(mangaCategoryIds(id).filter { it > 0 }.toSet() == selected) { "Category change not confirmed" }
+    }
+
     /** Read current membership independently of the cached browse card. */
     fun mangaInLibrary(id: Int): Boolean {
         require(id > 0)
