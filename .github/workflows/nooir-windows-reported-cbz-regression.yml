@@ -21,15 +21,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
-      - name: Test exact frozen release candidate with synthetic CBZ matching reported settings
+      - name: Test exact desktop fix with synthetic CBZ matching reported dimensions and settings
         shell: bash
         run: |
           set -euo pipefail
           git init -q candidate
           git -C candidate config core.longpaths true
-          git -C candidate fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          git -C candidate fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git 1582b0733974e9497ec2fe806c07b3b43c4754a3
           git -C candidate checkout --detach FETCH_HEAD
-          test "$(git -C candidate rev-parse HEAD)" = ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          test "$(git -C candidate rev-parse HEAD)" = 1582b0733974e9497ec2fe806c07b3b43c4754a3
           test -z "$(git -C candidate status --porcelain)"
           cp desktop/backend-repair/ComposeReportedCbzSmoke.kt candidate/desktop/compose-preview/src/test/kotlin/
           cat >> candidate/desktop/compose-preview/build.gradle.kts <<'KOTLIN'
@@ -41,6 +41,9 @@ jobs:
               systemProperty("java.awt.headless", "true")
           }
           KOTLIN
+          # Show Android decoder paths and limits from the same source tree.
+          git -C candidate grep -n -E 'inSampleSize|inJustDecodeBounds|MAX_(IMAGE_)?PIXELS|25_000_000|BitmapFactory.decode' -- overlay/app/src/main/java/dev/nooir/ > android-decoder-audit.txt || test "$?" = 1
+          cat android-decoder-audit.txt
           cd candidate/desktop/compose-preview
           mkdir -p qa-output
           gradle --no-daemon qaLocalConverter "-PqaOutput=$(pwd -W)/qa-output" qaReportedCbz --stacktrace
