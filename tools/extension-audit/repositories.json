@@ -1,0 +1,175 @@
+[
+  {
+    "repo": "keiyoushi/extensions",
+    "publisher": "keiyoushi/extensions",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb",
+    "files": [
+      "index.pb",
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "yuzono/tachiyomi-extensions",
+    "publisher": "yuzono/manga-repo",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/yuzono/manga-repo/repo/index.pb",
+    "files": [
+      "index.pb",
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "Nyora-Manga/nyora-mihon",
+    "publisher": "Nyora-Manga/nyora-mihon",
+    "ref": "main",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/Nyora-Manga/nyora-mihon/main/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "manti-X/extensions",
+    "publisher": "manti-X/extensions",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/manti-X/extensions/repo/index.pb",
+    "files": [
+      "index.pb",
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "FelipeGFA/extensoes",
+    "publisher": "FelipeGFA/extensoes",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/FelipeGFA/extensoes/repo/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "LittleSurvival/copymanga-copy20",
+    "publisher": "LittleSurvival/copymanga-copy20",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/LittleSurvival/copymanga-copy20/repo/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "wdchocopie/mihon-extensions",
+    "publisher": "wdchocopie/mihon-extensions",
+    "ref": "main",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/wdchocopie/mihon-extensions/main/repo.json",
+    "files": [
+      "repo.json",
+      "index.min.json",
+      "index.json",
+      "index.pb"
+    ]
+  },
+  {
+    "repo": "codegeasse1/codegeasse-mihon-extension",
+    "publisher": "codegeasse1/codegeasse-mihon-extension",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/codegeasse1/codegeasse-mihon-extension/repo/index.json",
+    "files": [
+      "index.json",
+      "repo.json",
+      "index.min.json"
+    ]
+  },
+  {
+    "repo": "WizardOfXerox/WOX-Tadami-Extensions",
+    "publisher": "WizardOfXerox/WOX-Tadami-Extensions",
+    "ref": "main",
+    "prefix": "apks/manga/",
+    "advertised": "https://raw.githubusercontent.com/WizardOfXerox/WOX-Tadami-Extensions/main/apks/manga/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "g-Clef-Cannon/mihon-extensions",
+    "publisher": "g-Clef-Cannon/mihon-extensions",
+    "ref": "main",
+    "prefix": "repo/",
+    "advertised": "https://raw.githubusercontent.com/g-Clef-Cannon/mihon-extensions/main/repo/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "Kareadita/tach-extension",
+    "publisher": "Kareadita/tach-extension",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/Kareadita/tach-extension/repo/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "Suwayomi/tachiyomi-extension",
+    "publisher": "Suwayomi/tachiyomi-extension",
+    "ref": "repo",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.pb",
+    "files": [
+      "index.pb",
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "AfanJurl/mihon-full-repo",
+    "publisher": "AfanJurl/mihon-full-repo",
+    "ref": "main",
+    "prefix": "",
+    "advertised": "https://afanjurl.github.io/mihon-full-repo/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "MiguelMA3/mihon-extensions",
+    "publisher": "MiguelMA3/mihon-extensions",
+    "ref": "mypack",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/MiguelMA3/mihon-extensions/mypack/index.min.json",
+    "files": [
+      "index.min.json",
+      "index.json",
+      "repo.json"
+    ]
+  },
+  {
+    "repo": "kitsumed/mihonyomi-extensions",
+    "publisher": "kitsumed/mihonyomi-extensions",
+    "ref": "releases",
+    "prefix": "",
+    "advertised": "https://raw.githubusercontent.com/kitsumed/mihonyomi-extensions/releases/index.min.json",
+    "files": [
+      "index.min.json",
+      "repo.json"
+    ]
+  }
+]
