@@ -22,6 +22,8 @@ fun main() {
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
     val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
     val categoryWrites = AtomicInteger(0)
+    val updateRunning=AtomicBoolean(false)
+    val updateWrites=AtomicInteger(0)
     val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
@@ -35,6 +37,12 @@ fun main() {
                 "NooirLibraryMembership" in q -> {
                     membership.set("inLibrary: true" in q)
                     """{"data":{"updateManga":{"manga":{"id":1,"inLibrary":${membership.get()}}}}}"""
+                }
+                "NooirLibraryUpdateStatus" in q -> """{"data":{"libraryUpdateStatus":{"jobsInfo":{"isRunning":${updateRunning.get()},"totalJobs":2,"finishedJobs":0,"skippedCategoriesCount":0,"skippedMangasCount":1}}}}"""
+                "NooirRequestLibraryUpdate" in q -> {
+                    check("categories: [2]" in q && updateRunning.compareAndSet(false,true))
+                    updateWrites.incrementAndGet()
+                    """{"data":{"updateLibrary":{"updateStatus":{"jobsInfo":{"isRunning":true,"totalJobs":2,"finishedJobs":0,"skippedCategoriesCount":0,"skippedMangasCount":1}}}}}"""
                 }
                 "NooirCreateCategory" in q -> {
                     check(createdCategory.compareAndSet(null,"Favorites"))
@@ -146,6 +154,12 @@ fun main() {
         check(client.categories().map{it.name}==listOf("Reading","Finished","Favorites renamed"))
         check(client.mangaCategoryIds(1)==setOf(2))
         println("PASS: category creation and rename with readback and existing membership preserved")
+        check(!client.libraryUpdateStatus().running)
+        check(runCatching{client.requestLibraryUpdate(999)}.isFailure)
+        check(client.requestLibraryUpdate(2).running)
+        check(client.libraryUpdateStatus().running)
+        check(runCatching{client.requestLibraryUpdate(2)}.isFailure&&updateWrites.get()==1)
+        println("PASS: explicit library update, category validation and active update refusal")
         val detail = client.manga(1)
         check(detail.description == "Updated description" && detail.sourceName == "Fixture" && detail.genres == listOf("Mystery"))
         check(detail.status == "ONGOING" && detail.chaptersAgeSeconds == 86400L && detail.realUrl == sourceUrl.get())

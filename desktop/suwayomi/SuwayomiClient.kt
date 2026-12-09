@@ -97,6 +97,8 @@ data class SuwayomiFeedPage(val entries: List<SuwayomiFeedEntry>, val totalCount
 data class SuwayomiDownload(val chapterId:Int,val mangaId:Int,val mangaTitle:String,val chapterName:String,
     val state:String,val tries:Int,val position:Int)
 data class SuwayomiDownloads(val state:String,val queue:List<SuwayomiDownload>)
+data class SuwayomiLibraryUpdate(val running:Boolean,val total:Int,val finished:Int,
+    val skippedCategories:Int,val skippedManga:Int)
 
 /** Numeric identities from a validated pinned-server chapter-page manifest. */
 data class SuwayomiOnlineChapter internal constructor(
@@ -525,6 +527,27 @@ class SuwayomiClient(
             result.all{it.int("mangaId")==mangaId && (if(read!=null)it["isRead"]==read else it["isBookmarked"]==bookmarked)}) {
             "Server did not confirm every chapter flag; reload before retrying"
         }
+    }
+
+    /** Pinned library updater, distinct from chapter downloads and cached feed reload. */
+    private val updateFields="jobsInfo { isRunning totalJobs finishedJobs skippedCategoriesCount skippedMangasCount }"
+    private fun parseLibraryUpdate(root:Map<String,Any?>):SuwayomiLibraryUpdate {
+        val info=root.obj("jobsInfo")
+        return SuwayomiLibraryUpdate(info["isRunning"] as? Boolean ?: error("Missing updater state"),
+            info.int("totalJobs"),info.int("finishedJobs"),info.int("skippedCategoriesCount"),info.int("skippedMangasCount")).also {
+            require(it.total>=0 && it.finished in 0..it.total && it.skippedCategories>=0 && it.skippedManga>=0)
+        }
+    }
+    fun libraryUpdateStatus():SuwayomiLibraryUpdate =
+        parseLibraryUpdate(graphql("query NooirLibraryUpdateStatus { libraryUpdateStatus { "+updateFields+" } }").obj("libraryUpdateStatus"))
+    /** Explicit action only. Never clear or restart a running update deliberately. */
+    fun requestLibraryUpdate(categoryId:Int?=null):SuwayomiLibraryUpdate {
+        require(!libraryUpdateStatus().running) { "An update is already running; reload" }
+        if(categoryId!=null)require(categories().any{it.id==categoryId}) { "Category no longer exists" }
+        val cats=categoryId?.let{"[$it]"}?:"null"
+        val result=graphql("mutation NooirRequestLibraryUpdate { updateLibrary(input: { categories: "+cats+" }) { updateStatus { "+updateFields+" } } }")
+            .obj("updateLibrary").obj("updateStatus")
+        return parseLibraryUpdate(result)
     }
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */

@@ -1125,6 +1125,7 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
     var offset by remember(history) { mutableStateOf(0) }
     var revision by remember(history) { mutableStateOf(0) }
     var selected by remember(history) { mutableStateOf<SuwayomiFeedEntry?>(null) }
+    var updateOpen by remember(history) { mutableStateOf(false) }
     LaunchedEffect(client,history,offset,revision) {
         result = null
         result = request { client.chapterFeed(history,offset,50) }
@@ -1140,8 +1141,10 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
     Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(if(history) "History" else "Updates",style=MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            if(!history) TextButton(onClick={updateOpen=true}) {Text("Library update")}
             OutlinedButton(onClick={revision++}) {Text("Reload")}
         }
+        if(!history&&updateOpen) LibraryUpdateDialog(client){updateOpen=false;revision++}
         Text(if(history) "Previously read library chapters, most recent first."
             else "Recently fetched library chapters. Reload reads the local catalogue; it does not refresh remote sources.",
             style=MaterialTheme.typography.bodySmall)
@@ -1174,6 +1177,62 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
             }
         }
     }
+}
+
+/** Explicit remote update action; local reload remains unchanged. */
+@Composable
+private fun LibraryUpdateDialog(client:SuwayomiClient,close:()->Unit) {
+    var status by remember { mutableStateOf<SuwayomiLibraryUpdate?>(null) }
+    var categories by remember { mutableStateOf<List<SuwayomiCategory>?>(null) }
+    var categoryId by remember { mutableStateOf<Int?>(null) }
+    var message by remember { mutableStateOf("") }
+    var revision by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,revision) {
+        val result=request { client.libraryUpdateStatus() to client.categories() }
+        result.fold({(s,c)->status=s;categories=c;if(categoryId!=null&&c.none{it.id==categoryId})categoryId=null},
+            {status=null;categories=null;message="Update status unavailable. Reload to check."})
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Library update")},
+        text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val s=status
+            if(s!=null) {
+                Text(if(s.running)"Update running" else "Updater idle")
+                Text("Finished: ${s.finished} / ${s.total} · Skipped manga: ${s.skippedManga} · Skipped categories: ${s.skippedCategories}")
+            } else Text("Updater status not available.")
+            Text("Update scope")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                RadioButton(selected=categoryId==null,onClick={categoryId=null},enabled=!busy);Text("All eligible categories")
+            }
+            categories.orEmpty().forEach { category ->
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=categoryId==category.id,onClick={categoryId=category.id},enabled=!busy);Text(category.name)
+                }
+            }
+            Text("Contacts configured manga sources. A selected category requests a forced category update; all categories use server update rules.",style=MaterialTheme.typography.bodySmall)
+            if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+            TextButton(enabled=!busy,onClick={revision++}){Text("Reload status")}
+        }},
+        confirmButton={Button(enabled=status?.running==false&&categories!=null&&!busy,onClick={confirm=true}){Text("Request update")}},
+        dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Start library update?")},
+        text={Text("Request an update for "+(categories.orEmpty().singleOrNull{it.id==categoryId}?.name?:"all eligible categories")+"? This may contact remote sources.")},
+        confirmButton={Button(onClick={
+            confirm=false;busy=true
+            val target=categoryId
+            scope.launchProtected(operations) {
+                try {
+                    status=withContext(Dispatchers.IO){client.requestLibraryUpdate(target)}
+                    message="Update request accepted. Reload status for current progress."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){status=null;message="Request not confirmed. Reload status before retrying."}
+                finally{busy=false}
+            }
+        }){Text("Start update")}},
+        dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
 
 /** Lightweight vector navigation icons without adding a large icon dependency. */
