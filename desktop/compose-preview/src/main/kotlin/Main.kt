@@ -1286,18 +1286,28 @@ fun main() = application {
                             "Browse" -> Sources(client)
                             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
                                 Text("More", style = MaterialTheme.typography.headlineMedium)
+                                var appearanceOpen by remember { mutableStateOf(false) }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Dark theme"); Switch(appearance.dark, { changeAppearance(appearance.copy(dark=it)) }, enabled=appearanceReady&&!appearanceBusy&&!operations.active)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick={appearanceOpen=true}) { Text("Appearance") }
                                 }
-                                Text("Accent color",style=MaterialTheme.typography.titleSmall)
-                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    NooirAccent.entries.forEach { accent ->
-                                        FilterChip(selected=appearance.accent==accent,
-                                            onClick={changeAppearance(appearance.copy(accent=accent))},
-                                            label={Text(accent.label)},enabled=appearanceReady&&!appearanceBusy&&!operations.active)
-                                    }
-                                }
-                                if(appearanceStatus.isNotBlank()) Text(appearanceStatus,style=MaterialTheme.typography.bodySmall)
+                                if(appearanceOpen) AlertDialog(
+                                    onDismissRequest={if(!appearanceBusy)appearanceOpen=false},
+                                    title={Text("Appearance")},
+                                    text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                        Text("Accent color")
+                                        NooirAccent.entries.forEach { accent ->
+                                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                                RadioButton(selected=appearance.accent==accent,
+                                                    onClick={changeAppearance(appearance.copy(accent=accent))},
+                                                    enabled=appearanceReady&&!appearanceBusy&&!operations.active)
+                                                Text(accent.label)
+                                            }
+                                        }
+                                        if(appearanceStatus.isNotBlank())Text(appearanceStatus,style=MaterialTheme.typography.bodySmall)
+                                    }},
+                                    confirmButton={TextButton(enabled=!appearanceBusy,onClick={appearanceOpen=false}){Text("Close")}})
                                 var converterOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent = { Text("Universal Converter") },
                                     supportingContent = { Text("Local files, PDF, web novels and finished-book inspection") },

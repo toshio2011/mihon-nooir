@@ -226,8 +226,10 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
             image.flush()
         }
         println("PASS: real installed source search, details, membership and two ordered page decodes")
+        // Pinned DownloadManager.addMultipleToQueue automatically starts newly
+        // queued chapters. An unconditional second start can race a tiny job
+        // finishing and then wait for a STARTED event on an empty queue.
         client.enqueue(listOf(chapter.id))
-        client.setDownloaderRunning(true)
         val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(90)
         while(!client.manga(card.id).chapters.single().downloaded && System.nanoTime()<deadline) {
             check(client.downloadStatus().queue.none { it.chapterId==chapter.id && it.state=="ERROR" }) { "Fixture download failed" }
