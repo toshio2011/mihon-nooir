@@ -3,7 +3,7 @@
 Wire fields follow TachiyomiX index/index.proto, c49ed3584f1f48fc6dfd03efe5e36b868476a0ed.
 Independent audit parser, not production engine compatibility proof. JSON numbers stay exact.
 """
-import collections, concurrent.futures, hashlib, json, os, pathlib, re, urllib.error, urllib.parse, urllib.request
+import collections, concurrent.futures, gzip, hashlib, io, json, os, pathlib, re, urllib.error, urllib.parse, urllib.request
 ROOT=pathlib.Path(__file__).parent
 CONFIG=json.loads((ROOT/'repositories.json').read_text())
 MAX=24*1024*1024
@@ -76,30 +76,38 @@ def sourceid(v):
     else:raise ValueError('non-integer source ID')
     if not -(1<<63)<=n<(1<<63):raise ValueError('source ID outside signed int64')
     return n
+def unpack(b):
+    if b.startswith(b'\x1f\x8b'):
+        with gzip.GzipFile(fileobj=io.BytesIO(b)) as stream:
+            b=stream.read(MAX+1)
+        if not b or len(b)>MAX:raise ValueError('oversized expanded index')
+    return b
 def parse(url,b):
+    b=unpack(b)
     raw=b.lstrip()
     if raw[:1] in (b'{',b'['):
         obj=json.loads(raw)
         if isinstance(obj,list):return 'legacy-json',obj,{}
         if not isinstance(obj,dict):raise ValueError('unexpected JSON')
-        key=obj.get('signingKey') or obj.get('signingFingerprint')
+        legacy_meta=obj.get('meta') if isinstance(obj.get('meta'),dict) else {}
+        key=obj.get('signingKey') or obj.get('signingFingerprint') or legacy_meta.get('signingKeyFingerprint')
         meta={'key_present':bool(key),'key_hash':hashlib.sha256(str(key).encode()).hexdigest() if key else None}
         if 'extensionList' in obj and obj['extensionList'] is not None:return 'modern-json',rows_from_json(obj['extensionList']),meta
         if obj.get('extensionListUrl'):
-            u=urllib.parse.urljoin(url,obj['extensionListUrl']);raw2=get(u)
+            u=urllib.parse.urljoin(url,obj['extensionListUrl']);raw2=get(u); decoded=unpack(raw2)
             meta.update(list_url=u,list_sha256=hashlib.sha256(raw2).hexdigest())
-            return 'modern-json-external-list',rows_from_json(json.loads(raw2)) if raw2.lstrip()[:1] in (b'{',b'[') else pb_list(raw2),meta
+            return 'modern-json-external-list',rows_from_json(json.loads(decoded)) if decoded.lstrip()[:1] in (b'{',b'[') else pb_list(decoded),meta
         if isinstance(obj.get('extensions'),list):return 'modern-list-json',obj['extensions'],meta
-        if obj.get('indexV2'):meta['index_v2']=obj['indexV2']
+        if obj.get('index_v2') or obj.get('indexV2'):meta['index_v2']=obj.get('index_v2') or obj.get('indexV2')
         return 'repo-metadata',None,meta
     w=wire(b);key=string(w,3)
     if not string(w,1) or not key:raise ValueError('not a modern store protobuf')
     meta={'key_present':True,'key_hash':hashlib.sha256(key.encode()).hexdigest()}
     if w.get(101):return 'modern-protobuf',pb_list(first(w,101)),meta
     if w.get(102):
-        u=urllib.parse.urljoin(url,string(w,102));raw2=get(u)
+        u=urllib.parse.urljoin(url,string(w,102));raw2=get(u); decoded=unpack(raw2)
         meta.update(list_url=u,list_sha256=hashlib.sha256(raw2).hexdigest())
-        return 'modern-protobuf-external-list',rows_from_json(json.loads(raw2)) if raw2.lstrip()[:1] in (b'{',b'[') else pb_list(raw2),meta
+        return 'modern-protobuf-external-list',rows_from_json(json.loads(decoded)) if decoded.lstrip()[:1] in (b'{',b'[') else pb_list(decoded),meta
     raise ValueError('store has no extension list')
 def inventory(rows):
     if len(rows)>20000:raise ValueError('too many packages')
@@ -133,7 +141,7 @@ def audit(c):
     except Exception as e:
         result['metadata_error']=str(e);return result,set(),{}
     base='https://raw.githubusercontent.com/'+c['publisher']+'/'+branch+'/'+c['prefix']
-    primary=None;pkgs=set();ids={}
+    primary=None;pkgs=set();ids={};parsed_candidates=[]
     candidates=list(dict.fromkeys(c['files']+['index.pb','index.min.json','index.json','repo.json']))
     for name in candidates:
         url=base+name
@@ -143,16 +151,27 @@ def audit(c):
             evidence=dict(filename=name,format=fmt,evidence_url=url,index_url='https://raw.githubusercontent.com/'+c['publisher']+'/'+c['ref']+'/'+c['prefix']+name,sha256=hashlib.sha256(raw).hexdigest(),**meta)
             if rows is not None:
                 stats,p,i=inventory(rows);evidence.update(stats)
-                if primary is None:primary=evidence;pkgs=p;ids=i
+                parsed_candidates.append((evidence,p,i))
             result['checks'].append(evidence)
         except Exception as e:result['checks'].append(dict(filename=name,status='unavailable-or-unparsed',error=str(e)[:300]))
     # Advertised path is not necessarily equivalent to the pinned raw file.
     try:
         b=get(c['advertised']);fmt,rows,meta=parse(c['advertised'],b)
         result['advertised_result']=dict(format=fmt,sha256=hashlib.sha256(b).hexdigest(),**meta)
-        if rows is not None:result['advertised_result'].update(inventory(rows)[0])
+        if rows is not None:
+            stats,p,i=inventory(rows)
+            result['advertised_result'].update(stats)
+            primary=dict(result['advertised_result'],index_url=c['advertised'],evidence_url=c['advertised'],filename=urllib.parse.urlsplit(c['advertised']).path.rsplit('/',1)[-1],selection='advertised-index')
+            pkgs=p;ids=i
     except Exception as e:result['advertised_result']=dict(status='unavailable-or-unparsed',error=str(e)[:300])
+    if primary is None and parsed_candidates:
+        # If repo.json is the advertised URL, associate its catalog on the same
+        # pinned branch; other fallback indices are marked as alternatives only.
+        evidence,p,i=max(parsed_candidates,key=lambda item:item[0]['package_count'])
+        primary=dict(evidence,selection='catalog-alternative-not-advertised-endpoint')
+        pkgs=p;ids=i
     result['primary']=primary
+    result['catalog_count_disagreement']=len({e['package_count'] for e,_,_ in parsed_candidates})>1
     return result,pkgs,ids
 def selftest():
     assert sourceid('-9223372036854775808')==-(1<<63)
@@ -160,6 +179,8 @@ def selftest():
     rows=[dict(pkg='test.one',version='1.4.1',sources=[dict(id='9223372036854775807',lang='en')]),dict(pkg='test.two',version='1.6.2',sources=[dict(id=9223372036854775807,lang='pt-BR')])]
     a,p,i=inventory(rows);assert a['package_count']==2 and a['source_count']==1 and a['conflicting_source_ids']==1
     assert wire(b'\x08\x96\x01')[1]==[150]
+    assert unpack(gzip.compress(b'\x08\x96\x01'))==b'\x08\x96\x01'
+    assert parse('https://raw.githubusercontent.com/example/example/main/repo.json',b'{"meta":{"signingKeyFingerprint":"synthetic"},"index_v2":"index.pb"}')[2]['key_present']
     for b in (b'\x80',b'\x0a\x05a',b'\x00'):
         try:wire(b)
         except ValueError:continue
