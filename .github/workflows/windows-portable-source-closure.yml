@@ -1,0 +1,36 @@
+name: Resolve inherited Windows licenses and exact source candidates
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-portable-source-closure.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve and verify prior exact dependency review
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16237804479/zip > exact-deps.zip
+          printf '%s  %s\n' 8f77598fa2307473934aa13a1f3913217c841ceb2ed1f552de287b055ded303b exact-deps.zip | sha256sum --strict -c -
+      - name: Resolve parent POM inheritance and obtain publisher source archives for copyleft candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/backend-repair/resolve-portable-source-review.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-windows-inherited-license-and-source-candidates
+          path: source-closure/
+          if-no-files-found: error
+          retention-days: 30
