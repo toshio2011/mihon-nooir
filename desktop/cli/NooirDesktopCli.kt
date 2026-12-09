@@ -24,7 +24,12 @@ import javax.imageio.ImageWriteParam
  * and converter algorithms are not changed.
  */
 internal object DesktopImageDecoder {
-    fun decode(bytes: ByteArray, maxPixels: Long = 25_000_000L): BufferedImage {
+    // Only explicit raster rendering paths may reduce source resolution.
+    // Keep the original strict behavior for lossless/size-only callers.
+    private const val MAX_SOURCE_PIXELS = 64_000_000L
+    private const val MAX_SOURCE_EDGE = 32_768
+    fun decode(bytes: ByteArray, maxPixels: Long = 25_000_000L,
+               allowSubsampling: Boolean = false): BufferedImage {
         require(bytes.isNotEmpty() && maxPixels in 1L..25_000_000L) {
             "Invalid image data or desktop pixel budget"
         }
@@ -38,16 +43,29 @@ internal object DesktopImageDecoder {
                 decoder.setInput(stream, false, true)
                 val width = decoder.getWidth(0)
                 val height = decoder.getHeight(0)
-                require(width > 0 && height > 0 &&
-                    width.toLong() * height.toLong() <= maxPixels) {
+                require(width > 0 && height > 0) { "Invalid image dimensions" }
+                val pixels = width.toLong() * height.toLong()
+                require(pixels <= maxPixels || (allowSubsampling &&
+                    width <= MAX_SOURCE_EDGE && height <= MAX_SOURCE_EDGE &&
+                    pixels <= MAX_SOURCE_PIXELS)) {
                     "Image dimensions exceed safe desktop pixel limit"
                 }
-                val image = decoder.read(0)
+                // Apply ImageIO source subsampling BEFORE allocating the decoded
+                // raster. Preserve aspect ratio and the entire double-page spread.
+                var sample = 1
+                fun sampledSize(edge: Int) = (edge.toLong() + sample - 1) / sample
+                while (sampledSize(width) * sampledSize(height) > maxPixels) {
+                    sample++
+                }
+                val params = decoder.defaultReadParam
+                if (sample > 1) params.setSourceSubsampling(sample, sample, 0, 0)
+                val image = decoder.read(0, params)
                     ?: error("Cannot decode the requested image")
-                require(image.width > 0 && image.height > 0 &&
+                require(image.width.toLong() == sampledSize(width) &&
+                    image.height.toLong() == sampledSize(height) &&
                     image.width.toLong() * image.height.toLong() <= maxPixels) {
                     image.flush()
-                    "Decoded image exceeds safe desktop pixel limit"
+                    "Decoded image exceeds safe desktop pixel limit or codec ignored subsampling"
                 }
                 return image
             } finally {
@@ -257,7 +275,7 @@ object NooirDesktopCli {
     private fun decode(open: () -> InputStream): BufferedImage {
         val bytes = open().use { input -> input.readNBytes(MAX_IMAGE_BYTES + 1) }
         require(bytes.isNotEmpty() && bytes.size <= MAX_IMAGE_BYTES) { "Invalid or oversized image" }
-        return DesktopImageDecoder.decode(bytes, MAX_IMAGE_PIXELS)
+        return DesktopImageDecoder.decode(bytes, MAX_IMAGE_PIXELS, allowSubsampling = true)
     }
 
     private fun trimWhite(src: BufferedImage, region: PageRegion): PageRegion {
@@ -434,7 +452,7 @@ object NooirDesktopCli {
         val width = if (archive && options.orientation == "LANDSCAPE") profile.height else profile.width
         val height = if (archive && options.orientation == "LANDSCAPE") profile.width else profile.height
         val effective = effectivePageOptions(options,cover,firstChapterPage)
-        val source = DesktopImageDecoder.decode(bytes, MAX_IMAGE_PIXELS)
+        val source = DesktopImageDecoder.decode(bytes, MAX_IMAGE_PIXELS, allowSubsampling = true)
         try {
             val frames = mutableListOf<ByteArray>()
             var total = 0L
