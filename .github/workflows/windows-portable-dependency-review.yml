@@ -1,0 +1,128 @@
+name: Review retained portable Windows dependency evidence (no rebuild)
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/windows-portable-dependency-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/backport/mihon-store-icons-20261207'
+    steps:
+      - name: Retrieve exact successful full portable package review materials
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16192306773/zip > review-input.zip
+          printf '%s  %s\n' d405b61115f58bbeed9860ed05ac825576eda50cf59358ad66f04de85280f793 review-input.zip | sha256sum --strict -c -
+      - name: Reconcile exact component identities and retrieve publisher license metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, concurrent.futures, hashlib, json, pathlib, re, urllib.request, urllib.error, xml.etree.ElementTree as ET, zipfile
+          out=pathlib.Path('dependency-review')
+          out.mkdir()
+          metadata=out/'publisher-poms'
+          metadata.mkdir()
+          with zipfile.ZipFile('review-input.zip') as z:
+              def get(name):
+                  matches=[n for n in z.namelist() if n.endswith('/'+name) or n==name]
+                  assert len(matches)==1,(name,matches)
+                  return z.read(matches[0])
+              scopes={}
+              for scope in ('desktop','backend'):
+                  raw=get(scope+'-resolved-runtime.json')
+                  (out/(scope+'-resolved-runtime.json')).write_bytes(raw)
+                  scopes[scope]=json.loads(raw)
+              package=json.loads(get('exact-package-distribution-inventory.json'))
+              assert len(scopes['desktop'])==44 and len(scopes['backend'])==209
+              raw=get('exact-package-distribution-inventory.json')
+              (out/'exact-package-distribution-inventory.json').write_bytes(raw)
+              cef=json.loads(get('publisher-identity.json'))
+              installed=json.loads(get('installed-layout.json'))
+              assert installed['archive_sha256']==cef['archive_sha256']
+              for name in ('runtime-correspondence.json','portable-cef-result.txt','portable-java-result.txt','rebranded-qa-backend-pin.json','persistence-restart-proof.txt'):
+                  (out/name).write_bytes(get(name))
+          # The runtimeClasspath is the resolved build input, not necessarily
+          # a one-to-one map to the shaded backend's output classes.
+          by_key={}
+          local=[]
+          for scope,rows in scopes.items():
+              for r in rows:
+                  if not all(r.get(k) for k in ('group','module','version')):
+                      local.append(dict(scope=scope,**r))
+                      continue
+                  key=tuple(r[k] for k in ('group','module','version'))
+                  assert all(re.fullmatch(r'[A-Za-z0-9_.+-]+',k) and k not in ('.','..') for k in key),key
+                  by_key.setdefault(key,[]).append(dict(scope=scope,**r))
+          repos=['https://repo.maven.apache.org/maven2','https://dl.google.com/dl/android/maven2','https://packages.jetbrains.team/maven/p/ij/intellij-dependencies','https://packages.jetbrains.team/maven/p/kpm/public','https://maven.pkg.jetbrains.space/public/p/compose/dev']
+          def fetch(url):
+              try:
+                  req=urllib.request.Request(url,headers={'User-Agent':'Nooir-license-review/1.0'})
+                  with urllib.request.urlopen(req,timeout=8) as f:
+                      data=f.read(2*1024*1024+1)
+                      if len(data)>2*1024*1024: return None
+                      return data
+              except (OSError,ValueError): return None
+          def field(node,name):
+              x=node.find('{*}'+name)
+              return x.text.strip() if x is not None and x.text else ''
+          def inspect(item):
+              key,records=item
+              g,a,v=key
+              rel=g.replace('.','/')+'/'+a+'/'+v+'/'+a+'-'+v
+              result=dict(coordinate=':'.join(key),artifacts=records,licenses=[],status='publisher-pom-not-found')
+              for base in repos:
+                  url=base+'/'+rel+'.pom'
+                  raw=fetch(url)
+                  if raw is None: continue
+                  try: node=ET.fromstring(raw)
+                  except ET.ParseError: continue
+                  if node.tag.rsplit('}',1)[-1]!='project': continue
+                  # Preserve declared metadata exactly, not as a legal ruling.
+                  target=metadata/('-'.join(key)+'.pom')
+                  target.write_bytes(raw)
+                  lic=node.find('{*}licenses')
+                  result.update(pom_url=url,pom_sha256=hashlib.sha256(raw).hexdigest(),
+                      licenses=[dict(name=field(x,'name'),url=field(x,'url')) for x in list(lic)] if lic is not None else [],
+                      project_url=field(node,'url'),scm_url=field(node.find('{*}scm'),'url') if node.find('{*}scm') is not None else '',
+                      parent={n:field(node.find('{*}parent'),n) for n in ('groupId','artifactId','version')} if node.find('{*}parent') is not None else None,
+                      source_jar_candidate=base+'/'+rel+'-sources.jar')
+                  names=' '.join(l['name']+' '+l['url'] for l in result['licenses']).lower()
+                  # Inheritance/dual license and transitive/shaded obligations
+                  # need review; never autoapprove on a name match.
+                  if not names: status='missing-or-inherited-license'
+                  elif re.search(r'(?i)\b(?:agpl|lgpl|gpl|mpl|epl|cddl|copyleft)\b|general public license|mozilla public license|eclipse public license|common development and distribution',names): status='source-obligation-review'
+                  elif re.search(r'apache|\bmit\b|\bbsd\b|isc license|public domain|unlicense|zlib',names): status='permissive-declaration-review'
+                  else: status='other-license-review'
+                  result['status']=status
+                  return result
+              return result
+          with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+              records=list(pool.map(inspect,sorted(by_key.items())))
+          counts=collections.Counter(r['status'] for r in records)
+          report=dict(input_artifact=16192306773,input_sha256='d405b61115f58bbeed9860ed05ac825576eda50cf59358ad66f04de85280f793',
+              counts=dict(counts),local_artifacts=local,components=records,cef_publisher=cef,
+              note='Publisher POM declarations and actual resolved coordinates only. Not legal clearance, proof of all shaded contents, complete corresponding source, or a distribution approval. Source JAR candidate URLs are not yet verified source archives.')
+          (out/'dependency-review.json').write_text(json.dumps(report,indent=2))
+          print('Exact runtime inputs:',{k:len(v) for k,v in scopes.items()},'unique module coordinates',len(records),'local inputs',len(local))
+          print('Publisher declaration counts:',dict(counts))
+          for row in records:
+              print(row['status'],row['coordinate'],' | '.join(x['name'] for x in row['licenses']) or '(no license declaration)')
+          for row in local:
+              print('LOCAL INPUT',row['scope'],row['component'],row['filename'],row['sha256'])
+          print('CEF publisher',cef['tag'],cef['archive_sha256'])
+          PY
+          (cd dependency-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-windows-exact-dependency-license-review
+          path: dependency-review/
+          if-no-files-found: error
+          retention-days: 30
