@@ -245,9 +245,15 @@ class DesktopBackupTransport(endpoint: String) {
             approved.pkgName.length<=250 &&
             approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
             approved.versionCode!=null && !approved.versionName.isNullOrBlank()) { "Review an installed third-party extension first" }
-        val client=SuwayomiClient(base)
-        require(!client.libraryUpdateStatus().running) { "Finish library updates before uninstalling" }
-        require(client.downloadStatus().queue.none{it.state in setOf("QUEUED","DOWNLOADING")}) {
+        // Keep the backup transport self-contained: legacy desktop tests compile
+        // it independently of SuwayomiClient. Fail closed on missing/unknown states.
+        val jobs=json("query NooirLibraryUpdateStatus { libraryUpdateStatus { jobsInfo { isRunning } } }")
+            .obj("libraryUpdateStatus").obj("jobsInfo")
+        require(jobs["isRunning"]==false) { "Finish library updates before uninstalling" }
+        val downloads=json("query NooirDownloadStatus { downloadStatus { state queue { state } } }").obj("downloadStatus")
+        require(downloads.str("state") in setOf("STARTED","STOPPED")) { "Unknown downloader state" }
+        val queue=downloads.list("queue")
+        require(queue.size<=10000 && queue.all{it.asObject().str("state") in setOf("FINISHED","ERROR")}) {
             "Finish active downloads before uninstalling"
         }
         require(exactCatalogExtension(approved.pkgName)==approved) { "Extension changed; reload and review" }
