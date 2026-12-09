@@ -515,6 +515,11 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var downloadConfirm by remember(card.id) { mutableStateOf<List<Int>>(emptyList()) }
     var downloadStatus by remember(card.id) { mutableStateOf("") }
     var downloading by remember(card.id) { mutableStateOf(false) }
+    var membership by remember(card.id) { mutableStateOf<Boolean?>(null) }
+    var membershipBusy by remember(card.id) { mutableStateOf(false) }
+    var membershipRevision by remember(card.id) { mutableStateOf(0) }
+    var membershipStatus by remember(card.id) { mutableStateOf("") }
+    var removeConfirm by remember(card.id) { mutableStateOf(false) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
@@ -525,22 +530,56 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
         }
         consumedRefresh = refreshRevision
     }
+    LaunchedEffect(client, card.id, membershipRevision, reloadRevision) {
+        membership = null
+        val result = request { client.mangaInLibrary(card.id) }
+        membership = result.getOrNull()
+        if (result.isFailure && membershipStatus.isBlank()) membershipStatus = "Library status unavailable. Reload to retry."
+    }
+    fun changeMembership(target: Boolean) {
+        membershipBusy = true
+        membershipStatus = ""
+        scope.launchProtected(operations) {
+            try {
+                withContext(Dispatchers.IO) {
+                    client.setMangaInLibrary(card.id, target)
+                    check(client.mangaInLibrary(card.id) == target)
+                }
+                membershipStatus = if (target) "Added to library." else "Removed from library."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { membershipStatus = "Library change not confirmed. Reload before retrying." }
+            finally { membership = null; membershipRevision++; membershipBusy = false }
+        }
+    }
     val chapter = opened
     if (chapter != null) {
         Reader(client, card, chapter) { opened = null; reloadRevision++ }
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
-        TextButton(onClick = back, enabled = !downloading) { Text(backLabel) }
+        TextButton(onClick = back, enabled = !downloading && !membershipBusy) { Text(backLabel) }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Cover(client, card, Modifier.width(128.dp).height(184.dp))
             Column(Modifier.weight(1f)) {
-                Text(card.title, style = MaterialTheme.typography.headlineMedium)
-                Text(card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                Text(state?.getOrNull()?.title ?: card.title, style = MaterialTheme.typography.headlineMedium)
+                Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Text(card.description.orEmpty(), maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val current = membership
+            Button(onClick = { if (current == true) removeConfirm = true else if (current == false) changeMembership(true) },
+                enabled = current != null && !membershipBusy && !downloading) {
+                Text(when (current) { true -> "♥ In library"; false -> "♡ Add to library"; null -> "Library status unavailable" })
+            }
+            TextButton(onClick = { membershipStatus = ""; membershipRevision++; reloadRevision++ }, enabled = !membershipBusy && !downloading) { Text("Reload details") }
+        }
+        if (membershipStatus.isNotBlank()) Text(membershipStatus, style = MaterialTheme.typography.bodySmall)
+        if (removeConfirm) AlertDialog(onDismissRequest = { removeConfirm = false }, title = { Text("Remove from library?") },
+            text = { Text("Remove this title from the library? No explicit download or progress deletion will be requested.") },
+            confirmButton = { Button(onClick = { removeConfirm = false; changeMembership(false) }, enabled = !membershipBusy) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removeConfirm = false }) { Text("Cancel") } })
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Chapters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -708,7 +747,7 @@ private fun Library(client: SuwayomiClient) {
         }
     }
     val card = selected
-    if (card != null) Details(client, card) { selected = null }
+    if (card != null) Details(client, card) { selected = null; revision++ }
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Library", style = MaterialTheme.typography.headlineMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -793,7 +832,7 @@ private fun SourceBrowser(client: SuwayomiClient, source: SuwayomiSource, back: 
     }
     val manga = selected
     if (manga != null) {
-        Details(client, manga, backLabel = "‹ Browse", refreshAllowed = true) { selected = null }
+        Details(client, manga, backLabel = "‹ Browse", refreshAllowed = true) { selected = null; revision++ }
         return
     }
     Column(Modifier.fillMaxSize().padding(24.dp)) {

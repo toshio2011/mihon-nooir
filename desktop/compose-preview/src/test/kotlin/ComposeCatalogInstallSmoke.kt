@@ -12,6 +12,7 @@ fun main() {
     val url = "https://example.org/synthetic/repo.json"
     val installed = AtomicBoolean(false)
     val calls = AtomicInteger(0)
+    val rejectMutation = AtomicBoolean(false)
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
@@ -27,8 +28,11 @@ fun main() {
                 "NooirRecoverExtension" in q -> {
                     check("synthetic.catalog" in q && "install: true" in q)
                     calls.incrementAndGet()
-                    check(installed.compareAndSet(false,true))
-                    """{"data":{"updateExtension":{"extension":${node()}}}}"""
+                    if (rejectMutation.get()) """{"errors":[{"message":"synthetic private diagnostic"}]}"""
+                    else {
+                        check(installed.compareAndSet(false,true))
+                        """{"data":{"updateExtension":{"extension":${node()}}}}"""
+                    }
                 }
                 else -> error("Unexpected operation")
             }.toByteArray()
@@ -42,7 +46,7 @@ fun main() {
         val store = api.extensionStores().single()
         val item = api.extensionCatalog().single()
         check(!item.installed && calls.get() == 0)
-        check(runCatching { api.installCatalogExtension(item.copy(versionCode = null), store) }.isFailure)
+        check((runCatching { api.installCatalogExtension(item.copy(versionCode = null), store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure)?.stage == DesktopBackupTransport.CatalogInstallStage.REVIEW)
         key.set("changed-key")
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
         key.set("synthetic-key")
@@ -50,10 +54,16 @@ fun main() {
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
         check(calls.get() == 0)
         version.set("7")
+        rejectMutation.set(true)
+        val rejected = runCatching { api.installCatalogExtension(item, store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure
+        check(rejected?.stage == DesktopBackupTransport.CatalogInstallStage.MUTATION)
+        check(rejected?.message?.contains("synthetic private diagnostic") == false)
+        check(!installed.get() && calls.get() == 1)
+        rejectMutation.set(false)
         check(api.installCatalogExtension(item, store) == setOf(42L))
-        check(calls.get() == 1 && api.extensionCatalog().single().installed)
+        check(calls.get() == 2 && api.extensionCatalog().single().installed)
         check(runCatching { api.installCatalogExtension(item, store) }.isFailure)
-        check(calls.get() == 1)
+        check(calls.get() == 2)
         println("PASS: reviewed catalogue install and stale identity refusal")
     } finally { server.stop(0) }
 }

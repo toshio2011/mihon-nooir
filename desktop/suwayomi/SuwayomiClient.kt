@@ -247,6 +247,14 @@ class SuwayomiClient(
         return SuwayomiLibraryPage(mangas, total, offset, limit)
     }
 
+    /** Read current membership independently of the cached browse card. */
+    fun mangaInLibrary(id: Int): Boolean {
+        require(id > 0)
+        val result = graphql("query NooirMangaMembership { manga(id: $id) { id inLibrary } }").obj("manga")
+        require(result.int("id") == id)
+        return result["inLibrary"] as? Boolean ?: error("Missing library status")
+    }
+
     /** Official pinned v2.4.2366 updateManga patch; explicit UI action only. */
     fun setMangaInLibrary(id: Int, inLibrary: Boolean): Boolean {
         require(id > 0) { "Invalid manga ID" }

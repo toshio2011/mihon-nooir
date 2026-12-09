@@ -201,7 +201,8 @@ internal fun ComposeExtensions(back: () -> Unit) {
                     val sources = withContext(Dispatchers.IO) { api.installCatalogExtension(pending.item, pending.store) }
                     status = "Installation confirmed · ${sources.size} exposed sources."
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { status = "Installation not confirmed. Review the catalogue before retrying." }
+                catch (e: DesktopBackupTransport.CatalogInstallFailure) { status = e.stage.userMessage }
+                catch (e: Exception) { status = "Installation state uncertain. Check Installed and backend logs before retrying." }
                 finally { installing = false; revision++ }
             }
         }) { Text("Approve installation") } },

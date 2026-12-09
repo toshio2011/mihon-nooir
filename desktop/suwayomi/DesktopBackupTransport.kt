@@ -148,6 +148,13 @@ class DesktopBackupTransport(endpoint: String) {
         require(restored==approved.sourceIds) { "Package installed, but some requested sources remain unavailable; inspect WebUI" }
         return restored
     }
+    enum class CatalogInstallStage(val userMessage: String) {
+        REVIEW("Installation stopped before contacting the installer. Review the package and repository again."),
+        MUTATION("The backend did not confirm the install request. Check Installed and backend logs before retrying."),
+        VERIFY("The install response was received, but package or source verification failed. Check Installed and backend logs before retrying.")
+    }
+    class CatalogInstallFailure(val stage: CatalogInstallStage, cause: Exception): IllegalStateException(stage.userMessage, cause)
+
     /**
      * Native catalogue installation, with the same exact-identity checks as backup
      * recovery. Caller must display and obtain explicit approval of the package and
@@ -155,6 +162,8 @@ class DesktopBackupTransport(endpoint: String) {
      */
     fun installCatalogExtension(approved:DesktopBackupExtensions.Extension,
                                 approvedStore:DesktopBackupExtensions.Store):Set<Long> {
+        var stage = CatalogInstallStage.REVIEW
+        try {
         require(!approved.installed && !approved.obsolete &&
             approved.pkgName.length<=250 && approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
             approved.indexUrl==approvedStore.indexUrl &&
@@ -168,11 +177,13 @@ class DesktopBackupTransport(endpoint: String) {
             extensionCatalog().singleOrNull{it.pkgName==approved.pkgName}==approved) {
             "Catalogue changed; review again"
         }
+        stage = CatalogInstallStage.MUTATION
         val result=json("mutation NooirRecoverExtension { updateExtension(input: { id: "+
             MiniJson.quote(approved.pkgName)+", patch: { install: true } }) { extension { pkgName storeIndexUrl isInstalled source { nodes { id } } } } }")
             .obj("updateExtension").obj("extension")
         require(result.str("pkgName")==approved.pkgName && result["storeIndexUrl"]==approvedStore.indexUrl &&
             result["isInstalled"]==true) { "Installation not confirmed" }
+        stage = CatalogInstallStage.VERIFY
         val exposed=result.obj("source").list("nodes").map{it.asObject().long("id")}.toSet()
         val installed=extensionCatalog().singleOrNull{it.pkgName==approved.pkgName}
         require(installed!=null && installed.installed && installed.indexUrl==approvedStore.indexUrl &&
@@ -182,6 +193,14 @@ class DesktopBackupTransport(endpoint: String) {
             "Installation status uncertain; review the catalogue before retrying"
         }
         return installed.sources
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CatalogInstallFailure(stage, e)
+        } catch (e: Exception) {
+            throw CatalogInstallFailure(stage, e)
+        }
     }
     /** Pinned v2.4.2366 AddExtensionStoreInput. Explicit user consent only.
      * Upstream may canonicalize a legacy URL or follow indexV2, and upserts
