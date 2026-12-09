@@ -110,7 +110,8 @@ fun main() {
         val uncertain = runCatching { api.installCatalogExtension(item, store) }.exceptionOrNull() as? DesktopBackupTransport.CatalogInstallFailure
         check(uncertain?.readback == DesktopBackupTransport.CatalogInstallReadback.INSTALLED)
         check(calls.get() == 3 && installed.get() && fullQueries.get() == 2)
-        println("PASS: reviewed catalogue install and stale identity refusal; targeted lookup and uncertain mutation readback")
+        println("PASS: reviewed catalogue install and stale identity refusal")
+        println("PASS: targeted lookup and uncertain mutation readback")
         val client = SuwayomiClient("http://127.0.0.1:" + server.address.port)
         check(!client.mangaInLibrary(1))
         check(client.setMangaInLibrary(1, true) && client.mangaInLibrary(1))
