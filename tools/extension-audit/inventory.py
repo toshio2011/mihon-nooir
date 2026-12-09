@@ -23,8 +23,10 @@ def check_url(url):
         raise ValueError('binary package prohibited')
     return url
 opener=urllib.request.build_opener(Restricted())
-def get(url):
+def get(url, api=False):
     check_url(url)
+    if urllib.parse.urlsplit(url).hostname=='api.github.com' and not api:
+        raise ValueError('catalog cannot redirect metadata request to authenticated API')
     headers={'User-Agent':'Nooir-compatibility-audit/1.0'}
     if urllib.parse.urlsplit(url).hostname=='api.github.com' and os.getenv('GH_TOKEN'):
         headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
@@ -132,11 +134,11 @@ def inventory(rows):
 def audit(c):
     result=dict(repo=c['repo'],publisher=c['publisher'],advertised=c['advertised'],android='UNTESTED',windows='UNTESTED',runtime_operations={},checks=[])
     try:
-        m=json.loads(get('https://api.github.com/repos/'+c['repo']))
+        m=json.loads(get('https://api.github.com/repos/'+c['repo'],api=True))
         result.update(archived=m['archived'],last_push=m['pushed_at'],canonical_repo=m['full_name'],maintenance='archived' if m['archived'] else 'not archived; see last push')
         # Resolve branch to immutable SHA so hashes refer to consistent bytes.
         ref=urllib.parse.quote(c['ref'],safe='')
-        branch=json.loads(get('https://api.github.com/repos/'+c['publisher']+'/commits/'+ref))['sha']
+        branch=json.loads(get('https://api.github.com/repos/'+c['publisher']+'/commits/'+ref,api=True))['sha']
         result['catalog_commit']=branch
     except Exception as e:
         result['metadata_error']=str(e);return result,set(),{}
@@ -170,6 +172,44 @@ def audit(c):
         evidence,p,i=max(parsed_candidates,key=lambda item:item[0]['package_count'])
         primary=dict(evidence,selection='catalog-alternative-not-advertised-endpoint')
         pkgs=p;ids=i
+    # Trace the same entrypoint semantics as pinned Mihon/Suwayomi:
+    # legacy array requires /index.min.json + adjacent repo.json; legacy
+    # metadata may advertise index_v2, whose modern content is authoritative
+    # for that path. Limit traversal; do not auto-trust signing key changes.
+    try:
+        url=c['advertised'];chain=[];visited=set()
+        for step in range(4):
+            if url in visited:raise ValueError('cyclic index metadata')
+            visited.add(url)
+            raw=get(url);fmt,rows,meta=parse(url,raw)
+            item=dict(url=url,format=fmt,sha256=hashlib.sha256(raw).hexdigest(),**meta)
+            chain.append(item)
+            if fmt=='legacy-json':
+                if not url.endswith('/index.min.json'):raise ValueError('direct legacy array requires /index.min.json')
+                legacy_url=url.rsplit('/',1)[0]+'/repo.json'
+                legacy=get(legacy_url);lf,lr,lm=parse(legacy_url,legacy)
+                chain.append(dict(url=legacy_url,format=lf,sha256=hashlib.sha256(legacy).hexdigest(),**lm))
+                if not lm.get('key_present'):raise ValueError('legacy repo metadata lacks key')
+                if lm.get('index_v2'):
+                    url=urllib.parse.urljoin(legacy_url,lm['index_v2']);continue
+                stats,p,i=inventory(rows);item.update(stats)
+                primary=dict(item,index_url=url,evidence_url=url,selection='legacy-store-with-metadata');pkgs=p;ids=i;break
+            if fmt=='repo-metadata':
+                if not meta.get('key_present'):raise ValueError('legacy repo metadata lacks key')
+                if meta.get('index_v2'):
+                    url=urllib.parse.urljoin(url,meta['index_v2']);continue
+                legacy_url=url.rsplit('/',1)[0]+'/index.min.json'
+                legacy=get(legacy_url);lf,lr,lm=parse(legacy_url,legacy)
+                if lf!='legacy-json':raise ValueError('expected legacy array catalog')
+                stats,p,i=inventory(lr);chain.append(dict(url=legacy_url,format=lf,sha256=hashlib.sha256(legacy).hexdigest(),**stats))
+                primary=dict(chain[-1],index_url=legacy_url,evidence_url=legacy_url,selection='legacy-store-with-metadata');pkgs=p;ids=i;break
+            if rows is None or not meta.get('key_present'):raise ValueError('no modern store key/catalog')
+            stats,p,i=inventory(rows);item.update(stats)
+            primary=dict(item,index_url=url,evidence_url=url,selection='resolved-modern-store');pkgs=p;ids=i;break
+        else:raise ValueError('repository metadata hop limit')
+        result['entrypoint_status']='metadata-route-parsed'
+    except Exception as e:result['entrypoint_status']='needs-review';result['entrypoint_error']=str(e)[:300]
+    result['entrypoint_chain']=chain
     result['primary']=primary
     result['catalog_count_disagreement']=len({e['package_count'] for e,_,_ in parsed_candidates})>1
     return result,pkgs,ids
