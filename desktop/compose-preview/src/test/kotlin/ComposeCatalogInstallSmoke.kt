@@ -130,4 +130,90 @@ fun main() {
         }
         println("PASS: fresh detail metadata and source URL validation")
     } finally { server.stop(0) }
+    // Explicit CI-only opt-in. Default smoke runs remain network-free.
+    System.getenv("NOOIR_REAL_EXTENSION_FIXTURE_JAR")?.let { verifyRealSignedFixture(java.io.File(it)) }
+}
+
+/** Exercises the actual pinned installer, APK conversion/class loading and reader.
+ * Only an independently signed, locally built synthetic APK is served by the
+ * test HTTPS repository. Never use an existing user library or third-party APK. */
+private fun verifyRealSignedFixture(jar:java.io.File) {
+    check(System.getenv("GITHUB_ACTIONS") == "true") { "Real fixture is isolated CI only" }
+    val root = java.nio.file.Files.createTempDirectory("nooir-real-extension-fixture-")
+    val manager = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root)
+    val pkg = "dev.nooir.qa.extension"
+    val sourceId = 9130000000000416L
+    val repo = "https://127.0.0.1/repo.json"
+    try {
+        val endpoint = manager.start(jar, startupTimeoutSeconds = 150)
+        val transport = DesktopBackupTransport(endpoint)
+        val client = SuwayomiClient(endpoint)
+        check(transport.extensionStores().isEmpty()) { "Fixture backend must start with no configured stores" }
+        check(client.library(0, 100).mangas.isEmpty()) { "Fixture backend must start with an empty library" }
+        // Seed ONLY the loopback QA repository through the real backend mutation.
+        // The production public-HTTPS repository admission policy is unchanged.
+        val request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(endpoint + "/api/graphql"))
+            .timeout(java.time.Duration.ofSeconds(60)).header("Content-Type","application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                """{"query":"mutation FixtureStore { addExtensionStore(input:{indexUrl:\"https://127.0.0.1/repo.json\"}) { extensionStore { indexUrl } } }"}"""
+            )).build()
+        val response = java.net.http.HttpClient.newHttpClient().send(request,java.net.http.HttpResponse.BodyHandlers.ofString())
+        check(response.statusCode() == 200 && !response.body().contains("\"errors\"")) { "Synthetic repository registration failed: " + response.body().take(1000) }
+        val store = transport.extensionStores().single()
+        check(store.indexUrl == repo && store.signingKey.equals(System.getenv("NOOIR_FIXTURE_SIGNER"),ignoreCase=true))
+        transport.refreshExtensionCatalogue()
+        val item = requireNotNull(transport.exactCatalogExtension(pkg)) { "Fixture missing after real catalogue refresh" }
+        check(!item.installed && item.indexUrl == repo && item.versionName == "1.6.1" && item.versionCode == 1L)
+        println("PASS: real pinned server synthetic repository and exact catalogue identity")
+        val registered = transport.installCatalogExtension(item,store)
+        check(registered == setOf(sourceId))
+        check(client.sources(0,100).sources.any { it.id == sourceId })
+        println("PASS: real signed APK installed and loaded through native catalogue transport")
+        val card = client.browse(sourceId,dev.nooir.desktop.suwayomi.SuwayomiBrowseMode.SEARCH,searchTerm="Nooir")
+            .mangas.single { it.title == "Nooir Signed Fixture Manga" }
+        client.refreshManga(card.id)
+        val manga = client.manga(card.id)
+        check(manga.chapters.size == 1 && manga.sourceName != null)
+        check(client.setMangaInLibrary(card.id,true) && client.mangaInLibrary(card.id))
+        val chapter = manga.chapters.single()
+        val opened = client.openOnlineChapter(card.id,chapter.id)
+        check(opened.pageCount == 2)
+        repeat(2) { index ->
+            val image = javax.imageio.ImageIO.read(client.onlinePage(opened,index).inputStream())
+            check(image != null && image.width == 64 && image.height == 96)
+            check(image.getRGB(0,0) == if(index == 0) java.awt.Color.RED.rgb else java.awt.Color.BLUE.rgb)
+            image.flush()
+        }
+        println("PASS: real installed source search, details, membership and two ordered page decodes")
+        client.enqueue(listOf(chapter.id))
+        client.setDownloaderRunning(true)
+        val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(90)
+        while(!client.manga(card.id).chapters.single().downloaded && System.nanoTime()<deadline) {
+            check(client.downloadStatus().queue.none { it.chapterId==chapter.id && it.state=="ERROR" }) { "Fixture download failed" }
+            Thread.sleep(1000)
+        }
+        check(client.manga(card.id).chapters.single().downloaded) { "Fixture download timed out" }
+        val cbz=root.resolve("fixture.cbz").toFile()
+        client.downloadCbz(chapter.id,cbz)
+        java.util.zip.ZipFile(cbz).use { zip ->
+            val images=zip.entries().toList().filter { !it.isDirectory && it.name.lowercase().endsWith(".png") }
+            check(images.size==2) { "Expected two PNG pages in fixture CBZ" }
+        }
+        println("PASS: actual extension chapter download and CBZ export")
+    } catch (failure:Throwable) {
+        val log=root.resolve("server-output.log").toFile()
+        if(log.isFile) {
+            // Synthetic test root only; no personal credentials or URLs.
+            java.io.RandomAccessFile(log,"r").use {
+                val count=minOf(it.length(),64L*1024).toInt()
+                it.seek(it.length()-count)
+                val bytes=ByteArray(count)
+                it.readFully(bytes)
+                System.err.println("BEGIN synthetic extension backend diagnostic")
+                System.err.println(bytes.toString(Charsets.UTF_8))
+                System.err.println("END synthetic extension backend diagnostic")
+            }
+        }
+        throw failure
+    } finally { manager.close() }
 }

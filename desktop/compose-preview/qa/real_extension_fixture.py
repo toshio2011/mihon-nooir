@@ -1,0 +1,214 @@
+"""Windows CI-only, self-signed APK and loopback HTTPS repository.
+Never downloads or executes a third-party extension. The server JAR is the
+existing exact official pin; all fixture code and certificate keys are generated
+in disposable runner storage. Nothing is uploaded as an executable artifact.
+"""
+import functools
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import ssl
+import struct
+import subprocess
+import tempfile
+import threading
+import urllib.request
+import zipfile
+import zlib
+
+VERSION = "v2.4.2366"
+SERVER_SHA = "af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd"
+PKG = "dev.nooir.qa.extension"
+APK = "nooir-signed-v1.6.1.apk"
+PASSWORD = "fixture-only-password"
+
+JAVA = """
+package dev.nooir.qa.extension;
+import eu.kanade.tachiyomi.source.online.HttpSource;
+import eu.kanade.tachiyomi.source.model.*;
+import rx.Observable;
+import java.util.*;
+
+public final class FixtureSource extends HttpSource {
+    public String getName() { return "Nooir Signed Fixture"; }
+    public String getLang() { return "en"; }
+    public String getBaseUrl() { return "https://127.0.0.1"; }
+    public boolean getSupportsLatest() { return true; }
+    public long getId() { return 9130000000000416L; }
+    public FilterList getFilterList() { return new FilterList(Collections.emptyList()); }
+
+    private SManga manga() {
+        SManga m = SManga.Companion.create();
+        m.setUrl("/manga/fixture");
+        m.setTitle("Nooir Signed Fixture Manga");
+        m.setAuthor("Nooir QA");
+        m.setDescription("Original synthetic test data");
+        m.setThumbnail_url(getBaseUrl() + "/page0.png");
+        m.setGenre("Test");
+        m.setStatus(1);
+        return m;
+    }
+    private MangasPage listing() { return new MangasPage(Collections.singletonList(manga()), false); }
+    public Observable<MangasPage> fetchPopularManga(int page) { return Observable.just(listing()); }
+    public Observable<MangasPage> fetchLatestUpdates(int page) { return Observable.just(listing()); }
+    public Observable<MangasPage> fetchSearchManga(int page, String query, FilterList filters) {
+        return Observable.just(listing());
+    }
+    public Observable<SManga> fetchMangaDetails(SManga m) {
+        return Observable.just(manga());
+    }
+    public Observable<List<SChapter>> fetchChapterList(SManga m) {
+        SChapter ch = SChapter.Companion.create();
+        ch.setUrl("/chapter/1");
+        ch.setName("Chapter 1");
+        ch.setChapter_number(1f);
+        ch.setDate_upload(1700000000000L);
+        return Observable.just(Collections.singletonList(ch));
+    }
+    public Observable<List<Page>> fetchPageList(SChapter ch) {
+        return Observable.just(Arrays.asList(
+            new Page(0, "", getBaseUrl() + "/page0.png", null),
+            new Page(1, "", getBaseUrl() + "/page1.png", null)
+        ));
+    }
+}
+"""
+MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.nooir.qa.extension" android:versionCode="1" android:versionName="1.6.1">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>
+    <uses-feature android:name="tachiyomi.extension"/>
+    <application android:label="Tachiyomi: Nooir Signed Fixture" android:hasCode="true">
+        <meta-data android:name="tachiyomi.extension.class" android:value=".FixtureSource"/>
+        <meta-data android:name="tachiyomix.name" android:value="Nooir Signed Fixture"/>
+        <meta-data android:name="tachiyomix.extensionLib" android:value="1.6"/>
+        <meta-data android:name="tachiyomi.extension.nsfw" android:value="0"/>
+    </application>
+</manifest>"""
+
+
+def run(*args, **kwargs):
+    subprocess.run([str(x) for x in args], check=True, **kwargs)
+
+
+def png(rgb):
+    def chunk(tag, payload):
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff)
+    raw = (b"\0" + bytes(rgb) * 64) * 96
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 96, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def main():
+    assert os.environ.get("GITHUB_ACTIONS") == "true" and os.name == "nt", "Windows CI only"
+    java_home = Path(os.environ["JAVA_HOME"])
+    java = java_home / "bin/java.exe"
+    keytool = java_home / "bin/keytool.exe"
+    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
+    tools = sorted((p for p in (sdk / "build-tools").iterdir()
+                    if (p / "lib/d8.jar").is_file() and (p / "lib/apksigner.jar").is_file()
+                    and (p / "aapt2.exe").is_file()), key=lambda p: p.name, reverse=True)[0]
+    android = sorted((p for p in (sdk / "platforms").glob("android-*/android.jar")
+                      if p.is_file()), key=lambda p: p.parent.name, reverse=True)[0]
+    print("Fixture SDK:", tools.name, android.parent.name, flush=True)
+    openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
+    with tempfile.TemporaryDirectory(prefix="nooir-extension-ci-") as temp:
+        root = Path(temp)
+        repo = root / "repo"
+        (repo / "apk").mkdir(parents=True)
+        (repo / "icon").mkdir()
+        server = root / ("Suwayomi-Server-" + VERSION + ".jar")
+        url = ("https://github.com/Suwayomi/Suwayomi-Server/releases/download/"
+               + VERSION + "/" + server.name)
+        with urllib.request.urlopen(url, timeout=60) as src, server.open("wb") as dst:
+            remaining = 400_000_000
+            while block := src.read(1024 * 1024):
+                remaining -= len(block)
+                assert remaining >= 0, "Server exceeds verified cache size limit"
+                dst.write(block)
+        with server.open("rb") as f:
+            assert hashlib.file_digest(f, "sha256").hexdigest() == SERVER_SHA, "Pinned JAR checksum mismatch"
+        with zipfile.ZipFile(server) as z:
+            assert "eu/kanade/tachiyomi/source/online/HttpSource.class" in z.namelist()
+        print("PASS: official pinned server SHA-256 verified", flush=True)
+
+        source = root / "FixtureSource.java"
+        source.write_text(JAVA, encoding="utf-8")
+        classes = root / "classes"
+        classes.mkdir()
+        run(java_home / "bin/javac.exe", "--release", "8", "-cp", str(server) + os.pathsep + str(android),
+            "-d", classes, source)
+        fixture_jar = root / "fixture-classes.jar"
+        run(java_home / "bin/jar.exe", "cf", fixture_jar, "-C", classes, ".")
+        dex = root / "dex"
+        dex.mkdir()
+        run(java, "-jar", tools / "lib/d8.jar", "--min-api", "23", "--lib", android,
+            "--classpath", server, "--output", dex, fixture_jar)
+        manifest = root / "AndroidManifest.xml"
+        manifest.write_text(MANIFEST, encoding="utf-8")
+        unsigned = root / "unsigned.apk"
+        run(tools / "aapt2.exe", "link", "-o", unsigned, "--manifest", manifest, "-I", android)
+        with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(dex / "classes.dex", "classes.dex")
+        keystore = root / "fixture-signing.p12"
+        run(keytool, "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "2", "-dname", "CN=Nooir disposable CI fixture",
+            "-storetype", "PKCS12", "-keystore", keystore, "-storepass", PASSWORD, "-keypass", PASSWORD)
+        der = root / "signer.der"
+        run(keytool, "-exportcert", "-alias", "fixture", "-keystore", keystore,
+            "-storepass", PASSWORD, "-file", der)
+        signer = hashlib.sha256(der.read_bytes()).hexdigest()
+        signed = repo / "apk" / APK
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", signed, unsigned)
+        verify = subprocess.check_output([str(java), "-jar", str(tools / "lib/apksigner.jar"),
+                                          "verify", "--verbose", "--print-certs", str(signed)], text=True)
+        assert signer.lower() in verify.lower(), "APK certificate differs from reviewed fixture certificate"
+        print("PASS: locally built fixture APK signature verified", flush=True)
+
+        (repo / "repo.json").write_text(json.dumps({"index_v2": None, "meta": {
+            "name": "Nooir signed CI fixture", "shortName": "QA", "website": "https://127.0.0.1",
+            "signingKeyFingerprint": signer}}), encoding="utf-8")
+        (repo / "index.min.json").write_text(json.dumps([{
+            "name": "Tachiyomi: Nooir Signed Fixture", "pkg": PKG, "apk": APK,
+            "lang": "en", "version": "1.6.1", "code": 1, "nsfw": 0,
+            "sources": [{"id": 9130000000000416, "lang": "en", "name": "Nooir Signed Fixture",
+                         "baseUrl": "https://127.0.0.1"}]}]), encoding="utf-8")
+        (repo / "page0.png").write_bytes(png((255, 0, 0)))
+        (repo / "page1.png").write_bytes(png((0, 0, 255)))
+        (repo / "icon" / (PKG + ".png")).write_bytes(png((255, 0, 0)))
+
+        cert, key = root / "tls.pem", root / "tls.key"
+        run(openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-out", cert, "-keyout", key)
+        # Add only the disposable fixture CA to a *copy* of the JDK truststore.
+        # No insecure TLS flags, global trust edits or production code changes.
+        trust = root / "fixture-cacerts"
+        shutil.copyfile(java_home / "lib/security/cacerts", trust)
+        run(keytool, "-importcert", "-noprompt", "-alias", "nooir-ci-fixture",
+            "-file", cert, "-keystore", trust, "-storepass", "changeit")
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(repo))
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 443), handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            env = dict(os.environ)
+            env["NOOIR_REAL_EXTENSION_FIXTURE_JAR"] = str(server)
+            env["NOOIR_FIXTURE_SIGNER"] = signer
+            env["JAVA_TOOL_OPTIONS"] = ('-Djavax.net.ssl.trustStore="' + trust.as_posix() +
+                                        '" -Djavax.net.ssl.trustStorePassword=changeit')
+            run("cmd.exe", "/d", "/c", "gradle", "-p", "desktop/compose-preview", "qaCatalogInstall",
+                "--no-daemon", "--stacktrace", env=env)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

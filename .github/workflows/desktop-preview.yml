@@ -68,7 +68,7 @@ jobs:
             test "$(cat config/version.txt)" = '1.0.22'
             test "$(cat desktop/windows-version.txt)" = '1.0.22'
             changed=$(git diff --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/suwayomi/(SuwayomiClient|DesktopBackupTransport)\.kt|desktop/compose-preview/src/main/kotlin/(Main|ComposeExtensions)\.kt|desktop/compose-preview/src/test/kotlin/ComposeCatalogInstallSmoke\.kt|desktop/compose-preview/qa/preview_fixture\.py|\.github/workflows/(desktop-preview|desktop-compose-experiment)\.yml|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/suwayomi/(SuwayomiClient|DesktopBackupTransport)\.kt|desktop/compose-preview/src/main/kotlin/(Main|ComposeExtensions)\.kt|desktop/compose-preview/src/test/kotlin/ComposeCatalogInstallSmoke\.kt|desktop/compose-preview/qa/(preview_fixture|real_extension_fixture)\.py|\.github/workflows/(desktop-preview|desktop-compose-experiment)\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected owner feedback changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: exact clean candidate plus enumerated desktop feedback changes; Android unchanged'
           elif [[ "${GITHUB_HEAD_REF:-}" == "feature/compose-selected-manga-preview-20261130" ]]; then
