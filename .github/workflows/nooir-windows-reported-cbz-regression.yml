@@ -1,0 +1,46 @@
+name: Windows reported CBZ conversion regression
+on:
+  push:
+    branches: [backport/mihon-store-icons-20261207]
+    paths: ['.github/workflows/nooir-windows-reported-cbz-regression.yml', 'desktop/backend-repair/ComposeReportedCbzSmoke.kt']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    if: github.repository == 'toshio2011/mihon-nooir'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Test exact frozen release candidate with synthetic CBZ matching reported settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q candidate
+          git -C candidate config core.longpaths true
+          git -C candidate fetch --depth=1 https://github.com/toshio2011/mihon-nooir.git ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          git -C candidate checkout --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = ca23f00aeb6323f2837660fd7635f24ec4aaba4d
+          test -z "$(git -C candidate status --porcelain)"
+          cp desktop/backend-repair/ComposeReportedCbzSmoke.kt candidate/desktop/compose-preview/src/test/kotlin/
+          cat >> candidate/desktop/compose-preview/build.gradle.kts <<'KOTLIN'
+
+          tasks.register<JavaExec>("qaReportedCbz") {
+              dependsOn("testClasses")
+              classpath = sourceSets["test"].runtimeClasspath
+              mainClass.set("dev.nooir.desktop.compose.ComposeReportedCbzSmokeKt")
+              systemProperty("java.awt.headless", "true")
+          }
+          KOTLIN
+          cd candidate/desktop/compose-preview
+          mkdir -p qa-output
+          gradle --no-daemon qaLocalConverter "-PqaOutput=$(pwd -W)/qa-output" qaReportedCbz --stacktrace
