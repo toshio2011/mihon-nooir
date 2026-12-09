@@ -28,6 +28,13 @@ data class SuwayomiManga(
     val author: String,
     val chapters: List<SuwayomiChapter>,
     val firstUnreadId: Int? = null,
+    val description: String? = null,
+    val status: String? = null,
+    val genres: List<String> = emptyList(),
+    val sourceName: String? = null,
+    val realUrl: String? = null,
+    val updateStrategy: String? = null,
+    val chaptersAgeSeconds: Long? = null,
 )
 
 /** Source IDs are signed 64-bit hashes serialized as GraphQL LongString; valid IDs may be negative. */
@@ -421,7 +428,8 @@ class SuwayomiClient(
         val query = """
             query NooirManga {
               manga(id: $id) {
-                id title author
+                id title author description status genre realUrl updateStrategy chaptersAge
+                source { displayName }
                 firstUnreadChapter { id }
                 chapters { nodes { id name chapterNumber sourceOrder isDownloaded isRead lastPageRead isBookmarked uploadDate } }
               }
@@ -449,7 +457,21 @@ class SuwayomiClient(
         val firstUnread = result["firstUnreadChapter"]?.asObject()?.int("id")
         require(firstUnread == null || chapters.any { it.id == firstUnread && it.read != true })
         return SuwayomiManga(result.int("id"), result.str("title"),
-            result["author"] as? String ?: "", chapters, firstUnread)
+            result["author"] as? String ?: "", chapters, firstUnread,
+            description = (result["description"] as? String)?.take(100_000),
+            status = result["status"] as? String,
+            genres = (result["genre"] as? List<*>)?.filterIsInstance<String>()?.take(200).orEmpty(),
+            sourceName = (result["source"] as? Map<*, *>)?.get("displayName") as? String,
+            realUrl = (result["realUrl"] as? String)?.let(::reviewableSourceUrl),
+            updateStrategy = result["updateStrategy"] as? String,
+            chaptersAgeSeconds = result["chaptersAge"]?.let { result.long("chaptersAge") }?.takeIf { it >= 0 })
+    }
+
+    /** A source-provided absolute URL only. Never navigate to local file or executable schemes. */
+    private fun reviewableSourceUrl(value: String): String? {
+        if (value.length !in 1..4096 || value.any { it.isISOControl() || it.isWhitespace() }) return null
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        return value.takeIf { uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.rawUserInfo == null }
     }
 
     /** Explicit flag-only update. Validate membership against a fresh manga snapshot.

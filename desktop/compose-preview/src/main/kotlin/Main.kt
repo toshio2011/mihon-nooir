@@ -525,6 +525,9 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var originalCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
     var pickedCategories by remember(card.id) { mutableStateOf(emptySet<Int>()) }
     var categoryError by remember(card.id) { mutableStateOf(false) }
+    var detailMenuOpen by remember(card.id) { mutableStateOf(false) }
+    var metadataOpen by remember(card.id) { mutableStateOf(false) }
+    var sourceLinkAction by remember(card.id) { mutableStateOf<String?>(null) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
@@ -570,8 +573,55 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 enabled = current != null && !membershipBusy && !downloading) {
                 Text(when (current) { true -> "♥ In library"; false -> "♡ Add to library"; null -> "Library status unavailable" })
             }
-            TextButton(onClick = { categoriesOpen = true }, enabled = current == true && !membershipBusy && !downloading) { Text("Edit categories") }
-            TextButton(onClick = { membershipStatus = ""; membershipRevision++; reloadRevision++ }, enabled = !membershipBusy && !downloading) { Text("Reload details") }
+            Box {
+                TextButton(onClick = { detailMenuOpen = true }, enabled = !membershipBusy && !downloading) { Text("More ⋮") }
+                DropdownMenu(expanded = detailMenuOpen, onDismissRequest = { detailMenuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Refresh") }, enabled = state != null, onClick = { detailMenuOpen = false; refreshRevision++ })
+                    DropdownMenuItem(text = { Text("Reload details") }, onClick = { detailMenuOpen = false; membershipStatus = ""; membershipRevision++; reloadRevision++ })
+                    DropdownMenuItem(text = { Text("Edit categories") }, enabled = current == true, onClick = { detailMenuOpen = false; categoriesOpen = true })
+                    DropdownMenuItem(text = { Text("Full manga details") }, enabled = state?.isSuccess == true, onClick = { detailMenuOpen = false; metadataOpen = true })
+                    DropdownMenuItem(text = { Text("Open source in browser") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Open" })
+                    DropdownMenuItem(text = { Text("Share / copy source link") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Copy" })
+                }
+            }
+        }
+        if (metadataOpen) {
+            val detail = state?.getOrNull()
+            AlertDialog(onDismissRequest = { metadataOpen = false }, title = { Text(detail?.title ?: card.title) },
+                text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (detail != null) {
+                        Text(listOfNotNull(detail.status, detail.sourceName).joinToString(" · "))
+                        if (detail.genres.isNotEmpty()) Text(detail.genres.joinToString(" · "))
+                        Text(detail.description.orEmpty().ifBlank { "No description available." })
+                        detail.chaptersAgeSeconds?.let { Text("Chapters last checked ${it / 86400} days ago", style = MaterialTheme.typography.bodySmall) }
+                        detail.updateStrategy?.let { Text("Source update strategy: " + it.replace('_', ' '), style = MaterialTheme.typography.bodySmall) }
+                    }
+                } }, confirmButton = { TextButton(onClick = { metadataOpen = false }) { Text("Close") } })
+        }
+        val linkAction = sourceLinkAction
+        if (linkAction != null) {
+            val link = state?.getOrNull()?.realUrl
+            AlertDialog(onDismissRequest = { sourceLinkAction = null }, title = { Text(if (linkAction == "Open") "Open source in system browser?" else "Copy source link?") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(link.orEmpty(), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Text(if (linkAction == "Open") "This opens your external browser. Backend login cookies are not shared." else "Review the URL before sharing. Source links may include private information.")
+                } },
+                confirmButton = { Button(enabled = link != null, onClick = {
+                    sourceLinkAction = null
+                    if (link != null) {
+                        try {
+                            if (linkAction == "Open") {
+                                val desktop = java.awt.Desktop.getDesktop()
+                                check(desktop.isSupported(java.awt.Desktop.Action.BROWSE))
+                                desktop.browse(java.net.URI(link))
+                            } else {
+                                java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(link), null)
+                                membershipStatus = "Source link copied."
+                            }
+                        } catch (e: Exception) { membershipStatus = "Source link action unavailable on this desktop." }
+                    }
+                }) { Text(if (linkAction == "Open") "Open browser" else "Copy link") } },
+                dismissButton = { TextButton(onClick = { sourceLinkAction = null }) { Text("Cancel") } })
         }
         if (categoriesOpen) {
             LaunchedEffect(card.id) {
@@ -623,8 +673,12 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
             Column(Modifier.weight(1f)) {
                 Text(state?.getOrNull()?.title ?: card.title, style = MaterialTheme.typography.headlineMedium)
                 Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                Text(card.description.orEmpty(), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                val detail = state?.getOrNull()
+                val sourceStatus = listOfNotNull(detail?.status?.replace('_', ' '), detail?.sourceName).joinToString(" · ")
+                if (sourceStatus.isNotBlank()) Text(sourceStatus, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!detail?.genres.isNullOrEmpty()) Text(detail!!.genres.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                Text((detail?.description ?: card.description).orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (membershipStatus.isNotBlank()) Text(membershipStatus, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -644,7 +698,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }
             }
             TextButton(onClick = { filterOpen = true }, enabled = state?.isSuccess == true && !downloading) { Text("Filter / sort") }
-            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh chapters") }
+            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh") }
         }
         val result = state
         if (result == null) CircularProgressIndicator()

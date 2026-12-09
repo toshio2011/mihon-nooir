@@ -160,7 +160,10 @@ class Handler(BaseHTTPRequestHandler):
                          "chapterNumber": float(n), "sourceOrder": n, "isDownloaded": n == 1, "isRead": False, "lastPageRead": 0, "isBookmarked": n == 2, "uploadDate": str(1700000000000+n*1000)}
                         for n in range(1, 5)]
             data = {"data": {"manga": {"id": manga_id, "title": card["title"],
-                                     "author": card["author"], "firstUnreadChapter": {"id": manga_id*100+1}, "chapters": {"nodes": chapters}}}}
+                                     "author": card["author"], "description": card["description"], "status": "ONGOING",
+                                     "genre": ["Adventure", "Mystery"], "realUrl": "https://example.org/qa/manga/" + str(manga_id),
+                                     "source": {"displayName": "Synthetic source"}, "updateStrategy": "ALWAYS_UPDATE", "chaptersAge": "86400",
+                                     "firstUnreadChapter": {"id": manga_id*100+1}, "chapters": {"nodes": chapters}}}}
             marker = f"MANGA_OK {manga_id}"
         elif "mutation NooirChapterPages" in query and re.search(r"chapterId: 101\b", query):
             data = {"data": {"fetchChapterPages": {

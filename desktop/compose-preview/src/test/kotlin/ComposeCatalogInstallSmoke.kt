@@ -16,6 +16,7 @@ fun main() {
     val rejectMutation = AtomicBoolean(false)
     val membership = AtomicBoolean(false)
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
+    val sourceUrl = java.util.concurrent.atomic.AtomicReference("https://example.org/manga/1")
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
@@ -40,6 +41,7 @@ fun main() {
                     categoryIds.set(setOf(2))
                     """{"data":{"updateMangaCategories":{"manga":{"id":1}}}}"""
                 }
+                "query NooirManga {" in q -> """{"data":{"manga":{"id":1,"title":"Synthetic manga","author":"QA","description":"Updated description","status":"ONGOING","genre":["Mystery"],"realUrl":"${sourceUrl.get()}","updateStrategy":"ALWAYS_UPDATE","chaptersAge":"86400","source":{"displayName":"Fixture"},"firstUnreadChapter":null,"chapters":{"nodes":[]}}}}"""
                 "NooirBackupStores" in q ->
                     """{"data":{"extensionStores":{"totalCount":1,"nodes":[{"name":"Synthetic","badgeLabel":"QA","signingKey":"${key.get()}","contactWebsite":"https://example.org","contactDiscord":null,"indexUrl":"$url","isLegacy":true,"extensionListUrl":null}]}}}"""
                 "NooirBackupCatalog" in q ->
@@ -93,5 +95,13 @@ fun main() {
         check(client.mangaCategoryIds(1) == setOf(2))
         check(!client.setMangaInLibrary(1, false) && !client.mangaInLibrary(1))
         println("PASS: verified membership, category changes and stale review refusal")
+        val detail = client.manga(1)
+        check(detail.description == "Updated description" && detail.sourceName == "Fixture" && detail.genres == listOf("Mystery"))
+        check(detail.status == "ONGOING" && detail.chaptersAgeSeconds == 86400L && detail.realUrl == sourceUrl.get())
+        for (unsafe in listOf("file:///tmp/test", "javascript:alert(1)", "https://user:password@example.org/test", "relative/path")) {
+            sourceUrl.set(unsafe)
+            check(client.manga(1).realUrl == null)
+        }
+        println("PASS: fresh detail metadata and source URL validation")
     } finally { server.stop(0) }
 }
