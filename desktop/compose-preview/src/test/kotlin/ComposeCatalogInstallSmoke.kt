@@ -130,6 +130,22 @@ fun main() {
         }
         println("PASS: fresh detail metadata and source URL validation")
     } finally { server.stop(0) }
+    val appearanceRoot=java.nio.file.Files.createTempDirectory("nooir-appearance-test-")
+    try {
+        val store=AppearancePreferenceStore(appearanceRoot)
+        check(store.load()==AppearancePreferences())
+        val choice=AppearancePreferences(false,NooirAccent.PINK)
+        store.save(choice)
+        check(AppearancePreferenceStore(appearanceRoot).load()==choice)
+        check(nooirAppearance(choice).primary==NooirAccent.PINK.light)
+        check(nooirAppearance(choice.copy(dark=true)).primary==NooirAccent.PINK.dark)
+        check(nooirAppearance(AppearancePreferences()).primary==androidx.compose.material3.darkColorScheme().primary)
+        val file=appearanceRoot.resolve("appearance-preferences-v1.txt")
+        java.nio.file.Files.writeString(file,"FUTURE_FORMAT")
+        check(runCatching{store.save(choice)}.isFailure)
+        check(java.nio.file.Files.readString(file)=="FUTURE_FORMAT")
+        println("PASS: appearance persistence, original default and invalid-file protection")
+    } finally { appearanceRoot.toFile().deleteRecursively() }
     // Explicit CI-only opt-in. Default smoke runs remain network-free.
     System.getenv("NOOIR_REAL_EXTENSION_FIXTURE_JAR")?.let { verifyRealSignedFixture(java.io.File(it)) }
 }

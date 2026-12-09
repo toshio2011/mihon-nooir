@@ -159,7 +159,7 @@ def main():
         (drawable / "fixture_icon.png").write_bytes(png((255, 0, 0)))
         compiled = root / "compiled-res.zip"
         run(tools / "aapt2.exe", "compile", "--dir", root / "res", "-o", compiled)
-        run(tools / "aapt2.exe", "link", "-o", unsigned, "--manifest", manifest, "-I", android, "-R", compiled)
+        run(tools / "aapt2.exe", "link", "-o", unsigned, "--manifest", manifest, "-I", android, compiled)
         with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_DEFLATED) as z:
             z.write(dex / "classes.dex", "classes.dex")
         keystore = root / "fixture-signing.p12"

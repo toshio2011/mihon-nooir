@@ -34,6 +34,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -218,6 +219,46 @@ internal class ReaderPreferenceStore(private val root:Path=DesktopDataHome.root(
             catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
         }finally{Files.deleteIfExists(temp)}
     }
+}
+
+/** Separate optional appearance preferences; no reader or library migration. */
+internal enum class NooirAccent(val label:String,val light:Color,val dark:Color) {
+    DEFAULT("Default",Color.Unspecified,Color.Unspecified),
+    PINK("Rose",Color(0xFF96436B),Color(0xFFFFAFD2)),
+    BLUE("Ocean",Color(0xFF295F99),Color(0xFFA6C8FF)),
+    GREEN("Forest",Color(0xFF286B48),Color(0xFF91D9AA)),
+    TEAL("Teal",Color(0xFF176B6D),Color(0xFF85D6D8))
+}
+internal data class AppearancePreferences(val dark:Boolean=true,val accent:NooirAccent=NooirAccent.DEFAULT)
+internal class AppearancePreferenceStore(private val root:Path=DesktopDataHome.root()) {
+    private val file=root.resolve("appearance-preferences-v1.txt")
+    fun load():AppearancePreferences {
+        if(Files.notExists(file,NOFOLLOW_LINKS))return AppearancePreferences()
+        require(Files.isRegularFile(file,NOFOLLOW_LINKS))
+        val bytes=Files.newInputStream(file).use{it.readNBytes(257)}
+        require(bytes.size in 1..256)
+        val lines=bytes.toString(Charsets.UTF_8).trimEnd('\r','\n').lines()
+        require(lines.size==3&&lines[0]=="MIHONNOOIR_APPEARANCE_V1")
+        return AppearancePreferences(lines[1].toBooleanStrict(),NooirAccent.valueOf(lines[2]))
+    }
+    fun save(p:AppearancePreferences) {
+        load() // Preserve corrupt or future-version preferences for recovery.
+        Files.createDirectories(root)
+        val temp=Files.createTempFile(root,".appearance-",".tmp")
+        try {
+            Files.writeString(temp,listOf("MIHONNOOIR_APPEARANCE_V1",p.dark.toString(),p.accent.name).joinToString("\n",postfix="\n"))
+            try { Files.move(temp,file,ATOMIC_MOVE,REPLACE_EXISTING) }
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
+        } finally { Files.deleteIfExists(temp) }
+    }
+}
+internal fun nooirAppearance(p:AppearancePreferences):ColorScheme {
+    val base=if(p.dark) darkColorScheme() else lightColorScheme()
+    if(p.accent==NooirAccent.DEFAULT)return base
+    val accent=if(p.dark)p.accent.dark else p.accent.light
+    return base.copy(primary=accent,onPrimary=if(p.dark)Color(0xFF161616) else Color.White,
+        primaryContainer=if(p.dark)p.accent.light else p.accent.dark,
+        onPrimaryContainer=if(p.dark)Color.White else Color(0xFF161616))
 }
 
 @Composable
@@ -1136,7 +1177,29 @@ fun main() = application {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
         var batchOpen by remember { mutableStateOf(false) }
-        var dark by remember { mutableStateOf(true) }
+        val appearanceStore=remember { AppearancePreferenceStore() }
+        var appearance by remember { mutableStateOf(AppearancePreferences()) }
+        var appearanceReady by remember { mutableStateOf(false) }
+        var appearanceBusy by remember { mutableStateOf(false) }
+        var appearanceStatus by remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            val loaded=request { appearanceStore.load() }
+            appearance=loaded.getOrDefault(AppearancePreferences())
+            if(loaded.isFailure)appearanceStatus="Saved appearance is invalid; original retained."
+            appearanceReady=true
+        }
+        fun changeAppearance(next:AppearancePreferences) {
+            appearanceBusy=true
+            appearanceStatus=""
+            lifecycle.launch {
+                try {
+                    operations.protect { withContext(Dispatchers.IO){appearanceStore.save(next)} }
+                    appearance=next
+                } catch(e:CancellationException){throw e}
+                catch(e:Exception){appearanceStatus="Appearance not saved. Existing preferences retained."}
+                finally{appearanceBusy=false}
+            }
+        }
         val client = remember { SuwayomiClient() }
         var backendState by remember { mutableStateOf<BackendState>(BackendState.Checking) }
         var setupRevision by remember { mutableStateOf(0) }
@@ -1147,7 +1210,7 @@ fun main() = application {
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
         CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen) {
-        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
                 text = { Text("Finish the active operation before closing Nooir Hub. For a batch, use Pause after current.") },
@@ -1181,8 +1244,17 @@ fun main() = application {
                             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
                                 Text("More", style = MaterialTheme.typography.headlineMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Dark theme"); Switch(dark, { dark = it })
+                                    Text("Dark theme"); Switch(appearance.dark, { changeAppearance(appearance.copy(dark=it)) }, enabled=appearanceReady&&!appearanceBusy&&!operations.active)
                                 }
+                                Text("Accent color",style=MaterialTheme.typography.titleSmall)
+                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    NooirAccent.entries.forEach { accent ->
+                                        FilterChip(selected=appearance.accent==accent,
+                                            onClick={changeAppearance(appearance.copy(accent=accent))},
+                                            label={Text(accent.label)},enabled=appearanceReady&&!appearanceBusy&&!operations.active)
+                                    }
+                                }
+                                if(appearanceStatus.isNotBlank()) Text(appearanceStatus,style=MaterialTheme.typography.bodySmall)
                                 var converterOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent = { Text("Universal Converter") },
                                     supportingContent = { Text("Local files, PDF, web novels and finished-book inspection") },
