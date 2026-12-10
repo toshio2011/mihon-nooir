@@ -559,13 +559,13 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         val originalIndex=java.nio.file.Files.readString(index)
         val beforeUpdate=requireNotNull(transport.exactCatalogExtension(pkg))
         check(beforeUpdate.installed&&beforeUpdate.hasUpdate==false)
-        val newer=originalIndex.replace("\"version\": \"1.6.1\"","\"version\": \"1.6.2\"").replace("\"code\": 1","\"code\": 2")
+        val newer=originalIndex.replace("\"version\": \"1.6.1\"","\"version\": \"1.6.2\"").replace("\"code\": 1","\"code\": 2").replace("nooir-signed-v1.6.1.apk","nooir-signed-v1.6.2.apk")
         check(newer!=originalIndex&&newer.contains("\"code\": 2"))
         try {
             java.nio.file.Files.writeString(index,newer)
             transport.refreshExtensionCatalogue()
             val advertised=requireNotNull(transport.exactCatalogExtension(pkg))
-            check(advertised.installed&&advertised.hasUpdate==true&&advertised.versionCode==beforeUpdate.versionCode&&advertised.versionName==beforeUpdate.versionName)
+            check(advertised.installed&&advertised.hasUpdate==true&&advertised.versionCode==beforeUpdate.versionCode&&advertised.versionName==beforeUpdate.versionName) { "Unexpected update advertisement: installed="+advertised.installed+", hasUpdate="+advertised.hasUpdate+", version="+advertised.versionCode+"/"+advertised.versionName+", obsolete="+advertised.obsolete }
             check(advertised.sources==beforeUpdate.sources)
             check(client.mangaInLibrary(destination.id)&&client.manga(card.id).chapters.single().downloaded)
             println("PASS: actual backend reports newer catalogue version without installing it")

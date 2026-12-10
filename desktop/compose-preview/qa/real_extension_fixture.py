@@ -8,6 +8,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import ssl
@@ -23,6 +24,7 @@ VERSION = "v2.4.2366"
 SERVER_SHA = "af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd"
 PKG = "dev.nooir.qa.extension"
 APK = "nooir-signed-v1.6.1.apk"
+UPDATE_APK = "nooir-signed-v1.6.2.apk"
 PASSWORD = "fixture-only-password"
 
 JAVA = """
@@ -205,6 +207,55 @@ def main():
         assert wrong_signer is not None and wrong_signer != signer
         print("PASS: independent apksigner oracle: trusted signed, unsigned, tampered and wrong signer distinguished", flush=True)
         print("PASS: locally built fixture APK signature verified", flush=True)
+
+        # Build a real newer manifest with the same package, source and signer.
+        # Use its separate URL rather than advertising new metadata for v1 bytes.
+        manifest2 = root / "AndroidManifest-v2.xml"
+        manifest2.write_text(MANIFEST.replace('android:versionCode="1"', 'android:versionCode="2"')
+                             .replace('android:versionName="1.6.1"', 'android:versionName="1.6.2"'), encoding="utf-8")
+        unsigned2 = root / "unsigned-v2.apk"
+        run(tools / "aapt2.exe", "link", "-o", unsigned2, "--manifest", manifest2, "-I", android, compiled)
+        with zipfile.ZipFile(unsigned2, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(dex / "classes.dex", "classes.dex")
+        signed2 = repo / "apk" / UPDATE_APK
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", signed2, unsigned2)
+        expected_sha = hashlib.sha256(signed2.read_bytes()).hexdigest()
+
+        def verify_reviewed_update(apk, digest, expected_signer, package, version_code, version_name):
+            # CI-only reference gate. Verify all facts on one private snapshot.
+            # Production must enforce equivalent checks inside the installer,
+            # using the same bytes for validation and conversion/class loading.
+            with tempfile.TemporaryDirectory(prefix="reviewed-apk-", dir=root) as temp:
+                snapshot = Path(temp) / "candidate.apk"
+                with apk.open("rb") as src:
+                    data = src.read(16_000_001)
+                if not 0 < len(data) <= 16_000_000 or hashlib.sha256(data).hexdigest() != digest:
+                    return False
+                snapshot.write_bytes(data)
+                if verified_signer(snapshot) != expected_signer:
+                    return False
+                result = subprocess.run([str(tools / "aapt2.exe"), "dump", "badging", str(snapshot)],
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    return False
+                header = next((line for line in result.stdout.splitlines() if line.startswith("package: ")), "")
+                fields = dict(re.findall(r"([A-Za-z]+)='([^']*)'", header))
+                return (fields.get("name") == package and fields.get("versionCode") == str(version_code)
+                        and fields.get("versionName") == version_name)
+
+        assert verify_reviewed_update(signed2, expected_sha, signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, "0" * 64, signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG + ".other", 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG, 3, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG, 2, "1.6.3")
+        for rejected in (unsigned2, wrong_apk, tampered):
+            assert not verify_reviewed_update(rejected, hashlib.sha256(rejected.read_bytes()).hexdigest(),
+                                              signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed, hashlib.sha256(signed.read_bytes()).hexdigest(),
+                                          signer, PKG, 2, "1.6.2")
+        print("PASS: CI-only exact update snapshot binds SHA-256, verified signer, package and version; negative candidates rejected", flush=True)
         # Negative fixtures never reach the server installer. This is an oracle
         # for future pre-execution enforcement, NOT backend enforcement itself.
 
@@ -230,7 +281,19 @@ def main():
         shutil.copyfile(java_home / "lib/security/cacerts", trust)
         run(keytool, "-importcert", "-noprompt", "-alias", "nooir-ci-fixture",
             "-file", cert, "-keystore", trust, "-storepass", "changeit")
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(repo))
+        class FixtureHandler(http.server.SimpleHTTPRequestHandler):
+            # Index contents deliberately change during the same fixture run.
+            # No heuristic caching or same-second If-Modified-Since 304s.
+            def end_headers(self):
+                self.send_header("Cache-Control", "no-store, max-age=0")
+                super().end_headers()
+
+            def send_head(self):
+                if "If-Modified-Since" in self.headers:
+                    del self.headers["If-Modified-Since"]
+                return super().send_head()
+
+        handler = functools.partial(FixtureHandler, directory=str(repo))
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 443), handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
