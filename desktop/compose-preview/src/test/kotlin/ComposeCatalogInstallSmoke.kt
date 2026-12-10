@@ -27,6 +27,8 @@ fun main() {
     val duplicateRows = AtomicBoolean(false)
     val updateAvailable = AtomicBoolean(false)
     val verifiedReviewCalls = AtomicInteger(0)
+    val verifiedExecutionCalls = AtomicInteger(0)
+    val executionMode = java.util.concurrent.atomic.AtomicReference("valid")
     val reviewMode = java.util.concurrent.atomic.AtomicReference("valid")
     val membership = AtomicBoolean(false)
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
@@ -173,6 +175,21 @@ fun main() {
                         result
                     }
                 }
+                "NooirExecuteVerifiedUpdate" in q -> {
+                    verifiedExecutionCalls.incrementAndGet()
+                    check("executeReviewedExtensionUpdate" in q && "synthetic.catalog" in q &&
+                        "targetApkSha256" in q && "installedApkSha256" in q &&
+                        "c".repeat(64) in q && "d".repeat(64) in q)
+                    val mode=executionMode.get()
+                    if(mode=="reject") """{"errors":[{"message":"synthetic backend rejection"}]}"""
+                    else {
+                        version.set("8");updateAvailable.set(false)
+                        val signer="a".repeat(64)
+                        val targetHash=if(mode=="bad-response") "b".repeat(64) else "c".repeat(64)
+                        if(mode=="lost") """{"errors":[{"message":"synthetic lost response"}]}"""
+                        else """{"data":{"executeReviewedExtensionUpdate":{"pkgName":"synthetic.catalog","repository":"$url","installedVersionCode":"7","installedVersionName":"1.7","installedSignerSha256":"$signer","installedApkSha256":"${"d".repeat(64)}","targetVersionCode":"8","targetVersionName":"1.8","targetApkSha256":"$targetHash","targetSignerSha256":"$signer"}}}"""
+                    }
+                }
                 "NooirUninstallExtension" in q -> {
                     check("uninstall: true" in q && installed.compareAndSet(true,false))
                     uninstallWrites.incrementAndGet()
@@ -247,6 +264,34 @@ fun main() {
         check(runCatching{api.reviewCatalogUpdate(advertised.copy(versionCode=6L),store)}.isFailure)
         check(verifiedReviewCalls.get()==7)
         println("PASS: verified read-only update review, unsupported backend, signer/digest/version/repository mismatch and stale readback rejection")
+        fun execute()=api.executeVerifiedCatalogUpdate(advertised,store,verified)
+        fun failure()=runCatching{execute()}.exceptionOrNull() as? DesktopBackupTransport.VerifiedUpdateFailure
+        pendingDownloads.set(true)
+        check(failure()?.stage==DesktopBackupTransport.VerifiedUpdateStage.REVIEW)
+        pendingDownloads.set(false);updateRunning.set(true)
+        check(failure()?.stage==DesktopBackupTransport.VerifiedUpdateStage.REVIEW)
+        updateRunning.set(false)
+        check(runCatching{api.executeVerifiedCatalogUpdate(advertised,store,verified.copy(targetApkSha256="0".repeat(64)))}.isFailure)
+        reviewMode.set("unsupported")
+        check(failure()?.stage==DesktopBackupTransport.VerifiedUpdateStage.REVIEW)
+        reviewMode.set("valid")
+        check(verifiedExecutionCalls.get()==0)
+        executionMode.set("reject")
+        check(failure()?.readback==DesktopBackupTransport.VerifiedUpdateReadback.OLD_VERSION)
+        check(verifiedExecutionCalls.get()==1)
+        for(mode in listOf("lost","bad-response")){
+            executionMode.set(mode)
+            check(failure()?.readback==DesktopBackupTransport.VerifiedUpdateReadback.TARGET_VERSION)
+            version.set("7");updateAvailable.set(true)
+        }
+        check(verifiedExecutionCalls.get()==3)
+        executionMode.set("valid")
+        check(execute().let{it.versionCode==8L&&it.sources==advertised.sources&&it.installed})
+        check(failure()?.stage==DesktopBackupTransport.VerifiedUpdateStage.REVIEW)
+        check(verifiedExecutionCalls.get()==4&&calls.get()==3&&uninstallWrites.get()==0)
+        version.set("7");updateAvailable.set(true)
+        println("PASS: reviewed execution transport guards active work, stale approval, unsupported backend, no retry on uncertain response, exact readback and replay refusal")
+
         updateAvailable.set(false)
         check(api.exactCatalogExtension(item.pkgName)?.hasUpdate==false&&calls.get()==3)
         println("PASS: read-only update availability, installed version unchanged and no install mutation")
