@@ -29,7 +29,7 @@ jobs:
         with:
           gradle-version: '8.12.1'
       - name: Compile isolated Compose UI
-        run: gradle -p desktop/compose-preview compileKotlin qaUpdateSelection qaCatalogInstall --no-daemon --stacktrace
+        run: gradle -p desktop/compose-preview compileKotlin qaUpdateSelection qaCatalogInstall qaSourceWebViewProtocol --no-daemon --stacktrace
   real-signed-extension:
     if: github.head_ref == 'fix/windows-owner-feedback-20261209' || github.head_ref == 'feature/nooir-library-display-20261210'
     runs-on: windows-latest
@@ -78,7 +78,7 @@ jobs:
           if-no-files-found: warn
 
   windows-preview:
-    if: github.head_ref != 'fix/windows-owner-feedback-20261209' && github.head_ref != 'feature/nooir-library-display-20261210' && github.head_ref != 'feature/nooir-native-update-review-20261210' && github.head_ref != 'feature/nooir-native-reviewed-execution-20261210'
+    if: github.head_ref != 'fix/windows-owner-feedback-20261209' && github.head_ref != 'feature/nooir-library-display-20261210' && github.head_ref != 'feature/nooir-native-update-review-20261210' && github.head_ref != 'feature/nooir-native-reviewed-execution-20261210' && github.head_ref != 'feature/nooir-native-webview-protocol-20261210'
     needs: [compile, capture-library]
     runs-on: windows-latest
     timeout-minutes: 30
