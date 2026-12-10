@@ -199,13 +199,13 @@ def main():
     )
 
     @RequireAuth
-    fun executeReviewedExtensionUpdate(input: ExecuteReviewedExtensionUpdateInput): CompletableFuture<Extension.ReviewedUpdate> =
+    fun executeReviewedExtensionUpdate(input: ExecuteReviewedExtensionUpdateInput): CompletableFuture<ReviewedExtensionUpdatePayload> =
         future {
             Extension.executeReviewedExtensionUpdate(
                 Extension.ReviewedUpdate(input.pkgName, input.repository, input.installedVersionCode,
                     input.installedVersionName, input.installedSignerSha256, input.installedApkSha256,
                     input.targetVersionCode, input.targetVersionName, input.targetApkSha256, input.targetSignerSha256),
-            )
+            ).toGraphQL()
         }
 
     data class FetchExtensionsInput(''')

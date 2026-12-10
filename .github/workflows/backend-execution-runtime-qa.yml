@@ -1,0 +1,95 @@
+name: Reviewed extension execution real-server QA
+on:
+  pull_request:
+    paths:
+      - 'tools/backend-execution-runtime/**'
+      - '.github/workflows/backend-execution-runtime-qa.yml'
+permissions:
+  contents: read
+jobs:
+  backend-source:
+    if: github.head_ref == 'qa/nooir-reviewed-execution-runtime-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Apply exact source integration candidate
+        run: |
+          set -euo pipefail
+          python3 tools/backend-reviewed-execution/apply_review_execution.py upstream
+          git -C upstream diff --check
+      - name: Regenerate pinned Android compatibility stubs
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          mkdir -p AndroidCompat/lib
+          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-stub-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-stub-build.log"; exit 1; }
+          jar tf AndroidCompat/lib/android.jar > "$RUNNER_TEMP/nooir-stubs.txt"
+          grep -Fx android/content/res/Configuration.class "$RUNNER_TEMP/nooir-stubs.txt"
+          grep -Fx android/webkit/RenderProcessGoneDetail.class "$RUNNER_TEMP/nooir-stubs.txt"
+      - name: Compile full backend candidate without uploading binaries
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          heap_mb=$(awk '/MemTotal:/ { m=int($2/1024*0.65); if (m>8192) m=8192; print m }' /proc/meminfo)
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [[ "$limit" =~ ^[0-9]+$ ]]; then
+              limited_mb=$((limit / 1024 / 1024 * 65 / 100))
+              if (( limited_mb < heap_mb )); then heap_mb=$limited_mb; fi
+            fi
+          fi
+          test "$heap_mb" -ge 4096
+          ./gradlew --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar
+          jar=$(find server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          test "$(printf '%s\n' "$jar" | wc -l)" -eq 1
+          test -s "$jar"
+          jar tf "$jar" > "$RUNNER_TEMP/nooir-backend-entries.txt"
+          grep -Fx dev/nooir/backend/security/VerifiedInstallIdentity.class "$RUNNER_TEMP/nooir-backend-entries.txt"
+          grep -Fx com/android/apksig/ApkVerifier.class "$RUNNER_TEMP/nooir-backend-entries.txt"
+          sha256sum "$jar"
+      - name: Exercise retained identity against rebuilt backend classes
+        run: |
+          set -euo pipefail
+          jar=$(find upstream/server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          mkdir -p "$RUNNER_TEMP/nooir-provenance-classes"
+          javac --release 21 -cp "$jar" -d "$RUNNER_TEMP/nooir-provenance-classes" tools/backend-install-provenance/VerifiedInstallIdentitySmoke.java
+          java -cp "$RUNNER_TEMP/nooir-provenance-classes:$jar" dev.nooir.backend.security.VerifiedInstallIdentitySmoke
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Test actual rebuilt server with signed and unsigned loopback APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=$(find upstream/server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          test -s "$jar"
+          mkdir -p "$RUNNER_TEMP/nooir-runtime"
+          cp "$jar" "$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
+          export NOOIR_PATCHED_SERVER_JAR="$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
+          export NOOIR_PATCHED_SERVER_SHA="$(sha256sum "$NOOIR_PATCHED_SERVER_JAR" | cut -d' ' -f1)"
+          # GitHub-hosted Linux runner only: keep the real client HTTPS admission
+          # policy unchanged. Allow this disposable runner to bind port 443.
+          current=$(sysctl -n net.ipv4.ip_unprivileged_port_start)
+          if (( current > 443 )); then
+            sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          fi
+          trap 'if (( current > 443 )); then sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$current"; fi' EXIT
+          python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",443)); s.close()'
+          python3 tools/backend-execution-runtime/run_patched_fixture.py

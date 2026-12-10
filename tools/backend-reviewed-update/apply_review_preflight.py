@@ -175,9 +175,30 @@ def main():
         val pkgName: String,
     )
 
+    // GraphQL schema generation accepts only suwayomi.tachidesk.graphql types.
+    // Keep installer-domain evidence separate from the public response type.
+    data class ReviewedExtensionUpdatePayload(
+        val pkgName: String,
+        val repository: String,
+        val installedVersionCode: String,
+        val installedVersionName: String,
+        val installedSignerSha256: String,
+        val installedApkSha256: String,
+        val targetVersionCode: String,
+        val targetVersionName: String,
+        val targetApkSha256: String,
+        val targetSignerSha256: String,
+    )
+
+    private fun Extension.ReviewedUpdate.toGraphQL() = ReviewedExtensionUpdatePayload(
+        pkgName, repository, installedVersionCode, installedVersionName,
+        installedSignerSha256, installedApkSha256, targetVersionCode,
+        targetVersionName, targetApkSha256, targetSignerSha256,
+    )
+
     @RequireAuth
-    fun reviewExtensionUpdate(input: ReviewExtensionUpdateInput): CompletableFuture<Extension.ReviewedUpdate> =
-        future { Extension.reviewExtensionUpdate(input.pkgName) }
+    fun reviewExtensionUpdate(input: ReviewExtensionUpdateInput): CompletableFuture<ReviewedExtensionUpdatePayload> =
+        future { Extension.reviewExtensionUpdate(input.pkgName).toGraphQL() }
 
 ''' + anchor)
     p.write_text(s, encoding="utf-8", newline="\n")
