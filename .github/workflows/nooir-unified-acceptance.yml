@@ -258,12 +258,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not inventory new backend sources' }
             foreach ($rel in $newSources) {
               # Exact source files introduced by the patch scripts, not build outputs.
-              if ($rel -notmatch '^server/src/(main|test)/(java|kotlin)/[A-Za-z0-9_./-]+\.(java|kt)
-          } finally {
-            Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
-            git restore -- $paths
-          }
- -or $rel.Contains('..')) { throw "Unexpected untracked upstream path: $rel" }
+              if ($rel -notmatch '^server/src/(main|test)/(java|kotlin)/[A-Za-z0-9_./-]+\.(java|kt)$' -or $rel.Contains('..')) { throw "Unexpected untracked upstream path: $rel" }
               $dest = Join-Path $proof ('new-backend-source/'+$rel)
               New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
               Copy-Item -LiteralPath (Join-Path 'upstream' $rel) -Destination $dest
