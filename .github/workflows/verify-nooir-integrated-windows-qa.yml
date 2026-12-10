@@ -107,6 +107,90 @@ jobs:
           assert not (missing or extra or changed),(missing,extra,changed)
           print('PASS: all transformed Skiko members and extracted native bytes match pinned publisher')
           PY
+      - name: Retain exact current corresponding-source review and reuse matching historical evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest="$(cygpath -u "$(tr -d '\r\n' < local-build-root.txt)")"
+          out="$PWD/current-source-and-notices"
+          mkdir "$out"
+          # The prior run deleted its exact source archive during cleanup. Retain it
+          # from this build, NOT the historical source for a different backend digest.
+          cp -R "$dest/delivery/generated-source-review" "$out/"
+          (cd "$out/generated-source-review" && sha256sum --strict -c SHA256SUMS.txt)
+          app=edd0c032e1746eae1d1bb8c5b6e43f88f396959f
+          test "$(git -C "$dest/rebrand" rev-parse HEAD)" = "$app"
+          test "$(git -C "$dest/rebrand" diff --name-only)" = desktop/compose-preview/src/main/kotlin/ComposeBackend.kt
+          git -C "$dest/rebrand" diff --full-index --binary > "$out/current-app-qa.patch"
+          git -C "$dest/rebrand" add -- desktop/compose-preview/src/main/kotlin/ComposeBackend.kt
+          tree="$(git -C "$dest/rebrand" write-tree)"
+          git -C "$dest/rebrand" archive --format=tar.gz --prefix=Nooir-Hub/ "$tree" > "$out/Nooir-Hub-current-source.tar.gz"
+          printf '%s\n' "$app" "$tree" > "$out/app-source-revisions.txt"
+          cp desktop/backend-repair/build-integrated-nooir-windows-qa.sh "$out/"
+          cp .github/workflows/verify-nooir-integrated-windows-qa.yml "$out/"
+          cp -R local-reconstruction-evidence "$out/package-evidence"
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16192306773/zip > "$dest/historical-source-notices.zip"
+          printf '%s  %s\n' d405b61115f58bbeed9860ed05ac825576eda50cf59358ad66f04de85280f793 "$dest/historical-source-notices.zip" | sha256sum --strict -c -
+          python - "$(cygpath -w "$dest/historical-source-notices.zip")" "$(cygpath -w "$out")" <<'PY'
+          import hashlib,json,pathlib,sys,zipfile,stat
+          archive,out=map(pathlib.Path,sys.argv[1:])
+          evidence=out/'package-evidence'
+          current=json.loads((evidence/'exact-package-distribution-inventory.json').read_text())
+          backend=json.loads((evidence/'generated-backend-runtime.json').read_text())
+          source=json.loads((out/'generated-source-review/server-build-provenance.json').read_text())
+          jar=next(x for x in current['jars'] if x['path'].startswith('backend-repair/'))
+          assert source['normalized_server_sha256']==backend['candidate_sha256']==jar['sha256']
+          def notice_key(x):
+              return (x['container'],x.get('member'),x.get('occurrence'),x['sha256'])
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              assert len(z.namelist())==len(set(z.namelist()))
+              historical=json.loads(z.read('Source-and-notices/exact-package-distribution-inventory.json'))
+              old_jars={x['path']:x['sha256'] for x in historical['jars']}
+              matched=[x for x in current['jars'] if old_jars.get(x['path'])==x['sha256']]
+              changed=[x for x in current['jars'] if old_jars.get(x['path'])!=x['sha256']]
+              old_notices={notice_key(x) for x in historical['notices']}
+              matches=sum(notice_key(x) in old_notices for x in current['notices'])
+              runtime_match={k: all(current['runtime'][k][field]==historical['runtime'][k][field] for field in ('release_sha256','jvm_sha256')) for k in ('runtime','backend-java')}
+              assert all(runtime_match.values()),'New Java runtime requires new corresponding-source review'
+              # Prior sources were verified against exact Git blobs. Copy only the
+              # runtime source-review directory, not historical app/backend source.
+              prefix='Source-and-notices/Precollected/runtime/'
+              target=out/'runtime-source-review'
+              target.mkdir()
+              for entry in z.infolist():
+                  if not entry.filename.startswith(prefix) or entry.is_dir(): continue
+                  rel=entry.filename.removeprefix(prefix)
+                  assert '/' not in rel and rel not in ('','.','..') and not stat.S_ISLNK(entry.external_attr>>16)
+                  (target/rel).write_bytes(z.read(entry))
+              for line in (target/'SHA256SUMS.txt').read_text().splitlines():
+                  sha,name=line.split(None,1)
+                  assert '/' not in name and name not in ('','.','..')
+                  with (target/name).open('rb') as f: assert hashlib.file_digest(f,'sha256').hexdigest()==sha,name
+              # Native review remains candidate evidence; matching the current
+              # publisher JAR/native members is independently verified by prior step.
+              for dirname in ('native-publisher','native-source'):
+                  prefix='Source-and-notices/Precollected/'+dirname+'/'
+                  for entry in z.infolist():
+                      if not entry.filename.startswith(prefix) or entry.is_dir(): continue
+                      dest=(out/'historical-native-review'/dirname/entry.filename.removeprefix(prefix)).resolve()
+                      assert (out/'historical-native-review').resolve() in dest.parents and not stat.S_ISLNK(entry.external_attr>>16)
+                      dest.parent.mkdir(parents=True,exist_ok=True)
+                      dest.write_bytes(z.read(entry))
+              (out/'package-crosswalk.json').write_text(json.dumps(dict(historical_artifact=16192306773,current_jar_count=len(current['jars']),identical_jar_count=len(matched),identical_jars=matched,changed_jars=changed,matching_notice_count=matches,current_notice_count=len(current['notices']),runtime_match=runtime_match,current_backend_sha256=jar['sha256'],note='Reuse candidates by exact identity only. Source and notice review, not distribution approval.'),indent=2))
+          print('PASS: exact current backend source evidence and matching historical runtime source candidates retained')
+          PY
+          printf '%s\n' 'SOURCE AND NOTICE REVIEW ONLY. No executable package, production trust change or distribution approval.' > "$out/REVIEW-ONLY.txt"
+          (cd "$out" && find . -type f ! -path './SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --strict -c SHA256SUMS.txt)
+      - name: Retain source and notice review only
+        uses: actions/upload-artifact@v4
+        with:
+          name: nooir-current-integrated-source-notice-review
+          path: current-source-and-notices/
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain local reconstruction evidence only
         if: always()
         uses: actions/upload-artifact@v4
