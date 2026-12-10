@@ -19,7 +19,7 @@ def replace_once(s, old, new):
 def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux"
     for path, sha in [(PY, "bfb27b3adc75c44c213719f95e650fbe0b08c2bf"),
-                      (KT, "4168aeb54f6bf4d7348446520ce81124e8ab31c7")]:
+                      (KT, "aec7e4fdfb88547f9e909fcef3cb25860bd0c1e2")]:
         actual = subprocess.check_output(["git", "hash-object", str(path)], cwd=ROOT, text=True).strip()
         if actual != sha:
             raise ValueError("Unexpected fixture source " + str(path))
@@ -172,8 +172,14 @@ def main():
             }
             println("PASS: actual reviewed update rejected stale digest and substituted unsigned/wrong-signer/tampered APKs without library mutation")
             check(review()==approved)
-            val accepted=execute(approved)
-            check(!rejected(accepted)) { "Reviewed update failed: " + accepted }
+            val nativeReview=transport.reviewCatalogUpdate(advertised,store)
+            check(nativeReview.targetApkSha256==approved["targetApkSha256"] &&
+                nativeReview.targetSignerSha256==approved["targetSignerSha256"] &&
+                nativeReview.installedApkSha256==approved["installedApkSha256"] &&
+                nativeReview.targetVersionCode==2L)
+            val nativeUpdated=transport.executeVerifiedCatalogUpdate(advertised,store,nativeReview)
+            check(nativeUpdated.versionCode==2L)
+            println("PASS: actual native desktop reviewed update transport against rebuilt backend")
             val updated=requireNotNull(transport.exactCatalogExtension(pkg))
             check(updated.installed && updated.versionCode==2L && updated.versionName=="1.6.2" && updated.sources==beforeUpdate.sources)
             check(java.nio.file.Files.isRegularFile(oldJar) && dev.nooir.desktop.suwayomi.SuwayomiProcessManager.sha256(oldJar.toFile())==oldJarHash)
