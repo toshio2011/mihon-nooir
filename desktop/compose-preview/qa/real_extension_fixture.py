@@ -256,6 +256,36 @@ def main():
         assert not verify_reviewed_update(signed, hashlib.sha256(signed.read_bytes()).hexdigest(),
                                           signer, PKG, 2, "1.6.2")
         print("PASS: CI-only exact update snapshot binds SHA-256, verified signer, package and version; negative candidates rejected", flush=True)
+        # Exercise the JVM verifier candidate with the real APK parser and
+        # Android signature verification library, independently of the CLI oracle.
+        # This does not enable the pinned server's update mutation.
+        wrong2 = root / "wrong-signer-v2.apk"
+        v2only = root / "v2-only.apk"
+        for output, key, v1 in ((wrong2, wrong_key, "true"), (v2only, keystore, "false")):
+            run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", key, "--ks-key-alias", "fixture",
+                "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+                "--v1-signing-enabled", v1, "--v2-signing-enabled", "true", "--out", output, unsigned2)
+        tampered2 = root / "tampered-v2.apk"
+        with zipfile.ZipFile(signed2) as src, zipfile.ZipFile(tampered2, "w") as dst:
+            for info in src.infolist():
+                payload = src.read(info.filename)
+                if info.filename == "classes.dex":
+                    payload = payload[:-1] + bytes([payload[-1] ^ 1])
+                dst.writestr(info, payload)
+        assert verified_signer(wrong2) == wrong_signer
+        assert verified_signer(v2only) == signer
+        assert verified_signer(tampered2) is None
+        verifier_sources = Path(__file__).resolve().parents[2] / "backend-repair" / "extension-security"
+        verifier_classes = root / "verifier-classes"
+        verifier_classes.mkdir()
+        verifier_cp = os.pathsep.join(map(str, (tools / "lib/apksigner.jar", server)))
+        run(java_home / "bin/javac.exe", "--release", "21", "-cp", verifier_cp,
+            "-d", verifier_classes, verifier_sources / "ReviewedApkUpdate.java",
+            verifier_sources / "ReviewedApkUpdateSmoke.java")
+        run(java, "-cp", str(verifier_classes) + os.pathsep + verifier_cp,
+            "dev.nooir.backend.security.ReviewedApkUpdateSmoke",
+            root / "private-verifier", PKG, signer, signed2, signed, unsigned2, wrong2, tampered2, v2only)
+
         # Negative fixtures never reach the server installer. This is an oracle
         # for future pre-execution enforcement, NOT backend enforcement itself.
 
