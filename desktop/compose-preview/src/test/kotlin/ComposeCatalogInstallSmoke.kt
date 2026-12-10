@@ -452,6 +452,22 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
             check(zip.entries().toList().count{!it.isDirectory&&it.name.lowercase().endsWith(".png")}==2)
         }
         println("PASS: real uninstall/reinstall preserves library, notes and downloaded chapter")
+        client.updateChapterFlags(card.id,listOf(chapter.id),read=true)
+        client.updateChapterFlags(card.id,listOf(chapter.id),bookmarked=true)
+        val destination=client.browse(sourceId,dev.nooir.desktop.suwayomi.SuwayomiBrowseMode.SEARCH,searchTerm="Migration").mangas.single()
+        check(destination.id!=card.id&&destination.title=="Nooir Migration Destination")
+        client.refreshManga(destination.id)
+        val copy=client.previewMangaCopy(card.id,destination.id)
+        check(copy.markRead.size==1&&copy.bookmark.size==1&&copy.unmatched==0)
+        check(runCatching{client.previewMangaCopy(card.id,card.id)}.isFailure)
+        client.executeMangaCopy(copy)
+        check(client.mangaInLibrary(destination.id)&&client.mangaInLibrary(card.id))
+        check(client.manga(destination.id).chapters.single().let{it.read==true&&it.bookmarked==true&&!it.downloaded})
+        check(client.manga(card.id).chapters.single().let{it.read==true&&it.bookmarked==true&&it.downloaded})
+        check(client.mangaNote(card.id)==fixtureNote)
+        check(client.mangaCategoryIds(destination.id).contains(firstCategory.id))
+        check(runCatching{client.executeMangaCopy(copy)}.isFailure)
+        println("PASS: real copy-mode manga migration preserves original download, note and flags; stale plan refused")
     } catch (failure:Throwable) {
         val log=root.resolve("server-output.log").toFile()
         if(log.isFile) {

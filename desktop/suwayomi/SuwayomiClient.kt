@@ -64,6 +64,35 @@ data class SuwayomiMangaCard(
     val unreadCount: Int? = null,
 )
 
+data class SuwayomiMigrationSnapshot(val id:Int,val title:String,val source:String?,val inLibrary:Boolean,
+    val categories:Set<Int>,val chapters:List<SuwayomiChapter>)
+data class SuwayomiMigrationPlan(val original:SuwayomiMigrationSnapshot,val destination:SuwayomiMigrationSnapshot,
+    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>)
+/** Conservative copy mode: match only unique positive chapter numbers on both sides.
+ * No source cleanup, no page offsets across different editions, no false flag writes.
+ */
+fun planMangaCopy(original:SuwayomiMigrationSnapshot,destination:SuwayomiMigrationSnapshot):SuwayomiMigrationPlan {
+    require(original.id>0&&destination.id>0&&original.id!=destination.id&&original.inLibrary)
+    require(original.chapters.isNotEmpty()&&destination.chapters.isNotEmpty())
+    require(listOf(original,destination).all{snapshot->
+        snapshot.chapters.size<=50_000&&snapshot.chapters.all{it.id>0&&it.read!=null&&it.bookmarked!=null}&&
+            snapshot.chapters.map{it.id}.distinct().size==snapshot.chapters.size&&snapshot.categories.all{it>0}
+    })
+    require(original.chapters.map{it.id}.toSet().intersect(destination.chapters.map{it.id}.toSet()).isEmpty())
+    val from=original.chapters.filter{it.chapterNumber.isFinite()&&it.chapterNumber>0}.groupBy{it.chapterNumber}
+    val to=destination.chapters.filter{it.chapterNumber.isFinite()&&it.chapterNumber>0}.groupBy{it.chapterNumber}
+    val read=mutableListOf<Int>();val bookmarks=mutableListOf<Int>()
+    var unmatched=0
+    original.chapters.filter{it.read==true||it.bookmarked==true}.forEach{ch->
+        val target=to[ch.chapterNumber]?.singleOrNull()
+        if(from[ch.chapterNumber]?.size!=1||target==null){unmatched++}
+        else{
+            if(ch.read==true&&target.read!=true)read+=target.id
+            if(ch.bookmarked==true&&target.bookmarked!=true)bookmarks+=target.id
+        }
+    }
+    return SuwayomiMigrationPlan(original,destination,read,bookmarks,unmatched,original.categories+destination.categories)
+}
 data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean)
 data class SuwayomiTrack(val id:Int,val mangaId:Int,val trackerId:Int,val remoteId:Long,val title:String,
     val chapter:Double,val totalChapters:Int,val privateTrack:Boolean,val status:Int,val displayScore:String)
@@ -317,6 +346,36 @@ class SuwayomiClient(
         val result=graphql("mutation NooirUnlinkTracker { unbindTrack(input: { recordId: "+reviewed.id+", deleteRemoteTrack: false }) { trackRecord { id } } }").obj("unbindTrack")
         require(result.containsKey("trackRecord")&&result["trackRecord"]==null)
         require(tracks(reviewed.mangaId)==before.filter{it.id!=reviewed.id}) { "Tracker unlink not confirmed; reload" }
+    }
+
+    private fun migrationSnapshot(id:Int):SuwayomiMigrationSnapshot {
+        val details=manga(id)
+        return SuwayomiMigrationSnapshot(id,details.title,details.sourceName,mangaInLibrary(id),
+            mangaCategoryIds(id).filter{it>0}.toSet(),details.chapters.sortedBy{it.id})
+    }
+    fun previewMangaCopy(originalId:Int,destinationId:Int):SuwayomiMigrationPlan {
+        require(originalId!=destinationId)
+        return planMangaCopy(migrationSnapshot(originalId),migrationSnapshot(destinationId))
+    }
+    fun executeMangaCopy(reviewed:SuwayomiMigrationPlan) {
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id)==reviewed) { "Manga changed; review again" }
+        val id=reviewed.destination.id
+        // Copy first and only; no cleanup phase. A partial failure is recoverable
+        // by reviewing fresh state and copying only remaining positive flags.
+        require(reviewed.categories.all{it in categories().map{c->c.id}.toSet()})
+        if(!reviewed.destination.inLibrary)check(setMangaInLibrary(id,true))
+        val currentCategories=mangaCategoryIds(id).filter{it>0}.toSet()
+        setMangaCategories(id,currentCategories,currentCategories+reviewed.categories)
+        reviewed.markRead.chunked(500).forEach{updateChapterFlags(id,it,read=true)}
+        reviewed.bookmark.chunked(500).forEach{updateChapterFlags(id,it,bookmarked=true)}
+        val after=migrationSnapshot(id)
+        require(after.inLibrary&&after.categories.containsAll(reviewed.categories))
+        val chapters=after.chapters.associateBy{it.id}
+        require(reviewed.markRead.all{chapters[it]?.read==true}&&reviewed.bookmark.all{chapters[it]?.bookmarked==true})
+        require(reviewed.destination.chapters.filter{it.read==true}.all{chapters[it.id]?.read==true})
+        require(reviewed.destination.chapters.filter{it.bookmarked==true}.all{chapters[it.id]?.bookmarked==true})
+        require(migrationSnapshot(reviewed.original.id)==reviewed.original) { "Original changed concurrently; review both titles" }
     }
 
     /** User's Suwayomi library (not an Android Mihon library sync). */

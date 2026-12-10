@@ -66,7 +66,7 @@ jobs:
             candidate=edd0c032e1746eae1d1bb8c5b6e43f88f396959f
             git merge-base --is-ancestor "$candidate" HEAD
             changed=$(git diff --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/suwayomi/SuwayomiClient\.kt|desktop/compose-preview/src/main/kotlin/Main\.kt|desktop/compose-preview/src/test/kotlin/ComposeCatalogInstallSmoke\.kt|\.github/workflows/(desktop-preview|desktop-compose-experiment)\.yml|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/suwayomi/SuwayomiClient\.kt|desktop/compose-preview/src/main/kotlin/Main\.kt|desktop/compose-preview/src/test/kotlin/ComposeCatalogInstallSmoke\.kt|desktop/compose-preview/qa/real_extension_fixture\.py|\.github/workflows/(desktop-preview|desktop-compose-experiment)\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected display changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: frozen app plus isolated display changes'
           elif [[ "${GITHUB_HEAD_REF:-}" == "fix/windows-owner-feedback-20261209" ]]; then

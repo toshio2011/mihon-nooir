@@ -647,6 +647,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var metadataOpen by remember(card.id) { mutableStateOf(false) }
     var notesOpen by remember(card.id) { mutableStateOf(false) }
     var trackingOpen by remember(card.id) { mutableStateOf(false) }
+    var migrationOpen by remember(card.id) { mutableStateOf(false) }
     var sourceLinkAction by remember(card.id) { mutableStateOf<String?>(null) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
@@ -699,6 +700,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     DropdownMenuItem(text = { Text("Refresh") }, enabled = state != null, onClick = { detailMenuOpen = false; refreshRevision++ })
                     DropdownMenuItem(text = { Text("Reload details") }, onClick = { detailMenuOpen = false; membershipStatus = ""; membershipRevision++; reloadRevision++ })
                     DropdownMenuItem(text = { Text("Edit categories") }, enabled = current == true, onClick = { detailMenuOpen = false; categoriesOpen = true })
+                    DropdownMenuItem(text = { Text("Copy to another source") }, enabled = current == true, onClick = { detailMenuOpen = false; migrationOpen = true })
                     DropdownMenuItem(text = { Text("Tracking") }, enabled = current == true, onClick = { detailMenuOpen = false; trackingOpen = true })
                     DropdownMenuItem(text = { Text("Manga notes") }, enabled = current == true, onClick = { detailMenuOpen = false; notesOpen = true })
                     DropdownMenuItem(text = { Text("Full manga details") }, enabled = state?.isSuccess == true, onClick = { detailMenuOpen = false; metadataOpen = true })
@@ -709,6 +711,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
         }
         if (notesOpen) MangaNotesDialog(client,card.id){notesOpen=false}
         if (trackingOpen) MangaTrackingDialog(client,card.id,state?.getOrNull()?.title?:card.title){trackingOpen=false}
+        if (migrationOpen) MangaCopyDialog(client,card.id,state?.getOrNull()?.title?:card.title){migrationOpen=false;reloadRevision++}
         if (metadataOpen) {
             val detail = state?.getOrNull()
             AlertDialog(onDismissRequest = { metadataOpen = false }, title = { Text(detail?.title ?: card.title) },
@@ -1342,6 +1345,95 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,close:()->Unit) {
+    var sourcePage by remember{mutableStateOf<SuwayomiSourcePage?>(null)}
+    var offset by remember{mutableStateOf(0)}
+    var source by remember{mutableStateOf<SuwayomiSource?>(null)}
+    var query by remember{mutableStateOf(title.take(200))}
+    var results by remember{mutableStateOf<SuwayomiBrowsePage?>(null)}
+    var plan by remember{mutableStateOf<SuwayomiMigrationPlan?>(null)}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var done by remember{mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,offset){
+        sourcePage=null
+        val result=request{client.sources(offset,100)}
+        sourcePage=result.getOrNull()
+        if(result.isFailure)message="Unable to load sources."
+    }
+    fun work(action:suspend ()->Unit){
+        busy=true;message=""
+        scope.launchProtected(operations){
+            try{action()}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){plan=null;message="Action not confirmed. Review the current source and destination before retrying."}
+            finally{busy=false}
+        }
+    }
+    fun search(page:Int){
+        val selected=source?:return
+        val term=query.trim()
+        plan=null
+        work{results=withContext(Dispatchers.IO){client.browse(selected.id,SuwayomiBrowseMode.SEARCH,page,term)}}
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Copy manga to another source")},
+        text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Original: "+title)
+            Text("Copy mode keeps the original manga, downloads and notes. Only library membership, categories and uniquely matched read/bookmarked chapters are copied. Tracker links, page offsets and metadata are not copied.")
+            if(!done){
+                if(source==null){
+                    sourcePage?.let{page->
+                        page.sources.forEach{item->
+                            TextButton(enabled=!busy,onClick={source=item;results=null;plan=null}){Text(item.displayName)}
+                        }
+                        Row{
+                            TextButton(enabled=!busy&&offset>0,onClick={offset=maxOf(0,offset-100)}){Text("Previous sources")}
+                            TextButton(enabled=!busy&&offset+100<page.totalCount,onClick={offset+=100}){Text("Next sources")}
+                        }
+                    }
+                }else{
+                    Text("Destination source: "+source?.displayName.orEmpty())
+                    TextButton(enabled=!busy,onClick={source=null;results=null;plan=null}){Text("Choose another source")}
+                    OutlinedTextField(query,{query=it.take(200);results=null;plan=null},enabled=!busy,singleLine=true,label={Text("Search manga")})
+                    TextButton(enabled=!busy&&query.isNotBlank(),onClick={search(1)}){Text("Search")}
+                    results?.let{page->
+                        page.mangas.filter{it.id!=originalId}.forEach{candidate->
+                            TextButton(enabled=!busy,onClick={
+                                plan=null
+                                work{
+                                    plan=withContext(Dispatchers.IO){
+                                        client.refreshManga(candidate.id)
+                                        client.previewMangaCopy(originalId,candidate.id)
+                                    }
+                                }
+                            }){Text(candidate.title+" · "+candidate.author.orEmpty())}
+                        }
+                        Row{
+                            TextButton(enabled=!busy&&page.page>1,onClick={search(page.page-1)}){Text("Previous")}
+                            TextButton(enabled=!busy&&page.hasNextPage,onClick={search(page.page+1)}){Text("Next")}
+                        }
+                    }
+                }
+                plan?.let{reviewed->
+                    Text("Destination: "+reviewed.destination.title+" · "+reviewed.destination.source.orEmpty(),style=MaterialTheme.typography.titleSmall)
+                    Text("Mark read: "+reviewed.markRead.size+" · Bookmarks: "+reviewed.bookmark.size+" · Unmatched flagged chapters: "+reviewed.unmatched)
+                    Text("Categories after copy: at least "+reviewed.categories.size)
+                    Text("Review both titles. A failed copy may leave some destination changes already applied; the original is not removed.")
+                    Button(enabled=!busy,onClick={
+                        work{withContext(Dispatchers.IO){client.executeMangaCopy(reviewed)}
+                            plan=null;done=true;message="Copy verified. Original retained."}
+                    }){Text("Confirm copy")}
+                }
+            }
+            if(busy)CircularProgressIndicator()
+            if(message.isNotBlank())Text(message)
+        }},
+        confirmButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
 }
 
 @Composable

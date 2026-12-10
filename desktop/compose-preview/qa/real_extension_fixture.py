@@ -40,10 +40,10 @@ public final class FixtureSource extends HttpSource {
     public long getId() { return 9130000000000416L; }
     public FilterList getFilterList() { return new FilterList(Collections.emptyList()); }
 
-    private SManga manga() {
+    private SManga manga(boolean destination) {
         SManga m = SManga.Companion.create();
-        m.setUrl("/manga/fixture");
-        m.setTitle("Nooir Signed Fixture Manga");
+        m.setUrl(destination ? "/manga/migration" : "/manga/fixture");
+        m.setTitle(destination ? "Nooir Migration Destination" : "Nooir Signed Fixture Manga");
         m.setAuthor("Nooir QA");
         m.setDescription("Original synthetic test data");
         m.setThumbnail_url(getBaseUrl() + "/page0.png");
@@ -51,18 +51,18 @@ public final class FixtureSource extends HttpSource {
         m.setStatus(1);
         return m;
     }
-    private MangasPage listing() { return new MangasPage(Collections.singletonList(manga()), false); }
+    private MangasPage listing() { return new MangasPage(Collections.singletonList(manga(false)), false); }
     public Observable<MangasPage> fetchPopularManga(int page) { return Observable.just(listing()); }
     public Observable<MangasPage> fetchLatestUpdates(int page) { return Observable.just(listing()); }
     public Observable<MangasPage> fetchSearchManga(int page, String query, FilterList filters) {
-        return Observable.just(listing());
+        return Observable.just(query.equals("Migration") ? new MangasPage(Collections.singletonList(manga(true)), false) : listing());
     }
     public Observable<SManga> fetchMangaDetails(SManga m) {
-        return Observable.just(manga());
+        return Observable.just(manga("/manga/migration".equals(m.getUrl())));
     }
     public Observable<List<SChapter>> fetchChapterList(SManga m) {
         SChapter ch = SChapter.Companion.create();
-        ch.setUrl("/chapter/1");
+        ch.setUrl("/manga/migration".equals(m.getUrl()) ? "/migration/chapter/1" : "/chapter/1");
         ch.setName("Chapter 1");
         ch.setChapter_number(1f);
         ch.setDate_upload(1700000000000L);
