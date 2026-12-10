@@ -1353,6 +1353,7 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
     var results by remember{mutableStateOf<List<SuwayomiTrackSearch>?>(null)}
     var match by remember{mutableStateOf<SuwayomiTrackSearch?>(null)}
     var unlink by remember{mutableStateOf<SuwayomiTrack?>(null)}
+    var editingTrack by remember{mutableStateOf<SuwayomiTrack?>(null)}
     var privateTrack by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var revision by remember{mutableStateOf(0)}
@@ -1373,6 +1374,11 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
             finally{services=null;records=null;busy=false;revision++}
         }
     }
+    val editTarget=editingTrack
+    if(editTarget!=null) {
+        TrackEditDialog(client,editTarget){editingTrack=null;services=null;records=null;revision++}
+        return
+    }
     AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Tracking")},
         text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             val list=services
@@ -1384,7 +1390,9 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
                     Text(service.name+" · "+if(service.loggedIn)"Connected" else "Not connected",style=MaterialTheme.typography.titleSmall)
                     if(record!=null){
                         Text(record.title+" · Chapter "+record.chapter+(if(record.totalChapters>0)" / "+record.totalChapters else ""))
+                        Text("Score: "+record.displayScore)
                         Row {
+                            TextButton(enabled=!busy&&service.loggedIn,onClick={editingTrack=record}){Text("Edit")}
                             TextButton(enabled=!busy&&service.loggedIn,onClick={mutate{client.refreshTracker(record);Unit}}){Text("Refresh tracker")}
                             TextButton(enabled=!busy,onClick={unlink=record;match=null}){Text("Unlink")}
                         }
@@ -1433,6 +1441,82 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
             TextButton(enabled=!busy,onClick={revision++}){Text("Reload tracking")}
         }},
         confirmButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+}
+
+@Composable
+private fun TrackEditDialog(client:SuwayomiClient,record:SuwayomiTrack,close:()->Unit) {
+    var options by remember{mutableStateOf<SuwayomiTrackOptions?>(null)}
+    var service by remember{mutableStateOf<SuwayomiTracker?>(null)}
+    var field by remember{mutableStateOf("Chapter")}
+    var chapter by remember{mutableStateOf(record.chapter.toString())}
+    var status by remember{mutableStateOf(record.status)}
+    var score by remember{mutableStateOf(record.displayScore)}
+    var privacy by remember{mutableStateOf(record.privateTrack)}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var uncertain by remember{mutableStateOf(false)}
+    val operations=LocalOperations.current
+    val scope=rememberCoroutineScope()
+    LaunchedEffect(record){
+        val result=request{client.trackers().single{it.id==record.trackerId} to client.trackerOptions(record.trackerId)}
+        result.fold({(a,b)->service=a;options=b},{message="Tracker settings unavailable."})
+    }
+    val o=options
+    val number=chapter.toDoubleOrNull()
+    val valid=o!=null&&service?.loggedIn==true&&when(field){
+        "Chapter"->number!=null&&number.isFinite()&&number>=0&&(record.totalChapters==0||number<=record.totalChapters)&&number!=record.chapter
+        "Status"->status!=record.status&&o.statuses.any{it.value==status}
+        "Score"->score!=record.displayScore&&score in o.scores
+        "Privacy"->service?.supportsPrivate==true&&privacy!=record.privateTrack
+        else->false
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Edit tracker · "+record.title)},
+        text={Column(Modifier.heightIn(max=430.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("Change one field at a time. The provider may adjust related status, dates or chapter progress.")
+            Row(Modifier.horizontalScroll(rememberScrollState())){
+                listOf("Chapter","Status","Score","Privacy").filter{it!="Privacy"||service?.supportsPrivate==true}.forEach{choice->
+                    FilterChip(selected=field==choice,onClick={field=choice},enabled=!busy,label={Text(choice)})
+                }
+            }
+            when(field){
+                "Chapter"->OutlinedTextField(chapter,{chapter=it.take(20)},enabled=!busy,singleLine=true,label={Text("Last chapter read")})
+                "Status"->o?.statuses.orEmpty().forEach{value->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected=status==value.value,onClick={status=value.value},enabled=!busy)
+                        Text(value.name)
+                    }
+                }
+                "Score"->o?.scores.orEmpty().forEach{value->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected=score==value,onClick={score=value},enabled=!busy)
+                        Text(value.ifBlank{"No score"})
+                    }
+                }
+                "Privacy"->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(privacy,{privacy=it},enabled=!busy);Text("Private tracking")}
+            }
+            if(message.isNotBlank())Text(message)
+            Text("Saving sends this change to the connected tracking service.",style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={Button(enabled=valid&&!busy&&!uncertain,onClick={
+            val choice=field
+            val n=number;val st=status;val sc=score;val pr=privacy
+            busy=true
+            scope.launchProtected(operations){
+                try{
+                    withContext(Dispatchers.IO){
+                        when(choice){
+                            "Chapter"->client.editTrack(record,chapter=requireNotNull(n))
+                            "Status"->client.editTrack(record,status=st)
+                            "Score"->client.editTrack(record,score=sc)
+                            else->client.editTrack(record,privacy=pr)
+                        }
+                    };close()
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){uncertain=true;message="Change not confirmed. Close and reload before trying again."}
+                finally{busy=false}
+            }
+        }){Text("Save to tracker")}},
+        dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
 }
 
 @Composable

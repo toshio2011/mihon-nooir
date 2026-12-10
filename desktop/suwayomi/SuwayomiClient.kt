@@ -66,7 +66,9 @@ data class SuwayomiMangaCard(
 
 data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean)
 data class SuwayomiTrack(val id:Int,val mangaId:Int,val trackerId:Int,val remoteId:Long,val title:String,
-    val chapter:Double,val totalChapters:Int,val privateTrack:Boolean)
+    val chapter:Double,val totalChapters:Int,val privateTrack:Boolean,val status:Int,val displayScore:String)
+data class SuwayomiTrackStatus(val value:Int,val name:String)
+data class SuwayomiTrackOptions(val statuses:List<SuwayomiTrackStatus>,val scores:List<String>)
 data class SuwayomiTrackSearch(val trackerId:Int,val remoteId:Long,val title:String,val totalChapters:Int)
 data class SuwayomiCategory(val id: Int, val name: String, val order: Int)
 enum class CategoryInclusion { UNSET, INCLUDE, EXCLUDE }
@@ -214,11 +216,11 @@ class SuwayomiClient(
 
     // Pinned TrackQuery/TrackMutation: credentials stay with the backend.
     // No automatic account login, remote deletion or progress submission.
-    private val trackFields="id mangaId trackerId remoteId title lastChapterRead totalChapters private"
+    private val trackFields="id mangaId trackerId remoteId title lastChapterRead totalChapters private status displayScore"
     private fun parseTrack(row:Map<String,Any?>):SuwayomiTrack =
         SuwayomiTrack(row.int("id"),row.int("mangaId"),row.int("trackerId"),row.long("remoteId"),row.str("title"),
             (row["lastChapterRead"] as? Number)?.toDouble()?:error("Missing tracker progress"),
-            row.int("totalChapters"),row["private"] as? Boolean?:error("Missing tracker privacy")).also{
+            row.int("totalChapters"),row["private"] as? Boolean?:error("Missing tracker privacy"),row.int("status"),row.str("displayScore")).also{
             require(it.id>0&&it.mangaId>0&&it.trackerId>0&&it.remoteId>0&&it.title.length in 1..1000&&
                 it.chapter.isFinite()&&it.chapter>=0&&it.totalChapters>=0)
         }
@@ -272,6 +274,41 @@ class SuwayomiClient(
         val result=parseTrack(graphql("mutation NooirRefreshTracker { fetchTrack(input: { recordId: "+reviewed.id+" }) { trackRecord { "+trackFields+" } } }").obj("fetchTrack").obj("trackRecord"))
         require(result.id==reviewed.id&&result.mangaId==reviewed.mangaId&&result.trackerId==reviewed.trackerId&&result.remoteId==reviewed.remoteId)
         require(tracks(reviewed.mangaId).singleOrNull{it.id==result.id}==result)
+        return result
+    }
+    fun trackerOptions(id:Int):SuwayomiTrackOptions {
+        require(id>0)
+        val row=graphql("query NooirTrackerOptions { tracker(id: $id) { id isLoggedIn statuses { value name } scores } }").obj("tracker")
+        require(row.int("id")==id&&row["isLoggedIn"]==true)
+        val statuses=row.list("statuses").map {
+            val status=it.asObject()
+            SuwayomiTrackStatus(status.int("value"),status.str("name")).also{require(it.name.length in 1..200)}
+        }
+        val scores=row.list("scores").map{(it as? String?:error("Invalid score option")).also{score->require(score.length<=100&&!score.any{ch->ch.isISOControl()})}}
+        require(statuses.size<=100&&statuses.map{it.value}.distinct().size==statuses.size&&scores.size<=1000&&scores.distinct().size==scores.size)
+        return SuwayomiTrackOptions(statuses,scores)
+    }
+    /** Send only one explicitly reviewed field. Upstream may also adjust chapter/status/date. */
+    fun editTrack(reviewed:SuwayomiTrack,status:Int?=null,chapter:Double?=null,score:String?=null,privacy:Boolean?=null):SuwayomiTrack {
+        require(listOf(status,chapter,score,privacy).count{it!=null}==1)
+        val service=trackers().single{it.id==reviewed.trackerId}
+        require(service.loggedIn&&mangaInLibrary(reviewed.mangaId))
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==reviewed.id}==reviewed) { "Track changed; review again" }
+        val options=trackerOptions(service.id)
+        if(status!=null)require(options.statuses.any{it.value==status})
+        if(chapter!=null)require(chapter.isFinite()&&chapter>=0&&(reviewed.totalChapters==0||chapter<=reviewed.totalChapters))
+        if(score!=null)require(score in options.scores)
+        if(privacy!=null)require(service.supportsPrivate)
+        val patch=when {
+            status!=null->"status: $status"
+            chapter!=null->"lastChapterRead: $chapter"
+            score!=null->"scoreString: "+MiniJson.quote(score)
+            else->"private: $privacy"
+        }
+        val result=parseTrack(graphql("mutation NooirEditTrack { updateTrack(input: { recordId: "+reviewed.id+", "+patch+" }) { trackRecord { "+trackFields+" } } }").obj("updateTrack").obj("trackRecord"))
+        require(result.id==reviewed.id&&result.mangaId==reviewed.mangaId&&result.trackerId==reviewed.trackerId&&result.remoteId==reviewed.remoteId)
+        require((status==null||result.status==status)&&(chapter==null||result.chapter==chapter)&&(score==null||result.displayScore==score)&&(privacy==null||result.privateTrack==privacy))
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==result.id}==result) { "Tracker edit not confirmed; reload" }
         return result
     }
     fun unlinkTracker(reviewed:SuwayomiTrack) {

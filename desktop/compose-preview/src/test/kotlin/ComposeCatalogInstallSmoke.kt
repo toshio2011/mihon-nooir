@@ -27,6 +27,7 @@ fun main() {
     val trackLinked=AtomicBoolean(false)
     val trackerLoggedIn=AtomicBoolean(true)
     val trackRefreshed=AtomicBoolean(false)
+    val trackEdited=AtomicBoolean(false)
     val updateRunning=AtomicBoolean(false)
     val updateWrites=AtomicInteger(0)
     val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -39,7 +40,7 @@ fun main() {
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
         """{"pkgName":"synthetic.catalog","name":"Synthetic catalog extension","storeIndexUrl":"$url","isInstalled":${installed.get()},"isObsolete":false,"versionCodeLong":"${version.get()}","versionName":"1.${version.get()}","source":{"nodes":[{"id":"42"}]}}"""
-    fun trackNode():String = """{"id":7,"mangaId":1,"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","lastChapterRead":${if(trackRefreshed.get())4.0 else 2.0},"totalChapters":12,"private":true}"""
+    fun trackNode():String = """{"id":7,"mangaId":1,"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","lastChapterRead":${if(trackEdited.get())5.0 else if(trackRefreshed.get())4.0 else 2.0},"totalChapters":12,"private":true,"status":1,"displayScore":"8"}"""
     server.createContext("/api/graphql") { exchange ->
         try {
             val q = exchange.requestBody.readNBytes(200001).toString(Charsets.UTF_8)
@@ -54,6 +55,11 @@ fun main() {
                 "NooirRefreshTracker" in q -> {
                     check(trackLinked.get()&&trackRefreshed.compareAndSet(false,true))
                     """{"data":{"fetchTrack":{"trackRecord":${trackNode()}}}}"""
+                }
+                "NooirTrackerOptions" in q -> """{"data":{"tracker":{"id":9,"isLoggedIn":true,"statuses":[{"value":1,"name":"Reading"}],"scores":["0","8","9"]}}}"""
+                "NooirEditTrack" in q -> {
+                    check(trackLinked.get()&&"lastChapterRead: 5.0" in q&&trackEdited.compareAndSet(false,true))
+                    """{"data":{"updateTrack":{"trackRecord":${trackNode()}}}}"""
                 }
                 "NooirUnlinkTracker" in q -> {
                     check("deleteRemoteTrack: false" in q&&trackLinked.compareAndSet(true,false))
@@ -241,8 +247,16 @@ fun main() {
         val refreshed=client.refreshTracker(linked)
         check(refreshed.chapter==4.0)
         check(runCatching{client.unlinkTracker(linked)}.isFailure)
-        client.unlinkTracker(refreshed)
+        check(runCatching{client.editTrack(refreshed,status=999)}.isFailure)
+        check(runCatching{client.editTrack(refreshed,chapter=13.0)}.isFailure)
+        check(runCatching{client.editTrack(refreshed,score="invalid")}.isFailure)
+        check(runCatching{client.editTrack(refreshed,status=1,chapter=5.0)}.isFailure)
+        val edited=client.editTrack(refreshed,chapter=5.0)
+        check(edited.chapter==5.0&&client.tracks(1).single()==edited)
+        check(runCatching{client.editTrack(refreshed,chapter=6.0)}.isFailure)
+        client.unlinkTracker(edited)
         check(client.tracks(1).isEmpty())
+        println("PASS: tracker options, explicit progress edit, invalid inputs and stale refusal")
         println("PASS: tracker discovery, search, reviewed private link, refresh and local-only unlink")
         check(client.mangaNote(1)==null)
         check(client.saveMangaNote(1,null,"New note")=="New note")
