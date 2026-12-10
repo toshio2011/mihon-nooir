@@ -32,8 +32,6 @@ def main():
     py = replace_once(py, 'os.name == "nt", "Windows CI only"', 'os.name == "posix", "Linux patched fixture only"')
     for exe in ("java", "keytool", "aapt2", "javac", "jar"):
         py = py.replace(exe + ".exe", exe)
-    py = replace_once(py, '("127.0.0.1", 443)', '("127.0.0.1", 18443)')
-    py = py.replace("https://127.0.0.1", "https://127.0.0.1:18443")
     start = py.index('        url = ("https://github.com/Suwayomi/')
     end = py.index("        source = root /", start)
     py = py[:start] + '''        shutil.copyfile(os.environ["NOOIR_PATCHED_SERVER_JAR"], server)
@@ -51,7 +49,7 @@ def main():
         '            env["NOOIR_FIXTURE_APK_SHA"] = hashlib.sha256(signed.read_bytes()).hexdigest()')
     py = replace_once(py, 'run("cmd.exe", "/d", "/c", "gradle",', 'run("gradle",')
 
-    kt = KT.read_text(encoding="utf-8").replace("https://127.0.0.1", "https://127.0.0.1:18443")
+    kt = KT.read_text(encoding="utf-8")
     kt = replace_once(kt, '    val manager = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root)',
         '''    val expectedDigest = requireNotNull(System.getenv("NOOIR_PATCHED_SERVER_SHA"))
     fun newManager() = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root, expectedJarSha256 = expectedDigest)
@@ -62,8 +60,18 @@ def main():
         val validBytes = java.nio.file.Files.readAllBytes(served)
         try {
             java.nio.file.Files.copy(unsigned, served, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            check(runCatching { transport.installCatalogExtension(item,store) }.isFailure) {
-                "Unsigned APK accepted by patched installer"
+            val failure = runCatching { transport.installCatalogExtension(item,store) }.exceptionOrNull()
+            check(failure is DesktopBackupTransport.CatalogInstallFailure &&
+                failure.stage == DesktopBackupTransport.CatalogInstallStage.MUTATION &&
+                failure.readback == DesktopBackupTransport.CatalogInstallReadback.NOT_INSTALLED) {
+                "Expected actual backend mutation refusal, not a client preflight failure: " + failure
+            }
+            val log = root.resolve("server-output.log")
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (!java.nio.file.Files.readString(log).contains("Unverified or ambiguous APK signer") &&
+                System.nanoTime() < deadline) Thread.sleep(100)
+            check(java.nio.file.Files.readString(log).contains("Unverified or ambiguous APK signer")) {
+                "Backend did not report the signature verifier rejection"
             }
             check(transport.exactCatalogExtension(pkg)?.installed != true)
             check(client.sources(0,100).sources.none { it.id == sourceId })

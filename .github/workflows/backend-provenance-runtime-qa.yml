@@ -84,4 +84,12 @@ jobs:
           cp "$jar" "$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
           export NOOIR_PATCHED_SERVER_JAR="$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
           export NOOIR_PATCHED_SERVER_SHA="$(sha256sum "$NOOIR_PATCHED_SERVER_JAR" | cut -d' ' -f1)"
+          # GitHub-hosted Linux runner only: keep the real client HTTPS admission
+          # policy unchanged. Allow this disposable runner to bind port 443.
+          current=$(sysctl -n net.ipv4.ip_unprivileged_port_start)
+          if (( current > 443 )); then
+            sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          fi
+          trap 'if (( current > 443 )); then sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$current"; fi' EXIT
+          python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",443)); s.close()'
           python3 tools/backend-provenance-runtime/run_patched_fixture.py
