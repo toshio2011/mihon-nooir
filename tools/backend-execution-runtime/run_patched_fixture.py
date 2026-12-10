@@ -42,6 +42,35 @@ def main():
         print("PASS: exact same-job rebuilt server bytes verified", flush=True)
 
 ''' + py[end:]
+    py = replace_once(py, '        expected_sha = hashlib.sha256(signed2.read_bytes()).hexdigest()',
+        '''        expected_sha = hashlib.sha256(signed2.read_bytes()).hexdigest()
+        # Same signer, package, version and manifest, but different source ID.
+        # Must pass review and fail only at the post-conversion identity gate.
+        changed_source = JAVA.replace("9130000000000416L", "9130000000000417L")
+        assert changed_source != JAVA
+        source.write_text(changed_source, encoding="utf-8")
+        changed_classes = root / "changed-classes"
+        changed_classes.mkdir()
+        run(java_home / "bin/javac", "--release", "8", "-cp", str(server) + os.pathsep + str(android),
+            "-d", changed_classes, source)
+        changed_jar = root / "changed-classes.jar"
+        run(java_home / "bin/jar", "cf", changed_jar, "-C", changed_classes, ".")
+        changed_dex = root / "changed-dex"
+        changed_dex.mkdir()
+        run(java, "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", "23", "--lib", android,
+            "--classpath", server, "--output", changed_dex, changed_jar)
+        changed_unsigned = root / "changed-source-unsigned.apk"
+        run(tools / "aapt2", "link", "-o", changed_unsigned, "--manifest", manifest2, "-I", android, compiled)
+        with zipfile.ZipFile(changed_unsigned, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(changed_dex / "classes.dex", "classes.dex")
+        changed_signed = root / "changed-source-signed.apk"
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", changed_signed, changed_unsigned)
+        assert verified_signer(changed_signed) == signer
+        changed_sha = hashlib.sha256(changed_signed.read_bytes()).hexdigest()
+        assert changed_sha != expected_sha
+        print("PASS: independently signed same-version source-ID-changing update fixture", flush=True)''')
     py = replace_once(py, '            env["NOOIR_FIXTURE_SIGNER"] = signer',
         '            env["NOOIR_FIXTURE_SIGNER"] = signer\n'
         '            env["NOOIR_FIXTURE_UNSIGNED"] = str(unsigned)\n'
@@ -51,7 +80,9 @@ def main():
         '            env["NOOIR_FIXTURE_UNSIGNED2"] = str(unsigned2)\n'
         '            env["NOOIR_FIXTURE_WRONG"] = str(wrong_apk)\n'
         '            env["NOOIR_FIXTURE_TAMPERED"] = str(tampered)\n'
-        '            env["NOOIR_FIXTURE_APK2_SHA"] = expected_sha')
+        '            env["NOOIR_FIXTURE_APK2_SHA"] = expected_sha\n'
+        '            env["NOOIR_FIXTURE_CHANGED_SOURCE"] = str(changed_signed)\n'
+        '            env["NOOIR_FIXTURE_CHANGED_SHA"] = changed_sha')
     py = replace_once(py, 'run("cmd.exe", "/d", "/c", "gradle",', 'run("gradle",')
 
     kt = KT.read_text(encoding="utf-8")
@@ -171,6 +202,31 @@ def main():
                 } finally { java.nio.file.Files.write(target,bytes) }
             }
             println("PASS: actual reviewed update rejected stale digest and substituted unsigned/wrong-signer/tampered APKs without library mutation")
+            fun jarNames():Set<String> = java.nio.file.Files.list(oldJar.parent).use { paths ->
+                paths.filter { it.fileName.toString().endsWith(".jar") }.map { it.fileName.toString() }.toList().toSet()
+            }
+            val beforeJars=jarNames()
+            try {
+                java.nio.file.Files.copy(java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_CHANGED_SOURCE"))),target,java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                val changed=review()
+                check(changed["targetApkSha256"]==System.getenv("NOOIR_FIXTURE_CHANGED_SHA"))
+                check(changed["targetSignerSha256"]==approved["targetSignerSha256"])
+                val failure=execute(changed)
+                check(rejected(failure)) { "Source-ID-changing update accepted" }
+                val log=root.resolve("server-output.log")
+                val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                while(!java.nio.file.Files.readString(log).contains("Update changes installed source identities") &&
+                    System.nanoTime()<deadline) Thread.sleep(100)
+                check(java.nio.file.Files.readString(log).contains("Update changes installed source identities")) {
+                    "Failure did not reach the post-conversion source identity guard: " + failure
+                }
+                unchanged()
+                check(jarNames()==beforeJars) { "Rejected candidate left a new JAR" }
+                check(dev.nooir.desktop.suwayomi.SuwayomiProcessManager.sha256(oldJar.toFile())==oldJarHash)
+                check(client.sources(0,100).sources.any{it.id==sourceId})
+                check(client.sources(0,100).sources.none{it.id==9130000000000417L})
+                println("PASS: actual post-conversion update rejection preserves old JAR, provenance, source and library")
+            } finally { java.nio.file.Files.write(target,bytes) }
             check(review()==approved)
             val accepted=execute(approved)
             check(!rejected(accepted)) { "Reviewed update failed: " + accepted }
