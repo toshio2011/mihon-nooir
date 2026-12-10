@@ -257,6 +257,9 @@ jobs:
             $newSources = @(git -C upstream ls-files --others --exclude-standard)
             if ($LASTEXITCODE -ne 0) { throw 'Could not inventory new backend sources' }
             foreach ($rel in $newSources) {
+              # This exact generated binary is not corresponding source.
+              # Record its SHA-256 below, never include it in the evidence ZIP.
+              if ($rel -ceq 'AndroidCompat/lib/android.jar') { continue }
               # Exact source files introduced by the patch scripts, not build outputs.
               if ($rel -notmatch '^server/src/(main|test)/(java|kotlin)/[A-Za-z0-9_./-]+\.(java|kt)$' -or $rel.Contains('..')) { throw "Unexpected untracked upstream path: $rel" }
               $dest = Join-Path $proof ('new-backend-source/'+$rel)
