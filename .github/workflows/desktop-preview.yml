@@ -70,6 +70,17 @@ jobs:
             unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(desktop/compose-preview/src/main/kotlin/(ComposeLiveSample|ComposeExport|ComposeConverter|ComposeQueue|ComposeBackup|Main)\.kt|desktop/compose-preview/src/test/kotlin/Compose(Export|Backup)Smoke\.kt|desktop/suwayomi/DesktopBackup(Inspector|Transport)\.kt|desktop/compose-preview/qa/capture-library\.sh|overlay/app/src/main/java/dev/nooir/mangabridge/(AndroidPageSource|NooirExportDialog)\.kt|docs/(WINDOWS_COMPOSE_PREVIEW_GUIDE|GETTING_STARTED|UPSTREAM_REVIEW_20261130)\.md|\.github/workflows/desktop-preview\.yml|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected preview changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: reviewed preview, reader, library, queue and backup scope'
+          elif [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" == "qa/nooir-windows-local-reconstruction-20261204" ]]; then
+            # Frozen verified backend QA base; reconstruction files only.
+            candidate=813e496fd3267052bad99ea301acc7fdd841c79b
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(cat config/version.txt)" = '1.0.22'
+            test "$(cat desktop/windows-version.txt)" = '1.0.22'
+            git diff --exit-code "$candidate" HEAD -- overlay/ config/ tools/ .github/scripts/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml
+            changed=$(git diff --no-renames --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/(desktop-preview|verify-nooir-windows-local-reconstruction|recover-nooir-qa-harness|verify-nooir-integrated-windows-qa|retain-nooir-paired-test-inputs)\.yml|desktop/backend-repair/(LOCAL_WINDOWS_TEST_BUILD\.md|build-local-nooir-windows\.sh|build-integrated-nooir-windows-qa\.sh|audit-shaded-backend\.py)|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected local reconstruction changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: exact reviewed QA baseline and Android source preserved; only local reconstruction files allowed'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/final-backend-packaged-20261201" ]]; then
             candidate=2abfde0bf7137d9dcc7f9269f14bf88be487a3e9
             git merge-base --is-ancestor "$candidate" HEAD
@@ -280,6 +291,7 @@ jobs:
             -d build/windows-gui-qa/viewer-smoke.jar
           test -s build/windows-gui-qa/viewer-smoke.jar
       - name: Retain GUI acceptance test separately from distributable code
+        if: github.head_ref != 'qa/nooir-windows-local-reconstruction-20261204' && github.ref_name != 'qa/nooir-windows-local-reconstruction-20261204'
         uses: actions/upload-artifact@v4
         with:
           name: mihonnooir-windows-gui-qa-test
@@ -296,7 +308,8 @@ jobs:
             tests/generated/Nooir_Visual_Source_Synthetic.png
           if-no-files-found: warn
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - if: github.head_ref != 'qa/nooir-windows-local-reconstruction-20261204' && github.ref_name != 'qa/nooir-windows-local-reconstruction-20261204'
+        uses: actions/upload-artifact@v4
         with:
           name: mihonnooir-desktop-preview-jvm
           path: |
@@ -305,6 +318,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   windows-app-image:
+    if: github.head_ref != 'qa/nooir-windows-local-reconstruction-20261204' && github.ref_name != 'qa/nooir-windows-local-reconstruction-20261204'
     needs: build-jvm
     runs-on: windows-latest
     timeout-minutes: 35
@@ -620,6 +634,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Real Suwayomi integration failed: $LASTEXITCODE" }
 
   native-desktop-matrix:
+    if: github.head_ref != 'qa/nooir-windows-local-reconstruction-20261204' && github.ref_name != 'qa/nooir-windows-local-reconstruction-20261204'
     name: Native desktop (${{ matrix.platform }}-${{ matrix.arch }})
     needs: build-jvm
     timeout-minutes: 45
