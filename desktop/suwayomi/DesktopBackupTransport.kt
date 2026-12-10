@@ -99,14 +99,14 @@ class DesktopBackupTransport(endpoint: String) {
         return DesktopBackupExtensions.Extension(e.str("pkgName"),e.str("name"),e["storeIndexUrl"] as? String,
             e["isInstalled"] as? Boolean ?: error("Missing install status"),
             e["isObsolete"] as? Boolean ?: error("Missing obsolete status"),ids,
-            (e["versionCodeLong"] as? String)?.toLongOrNull(),e["versionName"] as? String)
+            (e["versionCodeLong"] as? String)?.toLongOrNull(),e["versionName"] as? String,e["hasUpdate"] as? Boolean)
     }
 
     /** Pinned ExtensionQuery.ExtensionFilter.pkgName.equalTo. Refuse duplicate or
      * unexpected rows; a single install never needs to scan every catalogue page. */
     fun exactCatalogExtension(pkgName:String):DesktopBackupExtensions.Extension? {
         require(pkgName.length<=250 && pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")))
-        val page=json("query NooirExactCatalog { extensions(filter: { pkgName: { equalTo: "+MiniJson.quote(pkgName)+" } }, first: 2, offset: 0) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName source { nodes { id } } } } }").obj("extensions")
+        val page=json("query NooirExactCatalog { extensions(filter: { pkgName: { equalTo: "+MiniJson.quote(pkgName)+" } }, first: 2, offset: 0) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName hasUpdate source { nodes { id } } } } }").obj("extensions")
         val rows=page.list("nodes")
         require(page.int("totalCount") in 0..1 && rows.size==page.int("totalCount")) { "Package absent, ambiguous or incomplete" }
         return rows.singleOrNull()?.asObject()?.let(::catalogExtension)?.also {
@@ -118,7 +118,7 @@ class DesktopBackupTransport(endpoint: String) {
         val all=mutableListOf<DesktopBackupExtensions.Extension>()
         var offset=0
         while(true){
-            val page=json("query NooirBackupCatalog { extensions(first: 50, offset: $offset) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName source { nodes { id } } } } }").obj("extensions")
+            val page=json("query NooirBackupCatalog { extensions(first: 50, offset: $offset) { totalCount nodes { pkgName name storeIndexUrl isInstalled isObsolete versionCodeLong versionName hasUpdate source { nodes { id } } } } }").obj("extensions")
             val total=page.int("totalCount");require(total in 0..20_000)
             val rows=page.list("nodes");require(rows.size<=50 && offset+rows.size<=total)
             rows.forEach{raw->all.add(catalogExtension(raw.asObject()))}

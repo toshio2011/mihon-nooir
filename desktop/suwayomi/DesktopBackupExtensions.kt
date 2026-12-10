@@ -11,7 +11,8 @@ object DesktopBackupExtensions {
     data class Store(val indexUrl:String,val name:String,val badgeLabel:String,val signingKey:String,
                      val contactWebsite:String,val contactDiscord:String?,val legacy:Boolean,val extensionListUrl:String?)
     data class Extension(val pkgName:String,val name:String,val indexUrl:String?,val installed:Boolean,
-                         val obsolete:Boolean,val sources:Set<Long>,val versionCode:Long?=null,val versionName:String?=null)
+                         val obsolete:Boolean,val sources:Set<Long>,val versionCode:Long?=null,val versionName:String?=null,
+                         val hasUpdate:Boolean?=null)
     enum class StoreState { PRESENT_MATCH, KEY_CONFLICT, MISSING_REVIEW, UNVERIFIED }
     data class StoreReview(val backup:DesktopBackupInspector.Store,val state:StoreState)
     enum class SourceState { PRESENT, CANDIDATE_REVIEW, AMBIGUOUS, UNRESOLVED }

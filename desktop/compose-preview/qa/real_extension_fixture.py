@@ -174,10 +174,39 @@ def main():
         run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
             "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
             "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", signed, unsigned)
-        verify = subprocess.check_output([str(java), "-jar", str(tools / "lib/apksigner.jar"),
-                                          "verify", "--verbose", "--print-certs", str(signed)], text=True)
-        assert signer.lower() in verify.lower(), "APK certificate differs from reviewed fixture certificate"
+        def verified_signer(apk):
+            result = subprocess.run([str(java), "-jar", str(tools / "lib/apksigner.jar"),
+                                     "verify", "--verbose", "--print-certs", str(apk)],
+                                    capture_output=True, text=True)
+            if result.returncode != 0:
+                return None
+            digests = [line.split(":", 1)[1].strip().lower() for line in result.stdout.splitlines()
+                       if line.startswith("Signer #") and "certificate SHA-256 digest:" in line]
+            return digests[0] if len(digests) == 1 else None
+        assert verified_signer(signed) == signer, "APK certificate differs from reviewed fixture certificate"
+        assert verified_signer(unsigned) is None, "Unsigned fixture incorrectly verified"
+        tampered = root / "tampered.apk"
+        with zipfile.ZipFile(signed) as src, zipfile.ZipFile(tampered, "w") as dst:
+            for info in src.infolist():
+                payload = src.read(info.filename)
+                if info.filename == "classes.dex":
+                    payload = payload[:-1] + bytes([payload[-1] ^ 1])
+                dst.writestr(info, payload)
+        assert verified_signer(tampered) is None, "Modified signed fixture incorrectly verified"
+        wrong_key = root / "wrong-signing.p12"
+        run(keytool, "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "2", "-dname", "CN=Nooir alternative disposable fixture",
+            "-storetype", "PKCS12", "-keystore", wrong_key, "-storepass", PASSWORD, "-keypass", PASSWORD)
+        wrong_apk = root / "wrong-signer.apk"
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", wrong_key, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", wrong_apk, unsigned)
+        wrong_signer = verified_signer(wrong_apk)
+        assert wrong_signer is not None and wrong_signer != signer
+        print("PASS: independent apksigner oracle: trusted signed, unsigned, tampered and wrong signer distinguished", flush=True)
         print("PASS: locally built fixture APK signature verified", flush=True)
+        # Negative fixtures never reach the server installer. This is an oracle
+        # for future pre-execution enforcement, NOT backend enforcement itself.
 
         (repo / "repo.json").write_text(json.dumps({"index_v2": None, "meta": {
             "name": "Nooir signed CI fixture", "shortName": "QA", "website": "https://127.0.0.1",
@@ -211,6 +240,7 @@ def main():
             env = dict(os.environ)
             env["NOOIR_REAL_EXTENSION_FIXTURE_JAR"] = str(server)
             env["NOOIR_FIXTURE_SIGNER"] = signer
+            env["NOOIR_FIXTURE_INDEX"] = str(repo / "index.min.json")
             env["JAVA_TOOL_OPTIONS"] = ('-Djavax.net.ssl.trustStore="' + trust.as_posix() +
                                         '" -Djavax.net.ssl.trustStorePassword=changeit')
             run("cmd.exe", "/d", "/c", "gradle", "-p", "desktop/compose-preview", "qaCatalogInstall",

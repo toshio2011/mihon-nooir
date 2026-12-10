@@ -25,6 +25,7 @@ fun main() {
     val exactQueries = AtomicInteger(0)
     val fullQueries = AtomicInteger(0)
     val duplicateRows = AtomicBoolean(false)
+    val updateAvailable = AtomicBoolean(false)
     val membership = AtomicBoolean(false)
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
     val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -48,7 +49,7 @@ fun main() {
     val key = java.util.concurrent.atomic.AtomicReference("synthetic-key")
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
-        """{"pkgName":"synthetic.catalog","name":"Synthetic catalog extension","storeIndexUrl":"$url","isInstalled":${installed.get()},"isObsolete":false,"versionCodeLong":"${version.get()}","versionName":"1.${version.get()}","source":{"nodes":[{"id":"42"}]}}"""
+        """{"pkgName":"synthetic.catalog","name":"Synthetic catalog extension","storeIndexUrl":"$url","isInstalled":${installed.get()},"isObsolete":false,"hasUpdate":${updateAvailable.get()},"versionCodeLong":"${version.get()}","versionName":"1.${version.get()}","source":{"nodes":[{"id":"42"}]}}"""
     fun trackNode():String = """{"id":7,"mangaId":1,"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","lastChapterRead":${if(trackEdited.get())5.0 else if(trackRefreshed.get())4.0 else 2.0},"totalChapters":12,"private":true,"status":1,"displayScore":"8"}"""
     server.createContext("/api/graphql") { exchange ->
         try {
@@ -214,6 +215,12 @@ fun main() {
         check(calls.get() == 3 && installed.get() && fullQueries.get() == 2)
         println("PASS: reviewed catalogue install and stale identity refusal")
         println("PASS: targeted lookup and uncertain mutation readback")
+        updateAvailable.set(true)
+        val advertised=requireNotNull(api.exactCatalogExtension(item.pkgName))
+        check(advertised.installed&&advertised.hasUpdate==true&&advertised.versionCode==7L&&calls.get()==3)
+        updateAvailable.set(false)
+        check(api.exactCatalogExtension(item.pkgName)?.hasUpdate==false&&calls.get()==3)
+        println("PASS: read-only update availability, installed version unchanged and no install mutation")
         val client = SuwayomiClient("http://127.0.0.1:" + server.address.port)
         check(!client.mangaInLibrary(1))
         check(client.setMangaInLibrary(1, true) && client.mangaInLibrary(1))
@@ -547,6 +554,22 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         check(client.mangaCategoryIds(card.id).contains(firstCategory.id))
         check(runCatching{client.executeMangaSwitch(switch)}.isFailure)
         println("PASS: real reviewed library switch preserves original downloaded chapter, note, category and flags")
+        // CI fixture metadata only: advertise a newer version without executing it.
+        val index=java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_INDEX")))
+        val originalIndex=java.nio.file.Files.readString(index)
+        val beforeUpdate=requireNotNull(transport.exactCatalogExtension(pkg))
+        check(beforeUpdate.installed&&beforeUpdate.hasUpdate==false)
+        val newer=originalIndex.replace("\"version\": \"1.6.1\"","\"version\": \"1.6.2\"").replace("\"code\": 1","\"code\": 2")
+        check(newer!=originalIndex&&newer.contains("\"code\": 2"))
+        try {
+            java.nio.file.Files.writeString(index,newer)
+            transport.refreshExtensionCatalogue()
+            val advertised=requireNotNull(transport.exactCatalogExtension(pkg))
+            check(advertised.installed&&advertised.hasUpdate==true&&advertised.versionCode==beforeUpdate.versionCode&&advertised.versionName==beforeUpdate.versionName)
+            check(advertised.sources==beforeUpdate.sources)
+            check(client.mangaInLibrary(destination.id)&&client.manga(card.id).chapters.single().downloaded)
+            println("PASS: actual backend reports newer catalogue version without installing it")
+        } finally { java.nio.file.Files.writeString(index,originalIndex) }
     } catch (failure:Throwable) {
         val log=root.resolve("server-output.log").toFile()
         if(log.isFile) {
