@@ -95,3 +95,118 @@ jobs:
           trap 'if (( current > 443 )); then sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$current"; fi' EXIT
           python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",443)); s.close()'
           python3 tools/backend-execution-runtime/run_patched_fixture.py
+
+  packaged-windows-qa:
+    # Rebuild from the same pinned recipe on Windows; do not distribute a
+    # backend binary or alter the production trust pin.
+    needs: backend-source
+    if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Reconstruct exact reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+      - name: Prepare upstream stub generator dependency
+        shell: pwsh
+        run: |
+          if (!(Get-Command zip -ErrorAction SilentlyContinue)) {
+            choco install zip --version=3.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Info-ZIP for upstream stub generation' }
+          }
+      - name: Regenerate pinned Android compatibility stubs
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          command -v zip
+          mkdir -p AndroidCompat/lib
+          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-windows-stub.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-windows-stub.log"; exit 1; }
+          jar tf AndroidCompat/lib/android.jar > "$RUNNER_TEMP/nooir-windows-stubs.txt"
+          grep -Fx android/content/res/Configuration.class "$RUNNER_TEMP/nooir-windows-stubs.txt"
+          grep -Fx android/webkit/RenderProcessGoneDetail.class "$RUNNER_TEMP/nooir-windows-stubs.txt"
+      - name: Build Windows backend candidate and run note regression
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Build isolated Windows portable image and exercise actual launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jars = @(Get-ChildItem -LiteralPath 'upstream/server/build' -Filter 'Suwayomi-Server-*.jar' -File)
+          if ($jars.Count -ne 1) { throw 'Expected one same-job backend JAR' }
+          $staging = Join-Path $env:RUNNER_TEMP 'nooir-unified-backend'
+          New-Item -ItemType Directory -Path $staging | Out-Null
+          $jar = Join-Path $staging 'Suwayomi-Server-v2.4.2366.jar'
+          Copy-Item -LiteralPath $jars[0].FullName -Destination $jar
+          $expected = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+          $entries = & jar tf $jar
+          if ($LASTEXITCODE -ne 0 -or $entries -notcontains 'dev/nooir/backend/security/VerifiedInstallIdentity.class' -or $entries -notcontains 'com/android/apksig/ApkVerifier.class') {
+            throw 'Rebuilt backend classes missing'
+          }
+          $old = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
+          $paths = @('desktop/compose-preview/src/main/kotlin/ComposeBackend.kt','tests/ComposeBackendCacheSmoke.kt')
+          # Only the disposable QA source is repinned to same-job bytes.
+          # The official cache digest and committed sources remain unchanged.
+          foreach ($path in $paths) {
+            $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $path).Path)
+            if ([regex]::Matches($source,[regex]::Escape($old)).Count -ne 1) { throw "Unexpected QA digest anchor: $path" }
+            [IO.File]::WriteAllText((Resolve-Path -LiteralPath $path).Path,$source.Replace($old,$expected))
+          }
+          try {
+            gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Cache import regression failed' }
+            gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Compose image build failed' }
+            $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
+            $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+            if (!(Test-Path -LiteralPath $exe)) { throw 'Missing native launcher' }
+            Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+            New-Item -ItemType Directory -Path "$image/backend-repair" -Force | Out-Null
+            Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+            if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled checksum differs' }
+            if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing bundled Java' }
+            if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service listening' }
+            $qa = Join-Path $env:RUNNER_TEMP ('nooir-unified-packaged-' + [guid]::NewGuid().ToString())
+            $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
+            'existing cache must remain untouched' | Set-Content -LiteralPath $marker
+            $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+            $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+            $version = (Get-Content config/version.txt -Raw).Trim()
+            $title = "Nooir Hub · $version-preview · Compose experiment"
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup
+            if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup populated cache' }
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence
+            if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
+            if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Cache digest changed' }
+            Write-Host "PASS: packaged standalone candidate fresh setup, cancellation, restart, persistence and separate cache; backend SHA256 $expected"
+          } finally {
+            Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+            git restore -- $paths
+          }
