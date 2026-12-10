@@ -24,6 +24,9 @@ fun main() {
     val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
     val categoryWrites = AtomicInteger(0)
     val categoryMoved = java.util.concurrent.atomic.AtomicBoolean(false)
+    val trackLinked=AtomicBoolean(false)
+    val trackerLoggedIn=AtomicBoolean(true)
+    val trackRefreshed=AtomicBoolean(false)
     val updateRunning=AtomicBoolean(false)
     val updateWrites=AtomicInteger(0)
     val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -36,10 +39,26 @@ fun main() {
     val version = java.util.concurrent.atomic.AtomicReference("7")
     fun node(): String =
         """{"pkgName":"synthetic.catalog","name":"Synthetic catalog extension","storeIndexUrl":"$url","isInstalled":${installed.get()},"isObsolete":false,"versionCodeLong":"${version.get()}","versionName":"1.${version.get()}","source":{"nodes":[{"id":"42"}]}}"""
+    fun trackNode():String = """{"id":7,"mangaId":1,"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","lastChapterRead":${if(trackRefreshed.get())4.0 else 2.0},"totalChapters":12,"private":true}"""
     server.createContext("/api/graphql") { exchange ->
         try {
             val q = exchange.requestBody.readNBytes(200001).toString(Charsets.UTF_8)
             val body = when {
+                "NooirTrackers" in q -> """{"data":{"trackers":{"totalCount":1,"nodes":[{"id":9,"name":"QA Tracker","isLoggedIn":${trackerLoggedIn.get()},"supportsPrivateTracking":true}]}}}"""
+                "NooirTracks" in q -> """{"data":{"manga":{"id":1,"trackRecords":{"totalCount":${if(trackLinked.get())1 else 0},"nodes":[${if(trackLinked.get())trackNode() else ""}]}}}}"""
+                "NooirSearchTracker" in q -> """{"data":{"searchTracker":{"trackSearches":[{"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","totalChapters":12}]}}}"""
+                "NooirBindTracker" in q -> {
+                    check("private: true" in q&&"remoteId: 123456789012" in q&&trackLinked.compareAndSet(false,true))
+                    """{"data":{"bindTrack":{"trackRecord":${trackNode()}}}}"""
+                }
+                "NooirRefreshTracker" in q -> {
+                    check(trackLinked.get()&&trackRefreshed.compareAndSet(false,true))
+                    """{"data":{"fetchTrack":{"trackRecord":${trackNode()}}}}"""
+                }
+                "NooirUnlinkTracker" in q -> {
+                    check("deleteRemoteTrack: false" in q&&trackLinked.compareAndSet(true,false))
+                    """{"data":{"unbindTrack":{"trackRecord":null}}}"""
+                }
                 "NooirMangaNote" in q -> {
                     val rows=if(chunked.get())"""{"mangaId":1,"key":"webUI_notes_length","value":"2"}""" else
                         note.get()?.let{"""{"mangaId":1,"key":"webUI_notes","value":"$it"}"""} .orEmpty()
@@ -210,6 +229,21 @@ fun main() {
         }
         println("PASS: fresh detail metadata and source URL validation")
         check(client.setMangaInLibrary(1,true))
+        val tracker=client.trackers().single()
+        check(tracker.loggedIn&&tracker.supportsPrivate&&client.tracks(1).isEmpty())
+        val match=client.searchTracker(tracker,"Synthetic").single()
+        trackerLoggedIn.set(false)
+        check(runCatching{client.bindTracker(1,tracker,match,true)}.isFailure)
+        trackerLoggedIn.set(true)
+        val linked=client.bindTracker(1,tracker,match,true)
+        check(linked.remoteId==123456789012L&&linked.privateTrack&&linked.chapter==2.0)
+        check(runCatching{client.bindTracker(1,tracker,match,true)}.isFailure)
+        val refreshed=client.refreshTracker(linked)
+        check(refreshed.chapter==4.0)
+        check(runCatching{client.unlinkTracker(linked)}.isFailure)
+        client.unlinkTracker(refreshed)
+        check(client.tracks(1).isEmpty())
+        println("PASS: tracker discovery, search, reviewed private link, refresh and local-only unlink")
         check(client.mangaNote(1)==null)
         check(client.saveMangaNote(1,null,"New note")=="New note")
         check(client.mangaNote(1)=="New note")
@@ -350,6 +384,10 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         check(client.categories().filter{it.id>0}.map{it.id}==listOf(firstCategory.id))
         check(client.mangaInLibrary(card.id)&&client.mangaCategoryIds(card.id).filter{it>0}.toSet()==setOf(firstCategory.id))
         println("PASS: real empty category deletion; occupied, stale and system category refused; manga preserved")
+        val supportedTrackers=client.trackers()
+        check(supportedTrackers.isNotEmpty()&&supportedTrackers.none{it.loggedIn})
+        check(client.tracks(card.id).isEmpty())
+        println("PASS: real pinned backend tracker discovery and empty local track records; no account credentials")
         val originalNote=client.mangaNote(card.id)
         check(originalNote==null)
         val fixtureNote="QA note: \"quoted\"\nSecond line"

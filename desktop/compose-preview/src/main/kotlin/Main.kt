@@ -646,6 +646,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var detailMenuOpen by remember(card.id) { mutableStateOf(false) }
     var metadataOpen by remember(card.id) { mutableStateOf(false) }
     var notesOpen by remember(card.id) { mutableStateOf(false) }
+    var trackingOpen by remember(card.id) { mutableStateOf(false) }
     var sourceLinkAction by remember(card.id) { mutableStateOf<String?>(null) }
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
@@ -698,6 +699,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     DropdownMenuItem(text = { Text("Refresh") }, enabled = state != null, onClick = { detailMenuOpen = false; refreshRevision++ })
                     DropdownMenuItem(text = { Text("Reload details") }, onClick = { detailMenuOpen = false; membershipStatus = ""; membershipRevision++; reloadRevision++ })
                     DropdownMenuItem(text = { Text("Edit categories") }, enabled = current == true, onClick = { detailMenuOpen = false; categoriesOpen = true })
+                    DropdownMenuItem(text = { Text("Tracking") }, enabled = current == true, onClick = { detailMenuOpen = false; trackingOpen = true })
                     DropdownMenuItem(text = { Text("Manga notes") }, enabled = current == true, onClick = { detailMenuOpen = false; notesOpen = true })
                     DropdownMenuItem(text = { Text("Full manga details") }, enabled = state?.isSuccess == true, onClick = { detailMenuOpen = false; metadataOpen = true })
                     DropdownMenuItem(text = { Text("Open source in browser") }, enabled = state?.getOrNull()?.realUrl != null, onClick = { detailMenuOpen = false; sourceLinkAction = "Open" })
@@ -706,6 +708,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
             }
         }
         if (notesOpen) MangaNotesDialog(client,card.id){notesOpen=false}
+        if (trackingOpen) MangaTrackingDialog(client,card.id,state?.getOrNull()?.title?:card.title){trackingOpen=false}
         if (metadataOpen) {
             val detail = state?.getOrNull()
             AlertDialog(onDismissRequest = { metadataOpen = false }, title = { Text(detail?.title ?: card.title) },
@@ -1339,6 +1342,97 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,close:()->Unit) {
+    var services by remember{mutableStateOf<List<SuwayomiTracker>?>(null)}
+    var records by remember{mutableStateOf<List<SuwayomiTrack>?>(null)}
+    var selected by remember{mutableStateOf<SuwayomiTracker?>(null)}
+    var query by remember{mutableStateOf(title.take(200))}
+    var results by remember{mutableStateOf<List<SuwayomiTrackSearch>?>(null)}
+    var match by remember{mutableStateOf<SuwayomiTrackSearch?>(null)}
+    var unlink by remember{mutableStateOf<SuwayomiTrack?>(null)}
+    var privateTrack by remember{mutableStateOf(false)}
+    var busy by remember{mutableStateOf(false)}
+    var revision by remember{mutableStateOf(0)}
+    var message by remember{mutableStateOf("")}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,mangaId,revision){
+        val result=request{client.trackers() to client.tracks(mangaId)}
+        result.fold({(a,b)->services=a;records=b;selected=null;results=null;match=null;unlink=null},
+            {services=null;records=null;message="Tracking unavailable. Reload to review."})
+    }
+    fun mutate(action:()->Unit) {
+        busy=true;message=""
+        scope.launchProtected(operations){
+            try{withContext(Dispatchers.IO){action()};message="Tracker change confirmed."}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){message="Tracker action not confirmed. Review before retrying."}
+            finally{services=null;records=null;busy=false;revision++}
+        }
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Tracking")},
+        text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val list=services
+            val linked=records
+            if(list==null||linked==null)Text("Loading or unavailable.")
+            else {
+                list.forEach{service->
+                    val record=linked.singleOrNull{it.trackerId==service.id}
+                    Text(service.name+" · "+if(service.loggedIn)"Connected" else "Not connected",style=MaterialTheme.typography.titleSmall)
+                    if(record!=null){
+                        Text(record.title+" · Chapter "+record.chapter+(if(record.totalChapters>0)" / "+record.totalChapters else ""))
+                        Row {
+                            TextButton(enabled=!busy&&service.loggedIn,onClick={mutate{client.refreshTracker(record);Unit}}){Text("Refresh tracker")}
+                            TextButton(enabled=!busy,onClick={unlink=record;match=null}){Text("Unlink")}
+                        }
+                    }else if(service.loggedIn){
+                        TextButton(enabled=!busy,onClick={selected=service;results=null;match=null;unlink=null;privateTrack=false}){Text("Search and link")}
+                    }
+                }
+                if(list.isEmpty())Text("No trackers reported by this backend.")
+                Text("Manage account login through the existing backend web interface. Nooir does not collect tracker passwords here.",style=MaterialTheme.typography.bodySmall)
+                selected?.let{service->
+                    Text("Search "+service.name)
+                    OutlinedTextField(query,{query=it.take(200);results=null;match=null},enabled=!busy,singleLine=true,label={Text("Title")})
+                    TextButton(enabled=!busy&&query.isNotBlank(),onClick={
+                        val term=query.trim();busy=true;results=null;match=null;message=""
+                        scope.launchProtected(operations){
+                            try{results=withContext(Dispatchers.IO){client.searchTracker(service,term)}}
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){message="Tracker search failed."}
+                            finally{busy=false}
+                        }
+                    }){Text("Search")}
+                    results?.let{rows->
+                        if(rows.isEmpty())Text("No matches")
+                        rows.forEach{row->
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                RadioButton(selected=match==row,onClick={match=row;unlink=null},enabled=!busy)
+                                Text(row.title+(if(row.totalChapters>0)" · "+row.totalChapters+" chapters" else ""))
+                            }
+                        }
+                    }
+                    if(service.supportsPrivate)Row(verticalAlignment=Alignment.CenterVertically){
+                        Checkbox(privateTrack,{privateTrack=it},enabled=!busy);Text("Private tracking")
+                    }
+                    match?.let{row->
+                        Text("Link "+row.title+"? This may create a remote tracker entry and send existing reading progress.",style=MaterialTheme.typography.bodySmall)
+                        Button(enabled=!busy,onClick={val privacy=privateTrack;mutate{client.bindTracker(mangaId,service,row,privacy);Unit}}){Text("Confirm link")}
+                    }
+                }
+                unlink?.let{record->
+                    Text("Unlink "+record.title+" locally? The remote entry will not be deleted.")
+                    Button(enabled=!busy,onClick={mutate{client.unlinkTracker(record)}}){Text("Confirm unlink")}
+                    TextButton(enabled=!busy,onClick={unlink=null}){Text("Cancel unlink")}
+                }
+            }
+            if(message.isNotBlank())Text(message)
+            TextButton(enabled=!busy,onClick={revision++}){Text("Reload tracking")}
+        }},
+        confirmButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
 }
 
 @Composable

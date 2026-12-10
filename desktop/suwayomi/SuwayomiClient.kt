@@ -64,6 +64,10 @@ data class SuwayomiMangaCard(
     val unreadCount: Int? = null,
 )
 
+data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean)
+data class SuwayomiTrack(val id:Int,val mangaId:Int,val trackerId:Int,val remoteId:Long,val title:String,
+    val chapter:Double,val totalChapters:Int,val privateTrack:Boolean)
+data class SuwayomiTrackSearch(val trackerId:Int,val remoteId:Long,val title:String,val totalChapters:Int)
 data class SuwayomiCategory(val id: Int, val name: String, val order: Int)
 enum class CategoryInclusion { UNSET, INCLUDE, EXCLUDE }
 data class SuwayomiCategoryPolicy(val category:SuwayomiCategory,val defaultForNew:Boolean,
@@ -206,6 +210,76 @@ class SuwayomiClient(
         }
         require(sources.size <= limit) { "Source page exceeds requested limit" }
         return SuwayomiSourcePage(sources, total, offset, limit)
+    }
+
+    // Pinned TrackQuery/TrackMutation: credentials stay with the backend.
+    // No automatic account login, remote deletion or progress submission.
+    private val trackFields="id mangaId trackerId remoteId title lastChapterRead totalChapters private"
+    private fun parseTrack(row:Map<String,Any?>):SuwayomiTrack =
+        SuwayomiTrack(row.int("id"),row.int("mangaId"),row.int("trackerId"),row.long("remoteId"),row.str("title"),
+            (row["lastChapterRead"] as? Number)?.toDouble()?:error("Missing tracker progress"),
+            row.int("totalChapters"),row["private"] as? Boolean?:error("Missing tracker privacy")).also{
+            require(it.id>0&&it.mangaId>0&&it.trackerId>0&&it.remoteId>0&&it.title.length in 1..1000&&
+                it.chapter.isFinite()&&it.chapter>=0&&it.totalChapters>=0)
+        }
+    fun trackers():List<SuwayomiTracker> {
+        val root=graphql("query NooirTrackers { trackers(first: 100) { totalCount nodes { id name isLoggedIn supportsPrivateTracking } } }").obj("trackers")
+        val rows=root.list("nodes")
+        require(rows.size==root.int("totalCount")&&rows.size<=100)
+        return rows.map{
+            val row=it.asObject()
+            SuwayomiTracker(row.int("id"),row.str("name"),row["isLoggedIn"] as? Boolean?:error("Missing tracker login state"),
+                row["supportsPrivateTracking"] as? Boolean?:error("Missing tracker capability"))
+                .also{require(it.id>0&&it.name.length in 1..200)}
+        }.also{require(it.map{r->r.id}.distinct().size==it.size)}
+    }
+    fun tracks(mangaId:Int):List<SuwayomiTrack> {
+        require(mangaId>0)
+        val root=graphql("query NooirTracks { manga(id: $mangaId) { id trackRecords { totalCount nodes { "+trackFields+" } } } }").obj("manga")
+        require(root.int("id")==mangaId)
+        val list=root.obj("trackRecords")
+        val rows=list.list("nodes")
+        require(rows.size==list.int("totalCount")&&rows.size<=100)
+        return rows.map{parseTrack(it.asObject())}.also{
+            require(it.all{r->r.mangaId==mangaId}&&it.map{r->r.id}.distinct().size==it.size&&it.map{r->r.trackerId}.distinct().size==it.size)
+        }
+    }
+    fun searchTracker(reviewed:SuwayomiTracker,query:String):List<SuwayomiTrackSearch> {
+        require(query==query.trim()&&query.length in 1..200&&query.none{it.isISOControl()})
+        require(reviewed.loggedIn&&trackers().singleOrNull{it.id==reviewed.id}==reviewed)
+        val rows=graphql("query NooirSearchTracker { searchTracker(input: { trackerId: "+reviewed.id+", query: "+MiniJson.quote(query)+" }) { trackSearches { trackerId remoteId title totalChapters } } }").obj("searchTracker").list("trackSearches")
+        require(rows.size<=500)
+        return rows.map{
+            val r=it.asObject()
+            SuwayomiTrackSearch(r.int("trackerId"),r.long("remoteId"),r.str("title"),r.int("totalChapters")).also{
+                require(it.trackerId==reviewed.id&&it.remoteId>0&&it.title.length in 1..1000&&it.totalChapters>=0)
+            }
+        }.also{require(it.map{r->r.remoteId}.distinct().size==it.size)}
+    }
+    fun bindTracker(mangaId:Int,reviewed:SuwayomiTracker,match:SuwayomiTrackSearch,privateTrack:Boolean):SuwayomiTrack {
+        require(mangaId>0&&reviewed.loggedIn&&match.trackerId==reviewed.id&&match.remoteId>0)
+        require(!privateTrack||reviewed.supportsPrivate)
+        require(mangaInLibrary(mangaId)&&trackers().singleOrNull{it.id==reviewed.id}==reviewed)
+        require(tracks(mangaId).none{it.trackerId==reviewed.id}) { "Tracker already linked; review again" }
+        val result=parseTrack(graphql("mutation NooirBindTracker { bindTrack(input: { mangaId: "+mangaId+", trackerId: "+reviewed.id+", remoteId: "+match.remoteId+", private: "+privateTrack+" }) { trackRecord { "+trackFields+" } } }").obj("bindTrack").obj("trackRecord"))
+        require(result.mangaId==mangaId&&result.trackerId==reviewed.id&&result.remoteId==match.remoteId&&result.privateTrack==privateTrack)
+        require(tracks(mangaId).singleOrNull{it.id==result.id}==result) { "Tracker link not confirmed; reload" }
+        return result
+    }
+    fun refreshTracker(reviewed:SuwayomiTrack):SuwayomiTrack {
+        require(trackers().any{it.id==reviewed.trackerId&&it.loggedIn})
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==reviewed.id}==reviewed)
+        val result=parseTrack(graphql("mutation NooirRefreshTracker { fetchTrack(input: { recordId: "+reviewed.id+" }) { trackRecord { "+trackFields+" } } }").obj("fetchTrack").obj("trackRecord"))
+        require(result.id==reviewed.id&&result.mangaId==reviewed.mangaId&&result.trackerId==reviewed.trackerId&&result.remoteId==reviewed.remoteId)
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==result.id}==result)
+        return result
+    }
+    fun unlinkTracker(reviewed:SuwayomiTrack) {
+        val before=tracks(reviewed.mangaId)
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed)
+        val result=graphql("mutation NooirUnlinkTracker { unbindTrack(input: { recordId: "+reviewed.id+", deleteRemoteTrack: false }) { trackRecord { id } } }").obj("unbindTrack")
+        require(result.containsKey("trackRecord")&&result["trackRecord"]==null)
+        require(tracks(reviewed.mangaId)==before.filter{it.id!=reviewed.id}) { "Tracker unlink not confirmed; reload" }
     }
 
     /** User's Suwayomi library (not an Android Mihon library sync). */
