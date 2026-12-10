@@ -261,10 +261,21 @@ def main():
         # This does not enable the pinned server's update mutation.
         wrong2 = root / "wrong-signer-v2.apk"
         v2only = root / "v2-only.apk"
-        for output, key, v1 in ((wrong2, wrong_key, "true"), (v2only, keystore, "false")):
+        # A v2-only APK must declare minSdk >= 24; otherwise apksig correctly
+        # requires v1 signing for supported API 23 devices.
+        manifest_v2only = root / "AndroidManifest-v2-only.xml"
+        manifest_v2only.write_text(manifest2.read_text(encoding="utf-8")
+                                   .replace('android:minSdkVersion="23"', 'android:minSdkVersion="24"'),
+                                   encoding="utf-8")
+        unsigned_v2only = root / "unsigned-v2-only.apk"
+        run(tools / "aapt2.exe", "link", "-o", unsigned_v2only, "--manifest", manifest_v2only, "-I", android, compiled)
+        with zipfile.ZipFile(unsigned_v2only, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(dex / "classes.dex", "classes.dex")
+        for output, key, v1, unsigned_input in ((wrong2, wrong_key, "true", unsigned2),
+                                                (v2only, keystore, "false", unsigned_v2only)):
             run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", key, "--ks-key-alias", "fixture",
                 "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
-                "--v1-signing-enabled", v1, "--v2-signing-enabled", "true", "--out", output, unsigned2)
+                "--v1-signing-enabled", v1, "--v2-signing-enabled", "true", "--out", output, unsigned_input)
         tampered2 = root / "tampered-v2.apk"
         with zipfile.ZipFile(signed2) as src, zipfile.ZipFile(tampered2, "w") as dst:
             for info in src.infolist():
