@@ -1,0 +1,57 @@
+name: Portable backup notes compatibility QA
+on:
+  pull_request:
+    paths:
+      - 'tools/backend-portable-notes/**'
+      - '.github/workflows/backend-portable-notes-qa.yml'
+permissions:
+  contents: read
+jobs:
+  note-roundtrip:
+    if: github.head_ref == 'feature/nooir-portable-backup-notes-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Reconstruct pinned note bridge
+        run: python3 tools/backend-portable-notes/apply_portable_notes.py upstream
+      - name: Rebuild pinned compatibility stubs
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          mkdir -p AndroidCompat/lib
+          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-notes-stub.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-notes-stub.log"; exit 1; }
+          test -s AndroidCompat/lib/android.jar
+      - name: Test actual backend backup handlers and serializers
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          heap_mb=$(awk '/MemTotal:/ { m=int($2/1024*0.65); if (m>8192) m=8192; print m }' /proc/meminfo)
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [[ "$limit" =~ ^[0-9]+$ ]]; then
+              limited_mb=$((limit / 1024 / 1024 * 65 / 100))
+              if (( limited_mb < heap_mb )); then heap_mb=$limited_mb; fi
+            fi
+          fi
+          test "$heap_mb" -ge 4096
+          ./gradlew --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:test \
+            --tests '*PortableNotesRoundTripTest' \
+            --tests '*BackupFlagsRoundTripTest' \
+            --tests '*CategoryOrderRoundTripTest'
