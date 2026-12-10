@@ -1,0 +1,132 @@
+name: Verify integrated Nooir Hub Windows QA
+on:
+  push:
+    branches: [qa/nooir-windows-local-reconstruction-20261204]
+    paths:
+      - '.github/workflows/verify-nooir-integrated-windows-qa.yml'
+      - 'desktop/backend-repair/build-integrated-nooir-windows-qa.sh'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nooir-integrated-windows-qa
+  cancel-in-progress: false
+jobs:
+  native-windows:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/qa/nooir-windows-local-reconstruction-20261204'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Verify actual local build wrapper and pinned inputs on native Windows
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash -n desktop/backend-repair/build-integrated-nooir-windows-qa.sh
+          # Use a short, fresh work root as recommended in the local build guide.
+          # Never touch the normal app library or use a release signing key.
+          dest="$(cygpath -u "$RUNNER_TEMP")/nr-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf '%s\n' "$(cygpath -w "$dest")" > local-build-root.txt
+          # Exercise the private local-archive path, not just the online fallback.
+          archives="$(cygpath -u "$RUNNER_TEMP")/na-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$archives"
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16332719703/zip > "$archives/harness.zip"
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15445081508/zip > "$archives/baseline.zip"
+          NOOIR_QA_ARCHIVE_DIR="$archives" bash desktop/backend-repair/build-integrated-nooir-windows-qa.sh "$dest" 2>&1 | tee local-reconstruction.log
+          test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe"
+          test -s "$dest/delivery/Start-Nooir-Hub-Isolated-QA.ps1"
+          test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/backend-java/bin/java.exe"
+          grep -F "PASS: isolated integrated package contains its own Java 21 launcher" "$dest/evidence/bundled-java-result.txt"
+          test -s "$dest/delivery/generated-source-review/SHA256SUMS.txt"
+          (cd "$dest/delivery/generated-source-review" && sha256sum -c SHA256SUMS.txt)
+          mkdir -p local-reconstruction-evidence
+          # Retain only explicit, small text proof files, never executable bytes.
+          for name in rebranded-archive.json rebranded-package-tree-sha256.txt generated-backend-runtime.json legacy-extension-contract.json persistence-seed-proof.txt persistence-restart-proof.txt graceful-result.txt result.txt bundled-java-result.txt bundled-java-runtime.json integrated-qa-source.patch; do
+            test -s "$dest/evidence/$name"
+            cp "$dest/evidence/$name" local-reconstruction-evidence/
+          done
+          grep -F 'PASS: verified isolated managed-backend launch, normal close and cache preservation' local-reconstruction-evidence/result.txt
+          cp "$dest/evidence/exact-package-distribution-inventory.json" local-reconstruction-evidence/
+          cp -R "$dest/evidence/exact-package-legal-text" local-reconstruction-evidence/
+          echo 'PASS: integrated isolated Windows package and matching source archive; evidence only'
+      - name: Verify exact transformed Skiko archive and extracted native member bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$(cygpath -u "$(tr -d '\r\n' < local-build-root.txt)")"
+          image="$dest/delivery/Nooir-Hub-Windows-Isolated-QA"
+          curl --fail --location --retry 3 --max-time 180 'https://repo.maven.apache.org/maven2/org/jetbrains/skiko/skiko-awt-runtime-windows-x64/0.9.4.2/skiko-awt-runtime-windows-x64-0.9.4.2.jar' -o "$dest/publisher-skiko.jar"
+          printf '%s  %s\n' fc6b476a4f46659f95390f4c65ad547ecafb6c10c177e0a45d5f6d1db12203ec "$dest/publisher-skiko.jar" | sha256sum --strict -c -
+          python - "$(cygpath -w "$dest/publisher-skiko.jar")" "$(cygpath -w "$image")" <<'PY'
+          import hashlib,json,pathlib,sys,zipfile
+          source,image=map(pathlib.Path,sys.argv[1:])
+          app=image/'app'
+          candidates=list(app.glob('skiko-awt-runtime-windows-x64-0.9.4.2-*.jar'))
+          assert len(candidates)==1,candidates
+          actual=candidates[0]
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          def members(path):
+              with zipfile.ZipFile(path) as z:
+                  assert z.testzip() is None,path
+                  names=[i.filename for i in z.infolist() if not i.is_dir()]
+                  assert len(names)==len(set(names)),path
+                  return {i.filename:dict(sha256=digest(z.read(i)),bytes=i.file_size) for i in z.infolist() if not i.is_dir()}
+          original=members(source)
+          expected={}
+          native={}
+          for name,record in original.items():
+              if name.removesuffix('.sha256') in ('skiko-windows-x64.dll','icudtl.dat'):
+                  p=app/pathlib.PurePosixPath(name).name
+                  assert p.is_file(),p
+                  assert digest(p.read_bytes())==record['sha256'],name
+                  native[name]=record
+              else:
+                  expected[name]=record
+          assert {'skiko-windows-x64.dll','skiko-windows-x64.dll.sha256'}<=native.keys()
+          observed=members(actual)
+          missing=sorted(expected.keys()-observed.keys())
+          extra=sorted(observed.keys()-expected.keys())
+          changed=sorted(n for n in expected.keys()&observed.keys() if expected[n]!=observed[n])
+          report=dict(publisher_sha256=digest(source.read_bytes()),packaged_jar=actual.name,packaged_sha256=digest(actual.read_bytes()),native=native,expected_member_count=len(expected),observed_member_count=len(observed),missing=missing,extra=extra,changed=changed,expected_members=expected,observed_members=observed,note='Member identity under Compose 1.8.2 native extraction rule, not license clearance.')
+          pathlib.Path('local-reconstruction-evidence/skiko-member-provenance.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+          assert not (missing or extra or changed),(missing,extra,changed)
+          print('PASS: all transformed Skiko members and extracted native bytes match pinned publisher')
+          PY
+      - name: Retain local reconstruction evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nooir-integrated-windows-qa-evidence
+          path: |
+            local-reconstruction.log
+            local-reconstruction-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove disposable build output
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "nr-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $root) {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+          $archives = Join-Path $env:RUNNER_TEMP "na-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $archives) {
+            Remove-Item -LiteralPath $archives -Recurse -Force
+          }
