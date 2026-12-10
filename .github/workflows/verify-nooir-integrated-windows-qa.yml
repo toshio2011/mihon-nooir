@@ -46,6 +46,7 @@ jobs:
           mkdir "$archives"
           gh api repos/toshio2011/mihon-nooir/actions/artifacts/16332719703/zip > "$archives/harness.zip"
           gh api repos/toshio2011/mihon-nooir/actions/artifacts/15445081508/zip > "$archives/baseline.zip"
+          export NOOIR_SHADED_AUDIT_SCRIPT="$(cygpath -w "$PWD/desktop/backend-repair/audit-shaded-backend.py")"
           NOOIR_QA_ARCHIVE_DIR="$archives" bash desktop/backend-repair/build-integrated-nooir-windows-qa.sh "$dest" 2>&1 | tee local-reconstruction.log
           test -s "$dest/delivery/Nooir-Hub-Windows-Isolated-QA/MihonNooir-Compose-Preview.exe"
           test -s "$dest/delivery/Start-Nooir-Hub-Isolated-QA.ps1"
@@ -62,6 +63,9 @@ jobs:
           grep -F 'PASS: verified isolated managed-backend launch, normal close and cache preservation' local-reconstruction-evidence/result.txt
           cp "$dest/evidence/exact-package-distribution-inventory.json" local-reconstruction-evidence/
           cp -R "$dest/evidence/exact-package-legal-text" local-reconstruction-evidence/
+          cp -R "$dest/evidence/shaded-backend-review" local-reconstruction-evidence/
+          cp desktop/backend-repair/audit-shaded-backend.py local-reconstruction-evidence/
+          cp "$dest/audit-runtime.init.gradle" local-reconstruction-evidence/
           echo 'PASS: integrated isolated Windows package and matching source archive; evidence only'
       - name: Verify exact transformed Skiko archive and extracted native member bytes
         shell: bash
@@ -142,6 +146,8 @@ jobs:
           source=json.loads((out/'generated-source-review/server-build-provenance.json').read_text())
           jar=next(x for x in current['jars'] if x['path'].startswith('backend-repair/'))
           assert source['normalized_server_sha256']==backend['candidate_sha256']==jar['sha256']
+          audit=json.loads((evidence/'shaded-backend-review/summary.json').read_text())
+          assert audit['backend_sha256']==jar['sha256'] and audit['resolved_artifacts']>0 and audit['exact_member_matches']>0
           def notice_key(x):
               return (x['container'],x.get('member'),x.get('occurrence'),x['sha256'])
           with zipfile.ZipFile(archive) as z:

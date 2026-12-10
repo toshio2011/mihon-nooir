@@ -314,7 +314,25 @@ printf '%s\n' 'Build complete experimental Suwayomi server and verify generated 
 (
 set -euo pipefail
 cd upstream
-./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' :server:shadowJar 2>&1 | tee ../evidence/server-build.log
+# Attach a read-only audit task to the actual resolved runtime configuration.
+cat > ../audit-runtime.init.gradle <<'GROOVY'
+gradle.projectsEvaluated {
+    def server = gradle.rootProject.project(':server')
+    server.tasks.register('nooirAuditRuntimeArtifacts') {
+        dependsOn(server.tasks.named('shadowJar'))
+        doLast {
+            def artifacts = server.configurations.getByName('runtimeClasspath').incoming.artifacts.artifacts
+            def rows = artifacts.collect { a ->
+                [component: a.id.componentIdentifier.displayName, artifact: a.id.displayName, file: a.file.absolutePath]
+            }.sort { a, b -> (a.component + a.artifact) <=> (b.component + b.artifact) }
+            def target = new File(System.getenv('NOOIR_AUDIT_RESOLUTION'))
+            target.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(rows)), 'UTF-8')
+        }
+    }
+}
+GROOVY
+export NOOIR_AUDIT_RESOLUTION="$(cd ../evidence && pwd -W)/resolved-runtime-private.json"
+./gradlew --no-daemon --console=plain --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' --init-script ../audit-runtime.init.gradle :server:shadowJar :server:nooirAuditRuntimeArtifacts 2>&1 | tee ../evidence/server-build.log
 cd ..
 python - <<'PY'
 import collections,hashlib,json,pathlib,shutil,zipfile
@@ -399,6 +417,11 @@ with zipfile.ZipFile(expected) as src,zipfile.ZipFile(server) as dst:
 print('PASS: every distinct physical member and generated class verified in separate normalized archive')
 PY
 )
+
+# Record exact byte attribution against the normalized JAR, before the runner
+# discards the resolved artifacts. Never retain private absolute cache paths.
+python "$NOOIR_SHADED_AUDIT_SCRIPT" evidence/resolved-runtime-private.json upstream/server/build/experimental-normalized.jar evidence/shaded-backend-review
+rm evidence/resolved-runtime-private.json
 
 printf '%s\n' 'Run isolated native migration, bounds, backup and rollback smoke on generated backend'
 (
