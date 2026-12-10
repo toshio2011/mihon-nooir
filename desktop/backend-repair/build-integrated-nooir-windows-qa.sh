@@ -317,7 +317,9 @@ cd upstream
 # Attach a read-only audit task to the actual resolved runtime configuration.
 cat > ../audit-runtime.init.gradle <<'GROOVY'
 gradle.projectsEvaluated {
-    def server = gradle.rootProject.project(':server')
+    // Init scripts also run in buildSrc and included builds.
+    def server = gradle.rootProject.findProject(':server')
+    if (server == null) return
     server.tasks.register('nooirAuditRuntimeArtifacts') {
         dependsOn(server.tasks.named('shadowJar'))
         doLast {
