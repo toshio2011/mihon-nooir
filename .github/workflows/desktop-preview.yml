@@ -50,6 +50,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build-jvm:
+    # The isolated verifier PR is exercised by the signed fixture workflow only.
+    # No binaries from this unapproved backend workstream may be packaged.
+    if: github.head_ref != 'feature/nooir-backend-apk-verifier-20261210'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

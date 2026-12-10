@@ -256,6 +256,47 @@ def main():
         assert not verify_reviewed_update(signed, hashlib.sha256(signed.read_bytes()).hexdigest(),
                                           signer, PKG, 2, "1.6.2")
         print("PASS: CI-only exact update snapshot binds SHA-256, verified signer, package and version; negative candidates rejected", flush=True)
+        # Exercise the JVM verifier candidate with the real APK parser and
+        # Android signature verification library, independently of the CLI oracle.
+        # This does not enable the pinned server's update mutation.
+        wrong2 = root / "wrong-signer-v2.apk"
+        v2only = root / "v2-only.apk"
+        # A v2-only APK must declare minSdk >= 24; otherwise apksig correctly
+        # requires v1 signing for supported API 23 devices.
+        manifest_v2only = root / "AndroidManifest-v2-only.xml"
+        manifest_v2only.write_text(manifest2.read_text(encoding="utf-8")
+                                   .replace('android:minSdkVersion="23"', 'android:minSdkVersion="24"'),
+                                   encoding="utf-8")
+        unsigned_v2only = root / "unsigned-v2-only.apk"
+        run(tools / "aapt2.exe", "link", "-o", unsigned_v2only, "--manifest", manifest_v2only, "-I", android, compiled)
+        with zipfile.ZipFile(unsigned_v2only, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(dex / "classes.dex", "classes.dex")
+        for output, key, v1, unsigned_input in ((wrong2, wrong_key, "true", unsigned2),
+                                                (v2only, keystore, "false", unsigned_v2only)):
+            run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", key, "--ks-key-alias", "fixture",
+                "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+                "--v1-signing-enabled", v1, "--v2-signing-enabled", "true", "--out", output, unsigned_input)
+        tampered2 = root / "tampered-v2.apk"
+        with zipfile.ZipFile(signed2) as src, zipfile.ZipFile(tampered2, "w") as dst:
+            for info in src.infolist():
+                payload = src.read(info.filename)
+                if info.filename == "classes.dex":
+                    payload = payload[:-1] + bytes([payload[-1] ^ 1])
+                dst.writestr(info, payload)
+        assert verified_signer(wrong2) == wrong_signer
+        assert verified_signer(v2only) == signer
+        assert verified_signer(tampered2) is None
+        verifier_sources = Path(__file__).resolve().parents[2] / "backend-repair" / "extension-security"
+        verifier_classes = root / "verifier-classes"
+        verifier_classes.mkdir()
+        verifier_cp = os.pathsep.join(map(str, (tools / "lib/apksigner.jar", server)))
+        run(java_home / "bin/javac.exe", "--release", "21", "-cp", verifier_cp,
+            "-d", verifier_classes, verifier_sources / "ReviewedApkUpdate.java",
+            verifier_sources / "ReviewedApkUpdateSmoke.java")
+        run(java, "-cp", str(verifier_classes) + os.pathsep + verifier_cp,
+            "dev.nooir.backend.security.ReviewedApkUpdateSmoke",
+            root / "private-verifier", PKG, signer, signed2, signed, unsigned2, wrong2, tampered2, v2only)
+
         # Negative fixtures never reach the server installer. This is an oracle
         # for future pre-execution enforcement, NOT backend enforcement itself.
 
