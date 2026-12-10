@@ -946,6 +946,7 @@ private fun Library(client: SuwayomiClient) {
     var manageCategories by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
     var policyCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
+    var deleteCategoryTarget by remember { mutableStateOf<SuwayomiCategory?>(null) }
     var categoryName by remember { mutableStateOf("") }
     var categoryBusy by remember { mutableStateOf(false) }
     var categoryMessage by remember { mutableStateOf("") }
@@ -1030,6 +1031,12 @@ private fun Library(client: SuwayomiClient) {
         policyCategory?.let{target->
             CategoryPolicyDialog(client,target){policyCategory=null;manageCategories=true;revision++}
         }
+        deleteCategoryTarget?.let{target->
+            DeleteEmptyCategoryDialog(client,target){deleted->
+                deleteCategoryTarget=null;manageCategories=true;revision++
+                if(deleted){editingCategory=null;categoryName="";categoryMessage="Empty category deleted."}
+            }
+        }
         if(manageCategories) AlertDialog(
             onDismissRequest={if(!categoryBusy)manageCategories=false},
             title={Text("Manage categories")},
@@ -1055,6 +1062,7 @@ private fun Library(client: SuwayomiClient) {
                         TextButton(enabled=!categoryBusy&&index<custom.lastIndex,onClick={move(category,index+2)}){Text("Down")}
                         TextButton(enabled=!categoryBusy,onClick={editingCategory=category;categoryName=category.name;categoryMessage=""}){Text("Rename")}
                         TextButton(enabled=!categoryBusy,onClick={manageCategories=false;policyCategory=category}){Text("Policy")}
+                        TextButton(enabled=!categoryBusy,onClick={manageCategories=false;deleteCategoryTarget=category}){Text("Delete")}
                     }
                 }
                 if(editingCategory!=null) TextButton(enabled=!categoryBusy,onClick={editingCategory=null;categoryName="";categoryMessage=""}){Text("Create new instead")}
@@ -1331,6 +1339,38 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun DeleteEmptyCategoryDialog(client:SuwayomiClient,category:SuwayomiCategory,close:(Boolean)->Unit) {
+    var count by remember(category.id){mutableStateOf<Int?>(null)}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var revision by remember{mutableStateOf(0)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,category.id,revision){
+        val result=request{client.categoryLinkCount(category.id)}
+        count=result.getOrNull()
+        message=if(result.isFailure)"Could not verify membership. Reload to retry." else ""
+    }
+    AlertDialog(onDismissRequest={if(!busy)close(false)},title={Text("Delete category · "+category.name)},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(when(val n=count){null->"Checking linked titles…";0->"No linked titles. Delete this empty category?";else->"$n linked titles. Move or unassign every title first."})
+            Text("Only the category and its metadata are removed. Close other category editors before continuing; the server cannot atomically check emptiness and delete.",style=MaterialTheme.typography.bodySmall)
+            if(message.isNotBlank())Text(message)
+            TextButton(enabled=!busy,onClick={count=null;revision++}){Text("Reload membership")}
+        }},
+        confirmButton={Button(enabled=!busy&&count==0,onClick={
+            busy=true
+            scope.launchProtected(operations){
+                try{withContext(Dispatchers.IO){client.deleteEmptyCategory(category)};close(true)}
+                catch(e:CancellationException){throw e}
+                catch(e:Exception){count=null;message="Deletion not confirmed. Close and reload categories before retrying."}
+                finally{busy=false}
+            }
+        }){Text("Delete empty category")}},
+        dismissButton={TextButton(enabled=!busy,onClick={close(false)}){Text("Cancel")}})
 }
 
 @Composable

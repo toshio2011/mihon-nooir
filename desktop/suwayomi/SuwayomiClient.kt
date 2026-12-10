@@ -294,6 +294,41 @@ class SuwayomiClient(
         return result
     }
 
+    /**
+     * Read all category links (not only in-library titles). Pinned MangaQuery
+     * joins CategoryMangaTable when categoryIds is supplied.
+     */
+    fun categoryLinkCount(id:Int):Int {
+        require(id>0)
+        val row=graphql("query NooirCategoryLinkCount { mangas(condition: { categoryIds: [$id] }, first: 1) { totalCount nodes { id } } }").obj("mangas")
+        val count=row.int("totalCount")
+        val nodes=row.list("nodes")
+        require(count>=0&&nodes.size==minOf(count,1))
+        return count
+    }
+
+    /**
+     * Empty custom categories only. Upstream deleteCategory is not conditional
+     * on emptiness: a concurrent external writer could still race the final check.
+     * Detect a nonempty mutation response and never retry an uncertain deletion.
+     */
+    fun deleteEmptyCategory(reviewed:SuwayomiCategory) {
+        require(reviewed.id>0) { "System category cannot be deleted" }
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        val before=categories()
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed) { "Category changed; review again" }
+        require(categoryLinkCount(reviewed.id)==0) { "Move all linked titles first" }
+        val result=graphql("mutation NooirDeleteEmptyCategory { deleteCategory(input: { categoryId: "+reviewed.id+" }) { category { id name order } mangas { id } } }").obj("deleteCategory")
+        val row=result.obj("category")
+        require(row.int("id")==reviewed.id&&row.str("name")==reviewed.name&&row.int("order")==reviewed.order)
+        require(result.list("mangas").isEmpty()) { "Concurrent membership change; reload and review" }
+        val after=categories()
+        require(after.none{it.id==reviewed.id})
+        require(after.filter{it.id>0}.map{it.id to it.name}==before.filter{it.id>0&&it.id!=reviewed.id}.map{it.id to it.name}) {
+            "Category deletion not confirmed; reload"
+        }
+    }
+
     /** Pinned position-based reorder. Review the entire non-system list and verify the result. */
     fun moveCategory(reviewed:List<SuwayomiCategory>,id:Int,position:Int):List<SuwayomiCategory> {
         val custom=reviewed.filter{it.id>0}

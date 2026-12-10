@@ -338,6 +338,18 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         check(runCatching{client.saveUpdatePreferences(originalSchedule,originalSchedule)}.isFailure)
         check(client.saveUpdatePreferences(changedSchedule,originalSchedule)==originalSchedule)
         println("PASS: real backend schedule and skip preferences roundtrip, invalid interval and stale review refusal")
+        val beforeDelete=client.categories()
+        val occupied=beforeDelete.single{it.id==firstCategory.id}
+        val empty=beforeDelete.single{it.id==secondCategory.id}
+        check(client.categoryLinkCount(occupied.id)==1&&client.categoryLinkCount(empty.id)==0)
+        check(runCatching{client.deleteEmptyCategory(occupied)}.isFailure)
+        check(runCatching{client.deleteEmptyCategory(empty.copy(name="Stale"))}.isFailure)
+        check(runCatching{client.deleteEmptyCategory(empty.copy(id=0))}.isFailure)
+        check(client.categories()==beforeDelete)
+        client.deleteEmptyCategory(empty)
+        check(client.categories().filter{it.id>0}.map{it.id}==listOf(firstCategory.id))
+        check(client.mangaInLibrary(card.id)&&client.mangaCategoryIds(card.id).filter{it>0}.toSet()==setOf(firstCategory.id))
+        println("PASS: real empty category deletion; occupied, stale and system category refused; manga preserved")
         val originalNote=client.mangaNote(card.id)
         check(originalNote==null)
         val fixtureNote="QA note: \"quoted\"\nSecond line"
