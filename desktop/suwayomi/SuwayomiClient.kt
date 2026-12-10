@@ -259,6 +259,28 @@ class SuwayomiClient(
         return changed
     }
 
+    /** Pinned position-based reorder. Review the entire non-system list and verify the result. */
+    fun moveCategory(reviewed:List<SuwayomiCategory>,id:Int,position:Int):List<SuwayomiCategory> {
+        val custom=reviewed.filter{it.id>0}
+        require(custom.size in 1..1000 && custom.map{it.id}.distinct().size==custom.size)
+        require(id>0 && position in 1..custom.size && custom.any{it.id==id})
+        require(categories().filter{it.id>0}==custom) { "Category order changed; review again" }
+        val expected=custom.toMutableList()
+        val from=expected.indexOfFirst{it.id==id}
+        if(from==position-1)return categories()
+        expected.add(position-1,expected.removeAt(from))
+        val rows=graphql("mutation NooirMoveCategory { updateCategoryOrder(input: { id: "+id+", position: "+position+" }) { categories { id name order } } }")
+            .obj("updateCategoryOrder").list("categories").map {
+                val row=it.asObject()
+                SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+            }.filter{it.id>0}.sortedWith(compareBy<SuwayomiCategory>{it.order}.thenBy{it.id})
+        val expectedRows=expected.mapIndexed{index,row->row.copy(order=index+1)}
+        require(rows==expectedRows) { "Category reorder not confirmed; reload" }
+        val actual=categories()
+        require(actual.filter{it.id>0}==expectedRows) { "Category reorder not confirmed; reload" }
+        return actual
+    }
+
     fun library(offset: Int = 0, limit: Int = 100, categoryId: Int? = null): SuwayomiLibraryPage {
         require(offset in 0..100_000 && limit in 1..200) { "Invalid library pagination" }
         require(categoryId == null || categoryId >= 0)

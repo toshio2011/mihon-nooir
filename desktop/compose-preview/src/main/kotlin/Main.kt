@@ -1030,10 +1030,25 @@ private fun Library(client: SuwayomiClient) {
             onDismissRequest={if(!categoryBusy)manageCategories=false},
             title={Text("Manage categories")},
             text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Create or rename categories without changing manga membership.")
-                categories.filter{it.id>0}.forEach { category ->
+                Text("Create, rename or reorder categories without changing manga membership.")
+                val custom=categories.filter{it.id>0}
+                fun move(category:SuwayomiCategory,position:Int) {
+                    val reviewed=categories.toList()
+                    categoryBusy=true;categoryMessage=""
+                    categoryScope.launchProtected(categoryOperations) {
+                        try {
+                            categories=withContext(Dispatchers.IO){client.moveCategory(reviewed,category.id,position)}
+                            editingCategory=null;categoryName="";categoryMessage="Category order saved."
+                        } catch(e:CancellationException){throw e}
+                        catch(e:Exception){categoryMessage="Category order not confirmed. Reload and review before retrying."}
+                        finally{categoryBusy=false;revision++}
+                    }
+                }
+                custom.forEachIndexed { index,category ->
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(category.name,modifier=Modifier.weight(1f))
+                        TextButton(enabled=!categoryBusy&&index>0,onClick={move(category,index)}){Text("Up")}
+                        TextButton(enabled=!categoryBusy&&index<custom.lastIndex,onClick={move(category,index+2)}){Text("Down")}
                         TextButton(enabled=!categoryBusy,onClick={editingCategory=category;categoryName=category.name;categoryMessage=""}){Text("Rename")}
                     }
                 }

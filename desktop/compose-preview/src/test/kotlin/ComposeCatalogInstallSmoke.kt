@@ -22,6 +22,7 @@ fun main() {
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
     val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
     val categoryWrites = AtomicInteger(0)
+    val categoryMoved = java.util.concurrent.atomic.AtomicBoolean(false)
     val updateRunning=AtomicBoolean(false)
     val updateWrites=AtomicInteger(0)
     val note=java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -69,10 +70,18 @@ fun main() {
                     categoryWrites.incrementAndGet()
                     """{"data":{"updateCategory":{"category":{"id":3,"name":"Favorites renamed","order":3}}}}"""
                 }
+                "NooirMoveCategory" in q -> {
+                    check("id: 3" in q && "position: 1" in q && categoryMoved.compareAndSet(false,true))
+                    categoryWrites.incrementAndGet()
+                    """{"data":{"updateCategoryOrder":{"categories":[{"id":0,"name":"Default","order":0},{"id":3,"name":"Favorites renamed","order":1},{"id":1,"name":"Reading","order":2},{"id":2,"name":"Finished","order":3}]}}}"""
+                }
                 "NooirCategories" in q -> {
+                    if(categoryMoved.get()) """{"data":{"categories":{"totalCount":3,"nodes":[{"id":3,"name":"Favorites renamed","order":1},{"id":1,"name":"Reading","order":2},{"id":2,"name":"Finished","order":3}]}}}"""
+                    else {
                     val extra=createdCategory.get()
                     val nodes=if(extra==null)"" else """,{"id":3,"name":"$extra","order":3}"""
                     """{"data":{"categories":{"totalCount":${if(extra==null)2 else 3},"nodes":[{"id":1,"name":"Reading","order":1},{"id":2,"name":"Finished","order":2}$nodes]}}}"""
+                    }
                 }
                 "NooirMangaCategoryIds" in q -> {
                     val ids = categoryIds.get()
@@ -178,6 +187,13 @@ fun main() {
         check(client.categories().map{it.name}==listOf("Reading","Finished","Favorites renamed"))
         check(client.mangaCategoryIds(1)==setOf(2))
         println("PASS: category creation and rename with readback and existing membership preserved")
+        val beforeMove=client.categories()
+        check(runCatching{client.moveCategory(beforeMove,0,1)}.isFailure)
+        check(runCatching{client.moveCategory(beforeMove.dropLast(1),1,2)}.isFailure)
+        check(client.moveCategory(beforeMove,3,1).map{it.id}==listOf(3,1,2))
+        check(runCatching{client.moveCategory(beforeMove,3,2)}.isFailure)
+        check(categoryWrites.get()==3&&client.mangaCategoryIds(1)==setOf(2))
+        println("PASS: verified category reorder, stale review and default-category refusal")
         check(!client.libraryUpdateStatus().running)
         check(runCatching{client.requestLibraryUpdate(999)}.isFailure)
         check(client.requestLibraryUpdate(2).running)
@@ -296,6 +312,15 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         val manga = client.manga(card.id)
         check(manga.chapters.size == 1 && manga.sourceName != null)
         check(client.setMangaInLibrary(card.id,true) && client.mangaInLibrary(card.id))
+        val firstCategory=client.createCategory("QA First")
+        val secondCategory=client.createCategory("QA Second")
+        val reviewedOrder=client.categories()
+        client.setMangaCategories(card.id,client.mangaCategoryIds(card.id).filter{it>0}.toSet(),setOf(firstCategory.id))
+        val moved=client.moveCategory(reviewedOrder,secondCategory.id,1)
+        check(moved.filter{it.id>0}.map{it.id}==listOf(secondCategory.id,firstCategory.id))
+        check(client.mangaCategoryIds(card.id).filter{it>0}.toSet()==setOf(firstCategory.id))
+        check(runCatching{client.moveCategory(reviewedOrder,secondCategory.id,2)}.isFailure)
+        println("PASS: actual backend category reorder preserves membership and rejects stale review")
         val originalNote=client.mangaNote(card.id)
         check(originalNote==null)
         val fixtureNote="QA note: \"quoted\"\nSecond line"
