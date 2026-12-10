@@ -34,5 +34,21 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect(package, base / "evidence", "a"*40, "b"*40)
 
+    def test_external_directory_link_not_followed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            package = base / "package"
+            package.mkdir()
+            external = base / "external"
+            external.mkdir()
+            (external / "private.txt").write_text("not part of package")
+            try:
+                (package / "linked").symlink_to(external, target_is_directory=True)
+            except OSError:
+                self.skipTest("Directory symlink creation is unavailable on this runner")
+            result = inspect(package, base / "evidence", "a"*40, "b"*40)
+            self.assertEqual(result["files"], [])
+            self.assertEqual(result["reviewItems"], [{"path": "linked", "reason": "symlink/junction not inventoried"}])
+
 if __name__ == "__main__":
     unittest.main()

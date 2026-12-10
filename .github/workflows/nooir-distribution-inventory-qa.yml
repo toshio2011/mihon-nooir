@@ -1,0 +1,25 @@
+name: Distribution inventory regression
+on:
+  push:
+    branches: ['audit/extension-compatibility-20261209']
+    paths:
+      - 'tools/distribution-audit/**'
+      - '.github/workflows/nooir-distribution-inventory-qa.yml'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test inventory bytes and link isolation
+        run: python tools/distribution-audit/test_inventory_package.py

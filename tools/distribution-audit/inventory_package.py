@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import stat
@@ -98,13 +99,24 @@ def inspect(root, out, app_commit, backend_commit):
                     members.append(row)
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
             errors.append({"path": name, "reason": type(exc).__name__ + ": " + str(exc)})
-    for file in sorted(root.rglob("*")):
+    def walk_regular_candidates():
+        # Prune directory links/junctions before recursion, including on Windows.
+        for directory, dirs, names in os.walk(root, topdown=True, followlinks=False):
+            parent = pathlib.Path(directory)
+            for name in sorted(dirs):
+                child = parent / name
+                if child.is_symlink() or (hasattr(child, "is_junction") and child.is_junction()):
+                    dirs.remove(name)
+                    errors.append({"path": child.relative_to(root).as_posix(), "reason": "symlink/junction not inventoried"})
+            dirs.sort()
+            for name in sorted(names):
+                yield parent / name
+
+    for file in walk_regular_candidates():
         rel = file.relative_to(root).as_posix()
         mode = file.lstat().st_mode
         if stat.S_ISLNK(mode) or (hasattr(file, "is_junction") and file.is_junction()):
             errors.append({"path": rel, "reason": "symlink/junction not inventoried"})
-            continue
-        if stat.S_ISDIR(mode):
             continue
         if not stat.S_ISREG(mode):
             errors.append({"path": rel, "reason": "non-regular file"})
