@@ -130,10 +130,11 @@ def main():
                 return dev.nooir.desktop.suwayomi.MiniJson.parse(res.body()) as Map<*,*>
             }
             val reviewQuery = "mutation { reviewExtensionUpdate(input:{pkgName:" + dev.nooir.desktop.suwayomi.MiniJson.quote(pkg) + "}) { " + fields + " } }"
-            fun review():Map<*,*> {
+            fun review():Map<String,String> {
                 val result=gql(reviewQuery)
                 check((result["errors"] as? List<*>).isNullOrEmpty()) { "Review failed: " + result }
-                return (result["data"] as Map<*,*>)["reviewExtensionUpdate"] as Map<*,*>
+                val values = (result["data"] as Map<*,*>)["reviewExtensionUpdate"] as Map<*,*>
+                return fields.split(" ").associateWith { values[it] as String }
             }
             fun execute(values:Map<*,*>):Map<*,*> {
                 val input=fields.split(" ").joinToString(",") { key ->
@@ -150,6 +151,10 @@ def main():
             }
             val target=java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_SIGNED2")))
             val bytes=java.nio.file.Files.readAllBytes(target)
+            val oldJar = java.nio.file.Files.walk(root).use { paths ->
+                paths.filter { it.fileName.toString() == "nooir-signed-v1.6.1.jar" }.findFirst().orElseThrow()
+            }
+            val oldJarHash=dev.nooir.desktop.suwayomi.SuwayomiProcessManager.sha256(oldJar.toFile())
             val approved=review()
             check(approved["installedVersionCode"]=="1" && approved["targetVersionCode"]=="2")
             check(approved["installedSignerSha256"]==System.getenv("NOOIR_FIXTURE_SIGNER") &&
@@ -171,6 +176,7 @@ def main():
             check(!rejected(accepted)) { "Reviewed update failed: " + accepted }
             val updated=requireNotNull(transport.exactCatalogExtension(pkg))
             check(updated.installed && updated.versionCode==2L && updated.versionName=="1.6.2" && updated.sources==beforeUpdate.sources)
+            check(java.nio.file.Files.isRegularFile(oldJar) && dev.nooir.desktop.suwayomi.SuwayomiProcessManager.sha256(oldJar.toFile())==oldJarHash)
             checkProvenance(2,requireNotNull(System.getenv("NOOIR_FIXTURE_APK2_SHA")))
             check(client.sources(0,100).sources.any { it.id==sourceId })
             check(client.mangaInLibrary(destination.id) && client.mangaNote(card.id)==fixtureNote)
