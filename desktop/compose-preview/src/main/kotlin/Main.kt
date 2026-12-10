@@ -1488,6 +1488,7 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
     var match by remember{mutableStateOf<SuwayomiTrackSearch?>(null)}
     var unlink by remember{mutableStateOf<SuwayomiTrack?>(null)}
     var editingTrack by remember{mutableStateOf<SuwayomiTrack?>(null)}
+    var accountTarget by remember{mutableStateOf<SuwayomiTracker?>(null)}
     var privateTrack by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var revision by remember{mutableStateOf(0)}
@@ -1508,6 +1509,11 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
             finally{services=null;records=null;busy=false;revision++}
         }
     }
+    val account=accountTarget
+    if(account!=null){
+        TrackerAccountDialog(client,account){accountTarget=null;services=null;records=null;revision++}
+        return
+    }
     val editTarget=editingTrack
     if(editTarget!=null) {
         TrackEditDialog(client,editTarget){editingTrack=null;services=null;records=null;revision++}
@@ -1521,7 +1527,10 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
             else {
                 list.forEach{service->
                     val record=linked.singleOrNull{it.trackerId==service.id}
-                    Text(service.name+" · "+if(service.loggedIn)"Connected" else "Not connected",style=MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(service.name+" · "+if(service.loggedIn)"Connected" else "Not connected",style=MaterialTheme.typography.titleSmall,modifier=Modifier.weight(1f))
+                        TextButton(enabled=!busy,onClick={accountTarget=service}){Text(if(service.loggedIn)"Disconnect" else "Connect")}
+                    }
                     if(record!=null){
                         Text(record.title+" · Chapter "+record.chapter+(if(record.totalChapters>0)" / "+record.totalChapters else ""))
                         Text("Score: "+record.displayScore)
@@ -1535,7 +1544,7 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
                     }
                 }
                 if(list.isEmpty())Text("No trackers reported by this backend.")
-                Text("Manage account login through the existing backend web interface. Nooir does not collect tracker passwords here.",style=MaterialTheme.typography.bodySmall)
+                Text("Credential-based services can connect here. OAuth services use the existing backend web interface; reload after connecting. Accounts are shared with this backend.",style=MaterialTheme.typography.bodySmall)
                 selected?.let{service->
                     Text("Search "+service.name)
                     OutlinedTextField(query,{query=it.take(200);results=null;match=null},enabled=!busy,singleLine=true,label={Text("Title")})
@@ -1575,6 +1584,55 @@ private fun MangaTrackingDialog(client:SuwayomiClient,mangaId:Int,title:String,c
             TextButton(enabled=!busy,onClick={revision++}){Text("Reload tracking")}
         }},
         confirmButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+}
+
+@Composable
+private fun TrackerAccountDialog(client:SuwayomiClient,service:SuwayomiTracker,close:()->Unit) {
+    var username by remember{mutableStateOf("")}
+    var password by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var uncertain by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    val operations=LocalOperations.current
+    val scope=rememberCoroutineScope()
+    fun dismiss(){username="";password="";close()}
+    AlertDialog(onDismissRequest={if(!busy)dismiss()},title={Text((if(service.loggedIn)"Disconnect " else "Connect ")+service.name)},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            when{
+                service.loggedIn->Text("Disconnect this account from the shared backend? This may affect every title using this tracker, including the web interface.")
+                service.oauthLogin->Text("Open this backend's tracking settings in your system browser, complete its existing OAuth login, then return and reload tracking. Nooir does not intercept OAuth callbacks or tokens.")
+                else->{
+                    OutlinedTextField(username,{username=it.take(320)},enabled=!busy&&!uncertain,singleLine=true,label={Text("Username or email")})
+                    OutlinedTextField(password,{password=it.take(4096)},enabled=!busy&&!uncertain,singleLine=true,label={Text("Password")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    Text("Credentials are sent only to the configured localhost backend for its tracker login. Nooir does not save them in its preferences. The backend manages account storage.")
+                }
+            }
+            if(message.isNotBlank())Text(message)
+        }},
+        confirmButton={Button(enabled=!busy&&!uncertain&&(service.loggedIn||service.oauthLogin||username.isNotBlank()&&password.isNotEmpty()),onClick={
+            if(service.oauthLogin&&!service.loggedIn){
+                try{
+                    val desktop=java.awt.Desktop.getDesktop()
+                    check(desktop.isSupported(java.awt.Desktop.Action.BROWSE))
+                    desktop.browse(client.trackerSettingsUrl())
+                    message="Complete the browser login, then close and reload tracking."
+                }catch(e:Exception){message="Browser could not be opened. Use your backend tracking settings."}
+            }else{
+                val user=username;val secret=password
+                username="";password="";busy=true
+                scope.launchProtected(operations){
+                    try{
+                        withContext(Dispatchers.IO){
+                            if(service.loggedIn)client.logoutTracker(service) else client.loginTrackerCredentials(service,user,secret)
+                        }
+                        dismiss()
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){uncertain=true;message="Account change not confirmed. Close and reload before retrying."}
+                    finally{busy=false}
+                }
+            }
+        }){Text(if(service.loggedIn)"Confirm disconnect" else if(service.oauthLogin)"Open tracking settings" else "Connect account")}},
+        dismissButton={TextButton(enabled=!busy,onClick={dismiss()}){Text("Close")}})
 }
 
 @Composable

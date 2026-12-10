@@ -32,6 +32,9 @@ fun main() {
     val categoryMoved = java.util.concurrent.atomic.AtomicBoolean(false)
     val trackLinked=AtomicBoolean(false)
     val trackerLoggedIn=AtomicBoolean(true)
+    val trackerOAuth=AtomicBoolean(false)
+    val trackerLoginWrites=AtomicInteger(0)
+    val trackerLogoutWrites=AtomicInteger(0)
     val trackRefreshed=AtomicBoolean(false)
     val trackEdited=AtomicBoolean(false)
     val updateRunning=AtomicBoolean(false)
@@ -51,7 +54,17 @@ fun main() {
         try {
             val q = exchange.requestBody.readNBytes(200001).toString(Charsets.UTF_8)
             val body = when {
-                "NooirTrackers" in q -> """{"data":{"trackers":{"totalCount":1,"nodes":[{"id":9,"name":"QA Tracker","isLoggedIn":${trackerLoggedIn.get()},"supportsPrivateTracking":true}]}}}"""
+                "NooirTrackers" in q -> """{"data":{"trackers":{"totalCount":1,"nodes":[{"id":9,"name":"QA Tracker","isLoggedIn":${trackerLoggedIn.get()},"supportsPrivateTracking":true,"authUrl":${if(trackerOAuth.get())"\"https://example.org/oauth\"" else "null"}}]}}}"""
+                "NooirLoginTracker" in q -> {
+                    check("\"variables\"" in q&&"\"username\":\"fixture-user\"" in q&&"\"password\":\"fixture-pass\"" in q&&trackerLoggedIn.compareAndSet(false,true))
+                    trackerLoginWrites.incrementAndGet()
+                    """{"data":{"loginTrackerCredentials":{"isLoggedIn":true,"tracker":{"id":9,"isLoggedIn":true}}}}"""
+                }
+                "NooirLogoutTracker" in q -> {
+                    check(trackerLoggedIn.compareAndSet(true,false))
+                    trackerLogoutWrites.incrementAndGet()
+                    """{"data":{"logoutTracker":{"isLoggedIn":false,"tracker":{"id":9,"isLoggedIn":false}}}}"""
+                }
                 "NooirTracks" in q -> """{"data":{"manga":{"id":1,"trackRecords":{"totalCount":${if(trackLinked.get())1 else 0},"nodes":[${if(trackLinked.get())trackNode() else ""}]}}}}"""
                 "NooirSearchTracker" in q -> """{"data":{"searchTracker":{"trackSearches":[{"trackerId":9,"remoteId":"123456789012","title":"Synthetic tracker manga","totalChapters":12}]}}}"""
                 "NooirBindTracker" in q -> {
@@ -241,8 +254,20 @@ fun main() {
         }
         println("PASS: fresh detail metadata and source URL validation")
         check(client.setMangaInLibrary(1,true))
-        val tracker=client.trackers().single()
-        check(tracker.loggedIn&&tracker.supportsPrivate&&client.tracks(1).isEmpty())
+        val connected=client.trackers().single()
+        val disconnected=client.logoutTracker(connected)
+        check(!disconnected.loggedIn&&trackerLogoutWrites.get()==1)
+        check(runCatching{client.logoutTracker(connected)}.isFailure)
+        trackerOAuth.set(true)
+        val oauth=client.trackers().single()
+        check(oauth.oauthLogin&&!oauth.loggedIn)
+        check(runCatching{client.loginTrackerCredentials(oauth,"fixture-user","fixture-pass")}.isFailure)
+        check(client.trackerSettingsUrl().path=="/settings/tracking")
+        trackerOAuth.set(false)
+        val tracker=client.loginTrackerCredentials(disconnected,"fixture-user","fixture-pass")
+        check(trackerLoginWrites.get()==1&&tracker.loggedIn&&tracker.supportsPrivate&&client.tracks(1).isEmpty())
+        check(runCatching{client.loginTrackerCredentials(disconnected,"fixture-user","fixture-pass")}.isFailure)
+        println("PASS: tracker credential variables, reviewed logout, OAuth handoff and stale account refusal")
         val match=client.searchTracker(tracker,"Synthetic").single()
         trackerLoggedIn.set(false)
         check(runCatching{client.bindTracker(1,tracker,match,true)}.isFailure)

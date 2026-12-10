@@ -104,7 +104,7 @@ fun planMangaCopy(original:SuwayomiMigrationSnapshot,destination:SuwayomiMigrati
     }
     return SuwayomiMigrationPlan(original,destination,read,bookmarks,unmatched,original.categories+destination.categories)
 }
-data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean)
+data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean,val oauthLogin:Boolean=false)
 data class SuwayomiTrack(val id:Int,val mangaId:Int,val trackerId:Int,val remoteId:Long,val title:String,
     val chapter:Double,val totalChapters:Int,val privateTrack:Boolean,val status:Int,val displayScore:String)
 data class SuwayomiTrackStatus(val value:Int,val name:String)
@@ -193,7 +193,7 @@ class SuwayomiClient(
         base = "${uri.scheme}://${uri.rawAuthority}"
     }
 
-    private fun request(path: String, query: String? = null): HttpRequest.Builder {
+    private fun request(path: String, query: String? = null, variablesJson: String? = null): HttpRequest.Builder {
         require(path.startsWith("/api/") && !path.contains("..")) { "Invalid API path" }
         val builder = HttpRequest.newBuilder(URI.create(base + path))
             .timeout(Duration.ofSeconds(if (query == null) 120 else 30))
@@ -201,11 +201,11 @@ class SuwayomiClient(
         if (!authorization.isNullOrBlank()) builder.header("Authorization", authorization)
         return if (query == null) builder.GET()
         else builder.header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":" + MiniJson.quote(query) + "}"))
+            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":" + MiniJson.quote(query) + (variablesJson?.let{",\"variables\":"+it}.orEmpty()) + "}"))
     }
 
-    private fun graphql(query: String): Map<String, Any?> {
-        val response = http.send(request("/api/graphql", query).build(), HttpResponse.BodyHandlers.ofInputStream())
+    private fun graphql(query: String, variablesJson:String?=null, sensitive:Boolean=false): Map<String, Any?> {
+        val response = http.send(request("/api/graphql", query, variablesJson).build(), HttpResponse.BodyHandlers.ofInputStream())
         val body = response.body().use {
             require(response.statusCode() == 200) { "Suwayomi GraphQL returned HTTP ${response.statusCode()}" }
             it.readNBytes(4_000_001)
@@ -214,7 +214,7 @@ class SuwayomiClient(
         val root = MiniJson.parse(body.toString(Charsets.UTF_8)).asObject()
         val errors = root["errors"] as? List<*>
         require(errors.isNullOrEmpty()) {
-            val messages = errors.orEmpty().take(3).joinToString("; ") {
+            val messages = if(sensitive) "Account request failed" else errors.orEmpty().take(3).joinToString("; ") {
                 (it as? Map<*, *>)?.get("message")?.toString()?.take(250) ?: "GraphQL error"
             }
             "Suwayomi GraphQL error: $messages"
@@ -255,7 +255,7 @@ class SuwayomiClient(
     }
 
     // Pinned TrackQuery/TrackMutation: credentials stay with the backend.
-    // No automatic account login, remote deletion or progress submission.
+    // No automatic account login, remote deletion or progress submission. OAuth is handled by the backend web interface.
     private val trackFields="id mangaId trackerId remoteId title lastChapterRead totalChapters private status displayScore"
     private fun parseTrack(row:Map<String,Any?>):SuwayomiTrack =
         SuwayomiTrack(row.int("id"),row.int("mangaId"),row.int("trackerId"),row.long("remoteId"),row.str("title"),
@@ -265,15 +265,42 @@ class SuwayomiClient(
                 it.chapter.isFinite()&&it.chapter>=0&&it.totalChapters>=0)
         }
     fun trackers():List<SuwayomiTracker> {
-        val root=graphql("query NooirTrackers { trackers(first: 100) { totalCount nodes { id name isLoggedIn supportsPrivateTracking } } }").obj("trackers")
+        val root=graphql("query NooirTrackers { trackers(first: 100) { totalCount nodes { id name isLoggedIn supportsPrivateTracking authUrl } } }").obj("trackers")
         val rows=root.list("nodes")
         require(rows.size==root.int("totalCount")&&rows.size<=100)
         return rows.map{
             val row=it.asObject()
             SuwayomiTracker(row.int("id"),row.str("name"),row["isLoggedIn"] as? Boolean?:error("Missing tracker login state"),
-                row["supportsPrivateTracking"] as? Boolean?:error("Missing tracker capability"))
+                row["supportsPrivateTracking"] as? Boolean?:error("Missing tracker capability"), !((row["authUrl"] as? String).isNullOrBlank()))
                 .also{require(it.id>0&&it.name.length in 1..200)}
         }.also{require(it.map{r->r.id}.distinct().size==it.size)}
+    }
+    /** Local backend only; do not construct provider redirects or accept callback secrets here. */
+    fun trackerSettingsUrl():URI=URI.create(base+"/settings/tracking")
+
+    /** Credential flow uses the pinned mutation and GraphQL variables, not literal
+     * secrets in the query. Do not persist or surface provider error bodies. */
+    fun loginTrackerCredentials(reviewed:SuwayomiTracker,username:String,password:String):SuwayomiTracker {
+        require(reviewed.id>0&&!reviewed.loggedIn&&!reviewed.oauthLogin)
+        require(username.isNotBlank()&&username.length<=320&&username.none{it.isISOControl()})
+        require(password.isNotEmpty()&&password.length<=4096&&password.none{it=='\u0000'})
+        require(trackers().singleOrNull{it.id==reviewed.id}==reviewed) { "Account state changed; reload" }
+        val variables="{\"input\":{\"trackerId\":"+reviewed.id+",\"username\":"+MiniJson.quote(username)+",\"password\":"+MiniJson.quote(password)+"}}"
+        val result=try{
+            graphql("mutation NooirLoginTracker(\$input: LoginTrackerCredentialsInput!) { loginTrackerCredentials(input: \$input) { isLoggedIn tracker { id isLoggedIn } } }",variables,sensitive=true).obj("loginTrackerCredentials")
+        }catch(e:InterruptedException){Thread.currentThread().interrupt();throw e}
+        catch(e:Exception){throw IllegalStateException("Tracker login not confirmed")}
+        val row=result.obj("tracker")
+        require(row.int("id")==reviewed.id&&row["isLoggedIn"]==true&&result["isLoggedIn"]==true) { "Tracker login not confirmed" }
+        return trackers().single{it.id==reviewed.id}.also{require(it.loggedIn&&it.name==reviewed.name)}
+    }
+    fun logoutTracker(reviewed:SuwayomiTracker):SuwayomiTracker {
+        require(reviewed.id>0&&reviewed.loggedIn)
+        require(trackers().singleOrNull{it.id==reviewed.id}==reviewed) { "Account state changed; reload" }
+        val result=graphql("mutation NooirLogoutTracker { logoutTracker(input: { trackerId: "+reviewed.id+" }) { isLoggedIn tracker { id isLoggedIn } } }",sensitive=true).obj("logoutTracker")
+        val row=result.obj("tracker")
+        require(row.int("id")==reviewed.id&&row["isLoggedIn"]==false&&result["isLoggedIn"]==false) { "Tracker logout not confirmed" }
+        return trackers().single{it.id==reviewed.id}.also{require(!it.loggedIn&&it.name==reviewed.name)}
     }
     fun tracks(mangaId:Int):List<SuwayomiTrack> {
         require(mangaId>0)
