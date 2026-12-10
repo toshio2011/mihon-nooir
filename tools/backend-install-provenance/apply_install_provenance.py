@@ -47,15 +47,19 @@ def main():
     s = replace_once(s, '        logger.debug { "Installing $pkgName" }',
         '        check(!isUpdate) { "Reviewed extension update execution is not available" }\n'
         '        logger.debug { "Installing $pkgName" }')
-    s = replace_once(s, """                    val manifest = extractAndParseAndroidManifest(jar)
+    s = replace_once(s, """                    val jar = fetchExtensionFile(jarUrl)
+                    val manifest = extractAndParseAndroidManifest(jar)
                     ExtensionPackage.Jar(jar, manifest)
-""", """                    val manifest = extractAndParseAndroidManifest(jar)
+""", """                    val jar = fetchExtensionFile(jarUrl)
+                    val manifest = extractAndParseAndroidManifest(jar)
                     check(manifest.packageName == pkgName) { "Catalog package mismatch" }
                     ExtensionPackage.Jar(jar, manifest)
 """)
-    s = replace_once(s, """                    val packageInfo = getPackageInfo(apk)
+    s = replace_once(s, """                    val apk = fetchExtensionFile(apkUrl)
+                    val packageInfo = getPackageInfo(apk)
                     ExtensionPackage.Apk(apk, packageInfo)
-""", """                    val packageInfo = getPackageInfo(apk)
+""", """                    val apk = fetchExtensionFile(apkUrl)
+                    val packageInfo = getPackageInfo(apk)
                     check(packageInfo.packageName == pkgName) { "Catalog package mismatch" }
                     ExtensionPackage.Apk(apk, packageInfo)
 """)
@@ -83,6 +87,8 @@ def main():
             val parsed = getPackageInfo(snapshot)
             check(identity.packageName() == fetched.metadata.packageName &&
                 identity.packageName() == parsed.packageName &&
+                identity.versionCode() == fetched.metadata.versionCode.toLong() &&
+                identity.versionName() == fetched.metadata.versionName &&
                 identity.versionCode() == parsed.versionCode.toLong() &&
                 identity.versionName() == parsed.versionName) { "APK identity changed before installation" }
             return installPreparedPackage(ExtensionPackage.Apk(snapshot, parsed), identity)
