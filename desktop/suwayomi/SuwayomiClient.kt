@@ -64,7 +64,62 @@ data class SuwayomiMangaCard(
     val unreadCount: Int? = null,
 )
 
+data class SuwayomiMigrationSnapshot(val id:Int,val title:String,val source:String?,val inLibrary:Boolean,
+    val categories:Set<Int>,val chapters:List<SuwayomiChapter>)
+data class SuwayomiMigrationNotes(val original:String?,val destination:String?) {
+    // Do not overwrite any existing nonempty note, even if the source differs.
+    val canCopy:Boolean get()=!original.isNullOrEmpty()&&destination.isNullOrEmpty()
+    val conflict:Boolean get()=!original.isNullOrEmpty()&&!destination.isNullOrEmpty()&&original!=destination
+}
+data class SuwayomiMigrationTracks(val original:List<SuwayomiTrack>,val destination:List<SuwayomiTrack>) {
+    val missing:List<SuwayomiTrack> get()=original.filter{from->destination.none{it.trackerId==from.trackerId}}
+    val conflicts:List<SuwayomiTrack> get()=original.filter{from->destination.any{it.trackerId==from.trackerId&&it.remoteId!=from.remoteId}}
+}
+data class SuwayomiMigrationPlan(val original:SuwayomiMigrationSnapshot,val destination:SuwayomiMigrationSnapshot,
+    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>,val notes:SuwayomiMigrationNotes?=null,
+    val tracking:SuwayomiMigrationTracks?=null)
+data class SuwayomiMigrationSwitch(val review:SuwayomiMigrationPlan,val blockers:List<String>)
+/** Conservative copy mode: match only unique positive chapter numbers on both sides.
+ * No source cleanup, no page offsets across different editions, no false flag writes.
+ */
+fun planMangaCopy(original:SuwayomiMigrationSnapshot,destination:SuwayomiMigrationSnapshot):SuwayomiMigrationPlan {
+    require(original.id>0&&destination.id>0&&original.id!=destination.id&&original.inLibrary)
+    require(original.chapters.isNotEmpty()&&destination.chapters.isNotEmpty())
+    require(listOf(original,destination).all{snapshot->
+        snapshot.chapters.size<=50_000&&snapshot.chapters.all{it.id>0&&it.read!=null&&it.bookmarked!=null}&&
+            snapshot.chapters.map{it.id}.distinct().size==snapshot.chapters.size&&snapshot.categories.all{it>0}
+    })
+    require(original.chapters.map{it.id}.toSet().intersect(destination.chapters.map{it.id}.toSet()).isEmpty())
+    val from=original.chapters.filter{it.chapterNumber.isFinite()&&it.chapterNumber>0}.groupBy{it.chapterNumber}
+    val to=destination.chapters.filter{it.chapterNumber.isFinite()&&it.chapterNumber>0}.groupBy{it.chapterNumber}
+    val read=mutableListOf<Int>();val bookmarks=mutableListOf<Int>()
+    var unmatched=0
+    original.chapters.filter{it.read==true||it.bookmarked==true}.forEach{ch->
+        val target=to[ch.chapterNumber]?.singleOrNull()
+        if(from[ch.chapterNumber]?.size!=1||target==null){unmatched++}
+        else{
+            if(ch.read==true&&target.read!=true)read+=target.id
+            if(ch.bookmarked==true&&target.bookmarked!=true)bookmarks+=target.id
+        }
+    }
+    return SuwayomiMigrationPlan(original,destination,read,bookmarks,unmatched,original.categories+destination.categories)
+}
+data class SuwayomiTracker(val id:Int,val name:String,val loggedIn:Boolean,val supportsPrivate:Boolean,val oauthLogin:Boolean=false)
+data class SuwayomiTrack(val id:Int,val mangaId:Int,val trackerId:Int,val remoteId:Long,val title:String,
+    val chapter:Double,val totalChapters:Int,val privateTrack:Boolean,val status:Int,val displayScore:String)
+data class SuwayomiTrackStatus(val value:Int,val name:String)
+data class SuwayomiTrackOptions(val statuses:List<SuwayomiTrackStatus>,val scores:List<String>)
+data class SuwayomiTrackSearch(val trackerId:Int,val remoteId:Long,val title:String,val totalChapters:Int)
 data class SuwayomiCategory(val id: Int, val name: String, val order: Int)
+enum class CategoryInclusion { UNSET, INCLUDE, EXCLUDE }
+data class SuwayomiCategoryPolicy(val category:SuwayomiCategory,val defaultForNew:Boolean,
+    val update:CategoryInclusion,val download:CategoryInclusion)
+data class SuwayomiUpdatePreferences(val intervalHours:Double,val skipUnread:Boolean,
+    val skipNotStarted:Boolean,val skipCompleted:Boolean,val refreshMetadata:Boolean) {
+    companion object {
+        fun validInterval(value:Double)=value.isFinite()&&(value==0.0||value>=6.0&&value<=8760.0)
+    }
+}
 
 data class SuwayomiLibraryPage(
     val mangas: List<SuwayomiMangaCard>,
@@ -138,7 +193,7 @@ class SuwayomiClient(
         base = "${uri.scheme}://${uri.rawAuthority}"
     }
 
-    private fun request(path: String, query: String? = null): HttpRequest.Builder {
+    private fun request(path: String, query: String? = null, variablesJson: String? = null): HttpRequest.Builder {
         require(path.startsWith("/api/") && !path.contains("..")) { "Invalid API path" }
         val builder = HttpRequest.newBuilder(URI.create(base + path))
             .timeout(Duration.ofSeconds(if (query == null) 120 else 30))
@@ -146,11 +201,11 @@ class SuwayomiClient(
         if (!authorization.isNullOrBlank()) builder.header("Authorization", authorization)
         return if (query == null) builder.GET()
         else builder.header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":" + MiniJson.quote(query) + "}"))
+            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":" + MiniJson.quote(query) + (variablesJson?.let{",\"variables\":"+it}.orEmpty()) + "}"))
     }
 
-    private fun graphql(query: String): Map<String, Any?> {
-        val response = http.send(request("/api/graphql", query).build(), HttpResponse.BodyHandlers.ofInputStream())
+    private fun graphql(query: String, variablesJson:String?=null, sensitive:Boolean=false): Map<String, Any?> {
+        val response = http.send(request("/api/graphql", query, variablesJson).build(), HttpResponse.BodyHandlers.ofInputStream())
         val body = response.body().use {
             require(response.statusCode() == 200) { "Suwayomi GraphQL returned HTTP ${response.statusCode()}" }
             it.readNBytes(4_000_001)
@@ -159,7 +214,7 @@ class SuwayomiClient(
         val root = MiniJson.parse(body.toString(Charsets.UTF_8)).asObject()
         val errors = root["errors"] as? List<*>
         require(errors.isNullOrEmpty()) {
-            val messages = errors.orEmpty().take(3).joinToString("; ") {
+            val messages = if(sensitive) "Account request failed" else errors.orEmpty().take(3).joinToString("; ") {
                 (it as? Map<*, *>)?.get("message")?.toString()?.take(250) ?: "GraphQL error"
             }
             "Suwayomi GraphQL error: $messages"
@@ -197,6 +252,230 @@ class SuwayomiClient(
         }
         require(sources.size <= limit) { "Source page exceeds requested limit" }
         return SuwayomiSourcePage(sources, total, offset, limit)
+    }
+
+    // Pinned TrackQuery/TrackMutation: credentials stay with the backend.
+    // No automatic account login, remote deletion or progress submission. OAuth is handled by the backend web interface.
+    private val trackFields="id mangaId trackerId remoteId title lastChapterRead totalChapters private status displayScore"
+    private fun parseTrack(row:Map<String,Any?>):SuwayomiTrack =
+        SuwayomiTrack(row.int("id"),row.int("mangaId"),row.int("trackerId"),row.long("remoteId"),row.str("title"),
+            (row["lastChapterRead"] as? Number)?.toDouble()?:error("Missing tracker progress"),
+            row.int("totalChapters"),row["private"] as? Boolean?:error("Missing tracker privacy"),row.int("status"),row.str("displayScore")).also{
+            require(it.id>0&&it.mangaId>0&&it.trackerId>0&&it.remoteId>0&&it.title.length in 1..1000&&
+                it.chapter.isFinite()&&it.chapter>=0&&it.totalChapters>=0)
+        }
+    fun trackers():List<SuwayomiTracker> {
+        val root=graphql("query NooirTrackers { trackers(first: 100) { totalCount nodes { id name isLoggedIn supportsPrivateTracking authUrl } } }").obj("trackers")
+        val rows=root.list("nodes")
+        require(rows.size==root.int("totalCount")&&rows.size<=100)
+        return rows.map{
+            val row=it.asObject()
+            SuwayomiTracker(row.int("id"),row.str("name"),row["isLoggedIn"] as? Boolean?:error("Missing tracker login state"),
+                row["supportsPrivateTracking"] as? Boolean?:error("Missing tracker capability"), !((row["authUrl"] as? String).isNullOrBlank()))
+                .also{require(it.id>0&&it.name.length in 1..200)}
+        }.also{require(it.map{r->r.id}.distinct().size==it.size)}
+    }
+    /** Local backend only; do not construct provider redirects or accept callback secrets here. */
+    fun trackerSettingsUrl():URI=URI.create(base+"/settings/tracking")
+
+    /** Credential flow uses the pinned mutation and GraphQL variables, not literal
+     * secrets in the query. Do not persist or surface provider error bodies. */
+    fun loginTrackerCredentials(reviewed:SuwayomiTracker,username:String,password:String):SuwayomiTracker {
+        require(reviewed.id>0&&!reviewed.loggedIn&&!reviewed.oauthLogin)
+        require(username.isNotBlank()&&username.length<=320&&username.none{it.isISOControl()})
+        require(password.isNotEmpty()&&password.length<=4096&&password.none{it=='\u0000'})
+        require(trackers().singleOrNull{it.id==reviewed.id}==reviewed) { "Account state changed; reload" }
+        val variables="{\"input\":{\"trackerId\":"+reviewed.id+",\"username\":"+MiniJson.quote(username)+",\"password\":"+MiniJson.quote(password)+"}}"
+        val result=try{
+            graphql("mutation NooirLoginTracker(\$input: LoginTrackerCredentialsInput!) { loginTrackerCredentials(input: \$input) { isLoggedIn tracker { id isLoggedIn } } }",variables,sensitive=true).obj("loginTrackerCredentials")
+        }catch(e:InterruptedException){Thread.currentThread().interrupt();throw e}
+        catch(e:Exception){throw IllegalStateException("Tracker login not confirmed")}
+        val row=result.obj("tracker")
+        require(row.int("id")==reviewed.id&&row["isLoggedIn"]==true&&result["isLoggedIn"]==true) { "Tracker login not confirmed" }
+        return trackers().single{it.id==reviewed.id}.also{require(it.loggedIn&&it.name==reviewed.name)}
+    }
+    fun logoutTracker(reviewed:SuwayomiTracker):SuwayomiTracker {
+        require(reviewed.id>0&&reviewed.loggedIn)
+        require(trackers().singleOrNull{it.id==reviewed.id}==reviewed) { "Account state changed; reload" }
+        val result=graphql("mutation NooirLogoutTracker { logoutTracker(input: { trackerId: "+reviewed.id+" }) { isLoggedIn tracker { id isLoggedIn } } }",sensitive=true).obj("logoutTracker")
+        val row=result.obj("tracker")
+        require(row.int("id")==reviewed.id&&row["isLoggedIn"]==false&&result["isLoggedIn"]==false) { "Tracker logout not confirmed" }
+        return trackers().single{it.id==reviewed.id}.also{require(!it.loggedIn&&it.name==reviewed.name)}
+    }
+    fun tracks(mangaId:Int):List<SuwayomiTrack> {
+        require(mangaId>0)
+        val root=graphql("query NooirTracks { manga(id: $mangaId) { id trackRecords { totalCount nodes { "+trackFields+" } } } }").obj("manga")
+        require(root.int("id")==mangaId)
+        val list=root.obj("trackRecords")
+        val rows=list.list("nodes")
+        require(rows.size==list.int("totalCount")&&rows.size<=100)
+        return rows.map{parseTrack(it.asObject())}.also{
+            require(it.all{r->r.mangaId==mangaId}&&it.map{r->r.id}.distinct().size==it.size&&it.map{r->r.trackerId}.distinct().size==it.size)
+        }
+    }
+    fun searchTracker(reviewed:SuwayomiTracker,query:String):List<SuwayomiTrackSearch> {
+        require(query==query.trim()&&query.length in 1..200&&query.none{it.isISOControl()})
+        require(reviewed.loggedIn&&trackers().singleOrNull{it.id==reviewed.id}==reviewed)
+        val rows=graphql("query NooirSearchTracker { searchTracker(input: { trackerId: "+reviewed.id+", query: "+MiniJson.quote(query)+" }) { trackSearches { trackerId remoteId title totalChapters } } }").obj("searchTracker").list("trackSearches")
+        require(rows.size<=500)
+        return rows.map{
+            val r=it.asObject()
+            SuwayomiTrackSearch(r.int("trackerId"),r.long("remoteId"),r.str("title"),r.int("totalChapters")).also{
+                require(it.trackerId==reviewed.id&&it.remoteId>0&&it.title.length in 1..1000&&it.totalChapters>=0)
+            }
+        }.also{require(it.map{r->r.remoteId}.distinct().size==it.size)}
+    }
+    fun bindTracker(mangaId:Int,reviewed:SuwayomiTracker,match:SuwayomiTrackSearch,privateTrack:Boolean):SuwayomiTrack {
+        require(mangaId>0&&reviewed.loggedIn&&match.trackerId==reviewed.id&&match.remoteId>0)
+        require(!privateTrack||reviewed.supportsPrivate)
+        require(mangaInLibrary(mangaId)&&trackers().singleOrNull{it.id==reviewed.id}==reviewed)
+        require(tracks(mangaId).none{it.trackerId==reviewed.id}) { "Tracker already linked; review again" }
+        val result=parseTrack(graphql("mutation NooirBindTracker { bindTrack(input: { mangaId: "+mangaId+", trackerId: "+reviewed.id+", remoteId: "+match.remoteId+", private: "+privateTrack+" }) { trackRecord { "+trackFields+" } } }").obj("bindTrack").obj("trackRecord"))
+        require(result.mangaId==mangaId&&result.trackerId==reviewed.id&&result.remoteId==match.remoteId&&result.privateTrack==privateTrack)
+        require(tracks(mangaId).singleOrNull{it.id==result.id}==result) { "Tracker link not confirmed; reload" }
+        return result
+    }
+    fun refreshTracker(reviewed:SuwayomiTrack):SuwayomiTrack {
+        require(trackers().any{it.id==reviewed.trackerId&&it.loggedIn})
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==reviewed.id}==reviewed)
+        val result=parseTrack(graphql("mutation NooirRefreshTracker { fetchTrack(input: { recordId: "+reviewed.id+" }) { trackRecord { "+trackFields+" } } }").obj("fetchTrack").obj("trackRecord"))
+        require(result.id==reviewed.id&&result.mangaId==reviewed.mangaId&&result.trackerId==reviewed.trackerId&&result.remoteId==reviewed.remoteId)
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==result.id}==result)
+        return result
+    }
+    fun trackerOptions(id:Int):SuwayomiTrackOptions {
+        require(id>0)
+        val row=graphql("query NooirTrackerOptions { tracker(id: $id) { id isLoggedIn statuses { value name } scores } }").obj("tracker")
+        require(row.int("id")==id&&row["isLoggedIn"]==true)
+        val statuses=row.list("statuses").map {
+            val status=it.asObject()
+            SuwayomiTrackStatus(status.int("value"),status.str("name")).also{require(it.name.length in 1..200)}
+        }
+        val scores=row.list("scores").map{(it as? String?:error("Invalid score option")).also{score->require(score.length<=100&&!score.any{ch->ch.isISOControl()})}}
+        require(statuses.size<=100&&statuses.map{it.value}.distinct().size==statuses.size&&scores.size<=1000&&scores.distinct().size==scores.size)
+        return SuwayomiTrackOptions(statuses,scores)
+    }
+    /** Send only one explicitly reviewed field. Upstream may also adjust chapter/status/date. */
+    fun editTrack(reviewed:SuwayomiTrack,status:Int?=null,chapter:Double?=null,score:String?=null,privacy:Boolean?=null):SuwayomiTrack {
+        require(listOf(status,chapter,score,privacy).count{it!=null}==1)
+        val service=trackers().single{it.id==reviewed.trackerId}
+        require(service.loggedIn&&mangaInLibrary(reviewed.mangaId))
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==reviewed.id}==reviewed) { "Track changed; review again" }
+        val options=trackerOptions(service.id)
+        if(status!=null)require(options.statuses.any{it.value==status})
+        if(chapter!=null)require(chapter.isFinite()&&chapter>=0&&(reviewed.totalChapters==0||chapter<=reviewed.totalChapters))
+        if(score!=null)require(score in options.scores)
+        if(privacy!=null)require(service.supportsPrivate)
+        val patch=when {
+            status!=null->"status: $status"
+            chapter!=null->"lastChapterRead: $chapter"
+            score!=null->"scoreString: "+MiniJson.quote(score)
+            else->"private: $privacy"
+        }
+        val result=parseTrack(graphql("mutation NooirEditTrack { updateTrack(input: { recordId: "+reviewed.id+", "+patch+" }) { trackRecord { "+trackFields+" } } }").obj("updateTrack").obj("trackRecord"))
+        require(result.id==reviewed.id&&result.mangaId==reviewed.mangaId&&result.trackerId==reviewed.trackerId&&result.remoteId==reviewed.remoteId)
+        require((status==null||result.status==status)&&(chapter==null||result.chapter==chapter)&&(score==null||result.displayScore==score)&&(privacy==null||result.privateTrack==privacy))
+        require(tracks(reviewed.mangaId).singleOrNull{it.id==result.id}==result) { "Tracker edit not confirmed; reload" }
+        return result
+    }
+    fun unlinkTracker(reviewed:SuwayomiTrack) {
+        val before=tracks(reviewed.mangaId)
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed)
+        val result=graphql("mutation NooirUnlinkTracker { unbindTrack(input: { recordId: "+reviewed.id+", deleteRemoteTrack: false }) { trackRecord { id } } }").obj("unbindTrack")
+        require(result.containsKey("trackRecord")&&result["trackRecord"]==null)
+        require(tracks(reviewed.mangaId)==before.filter{it.id!=reviewed.id}) { "Tracker unlink not confirmed; reload" }
+    }
+
+    private fun migrationSnapshot(id:Int):SuwayomiMigrationSnapshot {
+        val details=manga(id)
+        return SuwayomiMigrationSnapshot(id,details.title,details.sourceName,mangaInLibrary(id),
+            mangaCategoryIds(id).filter{it>0}.toSet(),details.chapters.sortedBy{it.id})
+    }
+    fun previewMangaCopy(originalId:Int,destinationId:Int,copyNotes:Boolean=false,copyTracking:Boolean=false):SuwayomiMigrationPlan {
+        require(originalId!=destinationId)
+        val plan=planMangaCopy(migrationSnapshot(originalId),migrationSnapshot(destinationId))
+        // Existing note reader refuses unknown/chunked formats rather than
+        // treating unsupported metadata as an empty note.
+        return plan.copy(
+            notes=if(copyNotes)SuwayomiMigrationNotes(mangaNote(originalId),mangaNote(destinationId)) else null,
+            tracking=if(copyTracking)SuwayomiMigrationTracks(tracks(originalId).sortedBy{it.id},tracks(destinationId).sortedBy{it.id}) else null)
+    }
+    /** Pinned Track.bindTrackRecord copies a local record, but can replace a
+     * destination record for the same tracker. Refuse replacement and recheck
+     * both lists before every write. External writers can still race upstream. */
+    fun copyMissingTrack(original:SuwayomiTrack,destinationId:Int):SuwayomiTrack {
+        require(destinationId>0&&destinationId!=original.mangaId&&mangaInLibrary(destinationId)&&mangaInLibrary(original.mangaId))
+        require(tracks(original.mangaId).singleOrNull{it.id==original.id}==original)
+        val before=tracks(destinationId)
+        require(before.none{it.trackerId==original.trackerId}) { "Destination tracker already linked; no replacement" }
+        val result=parseTrack(graphql("mutation NooirCopyTrack { bindTrackRecord(input: { mangaId: "+destinationId+", trackRecordId: "+original.id+" }) { trackRecord { "+trackFields+" } } }").obj("bindTrackRecord").obj("trackRecord"))
+        require(result.id!=original.id&&result==original.copy(id=result.id,mangaId=destinationId))
+        require(tracks(destinationId).sortedBy{it.id}==(before+result).sortedBy{it.id})
+        require(tracks(original.mangaId).singleOrNull{it.id==original.id}==original)
+        return result
+    }
+    fun executeMangaCopy(reviewed:SuwayomiMigrationPlan) {
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id,reviewed.notes!=null,reviewed.tracking!=null)==reviewed) { "Manga changed; review again" }
+        val id=reviewed.destination.id
+        // Copy first and only; no cleanup phase. A partial failure is recoverable
+        // by reviewing fresh state and copying only remaining positive flags.
+        require(reviewed.categories.all{it in categories().map{c->c.id}.toSet()})
+        if(!reviewed.destination.inLibrary)check(setMangaInLibrary(id,true))
+        val currentCategories=mangaCategoryIds(id).filter{it>0}.toSet()
+        setMangaCategories(id,currentCategories,currentCategories+reviewed.categories)
+        reviewed.markRead.chunked(500).forEach{updateChapterFlags(id,it,read=true)}
+        reviewed.bookmark.chunked(500).forEach{updateChapterFlags(id,it,bookmarked=true)}
+        reviewed.notes?.let{notes->
+            require(mangaNote(reviewed.original.id)==notes.original&&mangaNote(id)==notes.destination) { "Notes changed; review again" }
+            if(notes.canCopy)saveMangaNote(id,notes.destination,requireNotNull(notes.original))
+            require(mangaNote(id)==(if(notes.canCopy)notes.original else notes.destination))
+            require(mangaNote(reviewed.original.id)==notes.original)
+        }
+        reviewed.tracking?.let{tracking->
+            require(tracks(reviewed.original.id).sortedBy{it.id}==tracking.original&&tracks(id).sortedBy{it.id}==tracking.destination)
+            tracking.missing.forEach{copyMissingTrack(it,id)}
+            val afterTracks=tracks(id)
+            require(tracking.destination.all{it in afterTracks})
+            require(tracking.missing.all{from->afterTracks.any{it==from.copy(id=it.id,mangaId=id)}})
+            require(tracks(reviewed.original.id).sortedBy{it.id}==tracking.original)
+        }
+        val after=migrationSnapshot(id)
+        require(after.inLibrary&&after.categories.containsAll(reviewed.categories))
+        val chapters=after.chapters.associateBy{it.id}
+        require(reviewed.markRead.all{chapters[it]?.read==true}&&reviewed.bookmark.all{chapters[it]?.bookmarked==true})
+        require(reviewed.destination.chapters.filter{it.read==true}.all{chapters[it.id]?.read==true})
+        require(reviewed.destination.chapters.filter{it.bookmarked==true}.all{chapters[it.id]?.bookmarked==true})
+        require(migrationSnapshot(reviewed.original.id)==reviewed.original) { "Original changed concurrently; review both titles" }
+    }
+
+    /** Separate post-copy review. Never delete downloads, chapter data,
+     * categories, notes or tracker records. Do not switch if any known
+     * transferable information remains missing or ambiguous. */
+    fun previewMangaSwitch(originalId:Int,destinationId:Int):SuwayomiMigrationSwitch {
+        val plan=previewMangaCopy(originalId,destinationId,copyNotes=true,copyTracking=true)
+        val blockers=mutableListOf<String>()
+        if(!plan.destination.inLibrary)blockers+="Destination is not in the library."
+        if(plan.unmatched>0||plan.markRead.isNotEmpty()||plan.bookmark.isNotEmpty())blockers+="Read or bookmark information is not fully copied."
+        if(!plan.destination.categories.containsAll(plan.original.categories))blockers+="Categories are missing on the destination."
+        if(plan.notes?.let{it.canCopy||it.conflict}==true)blockers+="Original note has not been copied or differs from destination."
+        if(plan.tracking?.let{it.missing.isNotEmpty()||it.conflicts.isNotEmpty()}==true)blockers+="Tracker links are missing or conflict."
+        if(plan.original.chapters.any{it.read!=true&&(it.lastPageRead?:0)>0})blockers+="Original has partial-page progress that cannot safely be transferred."
+        return SuwayomiMigrationSwitch(plan,blockers)
+    }
+    fun executeMangaSwitch(reviewed:SuwayomiMigrationSwitch) {
+        val from=reviewed.review.original.id
+        val to=reviewed.review.destination.id
+        require(reviewed.blockers.isEmpty())
+        require(!libraryUpdateStatus().running)
+        val queue=downloadStatus()
+        require(queue.queue.none{it.mangaId==from||it.mangaId==to}) { "Finish active chapter downloads first" }
+        require(previewMangaSwitch(from,to)==reviewed) { "Migration state changed; review again" }
+        require(!setMangaInLibrary(from,false))
+        require(migrationSnapshot(from)==reviewed.review.original.copy(inLibrary=false))
+        require(migrationSnapshot(to)==reviewed.review.destination)
+        require(mangaNote(from)==reviewed.review.notes?.original&&mangaNote(to)==reviewed.review.notes?.destination)
+        require(tracks(from).sortedBy{it.id}==reviewed.review.tracking?.original&&tracks(to).sortedBy{it.id}==reviewed.review.tracking?.destination)
     }
 
     /** User's Suwayomi library (not an Android Mihon library sync). */
@@ -257,6 +536,89 @@ class SuwayomiClient(
         require(changed==reviewed.copy(name=value))
         require(categories().singleOrNull{it.id==reviewed.id}==changed) { "Category rename not confirmed; reload" }
         return changed
+    }
+
+    // Pinned CategoryType / UpdateCategoryPatch. No local policy cache or
+    // replacement scheduler; the backend remains authoritative.
+    private val categoryPolicyFields="id name order default includeInUpdate includeInDownload"
+    private fun parseCategoryPolicy(row:Map<String,Any?>):SuwayomiCategoryPolicy =
+        SuwayomiCategoryPolicy(SuwayomiCategory(row.int("id"),row.str("name"),row.int("order")),
+            row["default"] as? Boolean ?: error("Missing default category policy"),
+            CategoryInclusion.valueOf(row.str("includeInUpdate")),CategoryInclusion.valueOf(row.str("includeInDownload")))
+    fun categoryPolicy(id:Int):SuwayomiCategoryPolicy {
+        require(id>0)
+        return parseCategoryPolicy(graphql("query NooirCategoryPolicy { category(id: $id) { "+categoryPolicyFields+" } }").obj("category"))
+            .also{require(it.category.id==id)}
+    }
+    fun saveCategoryPolicy(reviewed:SuwayomiCategoryPolicy,next:SuwayomiCategoryPolicy):SuwayomiCategoryPolicy {
+        require(reviewed.category.id>0&&next.category==reviewed.category)
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(categoryPolicy(reviewed.category.id)==reviewed) { "Category policy changed; review again" }
+        val patch=mutableListOf<String>()
+        if(next.defaultForNew!=reviewed.defaultForNew)patch+="default: "+next.defaultForNew
+        if(next.update!=reviewed.update)patch+="includeInUpdate: "+next.update.name
+        if(next.download!=reviewed.download)patch+="includeInDownload: "+next.download.name
+        if(patch.isEmpty())return reviewed
+        val result=parseCategoryPolicy(graphql("mutation NooirSaveCategoryPolicy { updateCategory(input: { id: "+reviewed.category.id+", patch: { "+patch.joinToString(", ")+" } }) { category { "+categoryPolicyFields+" } } }").obj("updateCategory").obj("category"))
+        require(result==next&&categoryPolicy(reviewed.category.id)==next) { "Policy change not confirmed; reload" }
+        return result
+    }
+
+    /**
+     * Read all category links (not only in-library titles). Pinned MangaQuery
+     * joins CategoryMangaTable when categoryIds is supplied.
+     */
+    fun categoryLinkCount(id:Int):Int {
+        require(id>0)
+        val row=graphql("query NooirCategoryLinkCount { mangas(condition: { categoryIds: [$id] }, first: 1) { totalCount nodes { id } } }").obj("mangas")
+        val count=row.int("totalCount")
+        val nodes=row.list("nodes")
+        require(count>=0&&nodes.size==minOf(count,1))
+        return count
+    }
+
+    /**
+     * Empty custom categories only. Upstream deleteCategory is not conditional
+     * on emptiness: a concurrent external writer could still race the final check.
+     * Detect a nonempty mutation response and never retry an uncertain deletion.
+     */
+    fun deleteEmptyCategory(reviewed:SuwayomiCategory) {
+        require(reviewed.id>0) { "System category cannot be deleted" }
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        val before=categories()
+        require(before.singleOrNull{it.id==reviewed.id}==reviewed) { "Category changed; review again" }
+        require(categoryLinkCount(reviewed.id)==0) { "Move all linked titles first" }
+        val result=graphql("mutation NooirDeleteEmptyCategory { deleteCategory(input: { categoryId: "+reviewed.id+" }) { category { id name order } mangas { id } } }").obj("deleteCategory")
+        val row=result.obj("category")
+        require(row.int("id")==reviewed.id&&row.str("name")==reviewed.name&&row.int("order")==reviewed.order)
+        require(result.list("mangas").isEmpty()) { "Concurrent membership change; reload and review" }
+        val after=categories()
+        require(after.none{it.id==reviewed.id})
+        require(after.filter{it.id>0}.map{it.id to it.name}==before.filter{it.id>0&&it.id!=reviewed.id}.map{it.id to it.name}) {
+            "Category deletion not confirmed; reload"
+        }
+    }
+
+    /** Pinned position-based reorder. Review the entire non-system list and verify the result. */
+    fun moveCategory(reviewed:List<SuwayomiCategory>,id:Int,position:Int):List<SuwayomiCategory> {
+        val custom=reviewed.filter{it.id>0}
+        require(custom.size in 1..1000 && custom.map{it.id}.distinct().size==custom.size)
+        require(id>0 && position in 1..custom.size && custom.any{it.id==id})
+        require(categories().filter{it.id>0}==custom) { "Category order changed; review again" }
+        val expected=custom.toMutableList()
+        val from=expected.indexOfFirst{it.id==id}
+        if(from==position-1)return categories()
+        expected.add(position-1,expected.removeAt(from))
+        val rows=graphql("mutation NooirMoveCategory { updateCategoryOrder(input: { id: "+id+", position: "+position+" }) { categories { id name order } } }")
+            .obj("updateCategoryOrder").list("categories").map {
+                val row=it.asObject()
+                SuwayomiCategory(row.int("id"),row.str("name"),row.int("order"))
+            }.filter{it.id>0}.sortedWith(compareBy<SuwayomiCategory>{it.order}.thenBy{it.id})
+        val expectedRows=expected.mapIndexed{index,row->row.copy(order=index+1)}
+        require(rows==expectedRows) { "Category reorder not confirmed; reload" }
+        val actual=categories()
+        require(actual.filter{it.id>0}==expectedRows) { "Category reorder not confirmed; reload" }
+        return actual
     }
 
     fun library(offset: Int = 0, limit: Int = 100, categoryId: Int? = null): SuwayomiLibraryPage {
@@ -578,6 +940,31 @@ class SuwayomiClient(
         val result=graphql("mutation NooirRequestLibraryUpdate { updateLibrary(input: { categories: "+cats+" }) { updateStatus { "+updateFields+" } } }")
             .obj("updateLibrary").obj("updateStatus")
         return parseLibraryUpdate(result)
+    }
+
+    private val updatePreferenceFields="globalUpdateInterval excludeUnreadChapters excludeNotStarted excludeCompleted updateMangas"
+    private fun parseUpdatePreferences(row:Map<String,Any?>):SuwayomiUpdatePreferences {
+        fun flag(key:String)=row[key] as? Boolean ?: error("Missing update preference")
+        val hours=(row["globalUpdateInterval"] as? Number)?.toDouble()?:error("Missing update interval")
+        require(hours.isFinite()&&(hours==0.0||hours>=6.0))
+        return SuwayomiUpdatePreferences(hours,flag("excludeUnreadChapters"),flag("excludeNotStarted"),flag("excludeCompleted"),flag("updateMangas"))
+    }
+    fun updatePreferences():SuwayomiUpdatePreferences =
+        parseUpdatePreferences(graphql("query NooirUpdatePreferences { settings { "+updatePreferenceFields+" } }").obj("settings"))
+    fun saveUpdatePreferences(reviewed:SuwayomiUpdatePreferences,next:SuwayomiUpdatePreferences):SuwayomiUpdatePreferences {
+        require(next.intervalHours==reviewed.intervalHours||SuwayomiUpdatePreferences.validInterval(next.intervalHours))
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(updatePreferences()==reviewed) { "Update preferences changed; review again" }
+        val patch=mutableListOf<String>()
+        if(next.intervalHours!=reviewed.intervalHours)patch+="globalUpdateInterval: "+next.intervalHours
+        if(next.skipUnread!=reviewed.skipUnread)patch+="excludeUnreadChapters: "+next.skipUnread
+        if(next.skipNotStarted!=reviewed.skipNotStarted)patch+="excludeNotStarted: "+next.skipNotStarted
+        if(next.skipCompleted!=reviewed.skipCompleted)patch+="excludeCompleted: "+next.skipCompleted
+        if(next.refreshMetadata!=reviewed.refreshMetadata)patch+="updateMangas: "+next.refreshMetadata
+        if(patch.isEmpty())return reviewed
+        val result=parseUpdatePreferences(graphql("mutation NooirSaveUpdatePreferences { setSettings(input: { settings: { "+patch.joinToString(", ")+" } }) { settings { "+updatePreferenceFields+" } } }").obj("setSettings").obj("settings"))
+        require(result==next&&updatePreferences()==next) { "Update preferences not confirmed; reload" }
+        return result
     }
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */

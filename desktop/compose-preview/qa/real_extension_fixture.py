@@ -8,6 +8,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import ssl
@@ -23,6 +24,7 @@ VERSION = "v2.4.2366"
 SERVER_SHA = "af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd"
 PKG = "dev.nooir.qa.extension"
 APK = "nooir-signed-v1.6.1.apk"
+UPDATE_APK = "nooir-signed-v1.6.2.apk"
 PASSWORD = "fixture-only-password"
 
 JAVA = """
@@ -40,10 +42,10 @@ public final class FixtureSource extends HttpSource {
     public long getId() { return 9130000000000416L; }
     public FilterList getFilterList() { return new FilterList(Collections.emptyList()); }
 
-    private SManga manga() {
+    private SManga manga(boolean destination) {
         SManga m = SManga.Companion.create();
-        m.setUrl("/manga/fixture");
-        m.setTitle("Nooir Signed Fixture Manga");
+        m.setUrl(destination ? "/manga/migration" : "/manga/fixture");
+        m.setTitle(destination ? "Nooir Migration Destination" : "Nooir Signed Fixture Manga");
         m.setAuthor("Nooir QA");
         m.setDescription("Original synthetic test data");
         m.setThumbnail_url(getBaseUrl() + "/page0.png");
@@ -51,18 +53,18 @@ public final class FixtureSource extends HttpSource {
         m.setStatus(1);
         return m;
     }
-    private MangasPage listing() { return new MangasPage(Collections.singletonList(manga()), false); }
+    private MangasPage listing() { return new MangasPage(Collections.singletonList(manga(false)), false); }
     public Observable<MangasPage> fetchPopularManga(int page) { return Observable.just(listing()); }
     public Observable<MangasPage> fetchLatestUpdates(int page) { return Observable.just(listing()); }
     public Observable<MangasPage> fetchSearchManga(int page, String query, FilterList filters) {
-        return Observable.just(listing());
+        return Observable.just(query.equals("Migration") ? new MangasPage(Collections.singletonList(manga(true)), false) : listing());
     }
     public Observable<SManga> fetchMangaDetails(SManga m) {
-        return Observable.just(manga());
+        return Observable.just(manga("/manga/migration".equals(m.getUrl())));
     }
     public Observable<List<SChapter>> fetchChapterList(SManga m) {
         SChapter ch = SChapter.Companion.create();
-        ch.setUrl("/chapter/1");
+        ch.setUrl("/manga/migration".equals(m.getUrl()) ? "/migration/chapter/1" : "/chapter/1");
         ch.setName("Chapter 1");
         ch.setChapter_number(1f);
         ch.setDate_upload(1700000000000L);
@@ -174,10 +176,88 @@ def main():
         run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
             "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
             "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", signed, unsigned)
-        verify = subprocess.check_output([str(java), "-jar", str(tools / "lib/apksigner.jar"),
-                                          "verify", "--verbose", "--print-certs", str(signed)], text=True)
-        assert signer.lower() in verify.lower(), "APK certificate differs from reviewed fixture certificate"
+        def verified_signer(apk):
+            result = subprocess.run([str(java), "-jar", str(tools / "lib/apksigner.jar"),
+                                     "verify", "--verbose", "--print-certs", str(apk)],
+                                    capture_output=True, text=True)
+            if result.returncode != 0:
+                return None
+            digests = [line.split(":", 1)[1].strip().lower() for line in result.stdout.splitlines()
+                       if line.startswith("Signer #") and "certificate SHA-256 digest:" in line]
+            return digests[0] if len(digests) == 1 else None
+        assert verified_signer(signed) == signer, "APK certificate differs from reviewed fixture certificate"
+        assert verified_signer(unsigned) is None, "Unsigned fixture incorrectly verified"
+        tampered = root / "tampered.apk"
+        with zipfile.ZipFile(signed) as src, zipfile.ZipFile(tampered, "w") as dst:
+            for info in src.infolist():
+                payload = src.read(info.filename)
+                if info.filename == "classes.dex":
+                    payload = payload[:-1] + bytes([payload[-1] ^ 1])
+                dst.writestr(info, payload)
+        assert verified_signer(tampered) is None, "Modified signed fixture incorrectly verified"
+        wrong_key = root / "wrong-signing.p12"
+        run(keytool, "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "2", "-dname", "CN=Nooir alternative disposable fixture",
+            "-storetype", "PKCS12", "-keystore", wrong_key, "-storepass", PASSWORD, "-keypass", PASSWORD)
+        wrong_apk = root / "wrong-signer.apk"
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", wrong_key, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", wrong_apk, unsigned)
+        wrong_signer = verified_signer(wrong_apk)
+        assert wrong_signer is not None and wrong_signer != signer
+        print("PASS: independent apksigner oracle: trusted signed, unsigned, tampered and wrong signer distinguished", flush=True)
         print("PASS: locally built fixture APK signature verified", flush=True)
+
+        # Build a real newer manifest with the same package, source and signer.
+        # Use its separate URL rather than advertising new metadata for v1 bytes.
+        manifest2 = root / "AndroidManifest-v2.xml"
+        manifest2.write_text(MANIFEST.replace('android:versionCode="1"', 'android:versionCode="2"')
+                             .replace('android:versionName="1.6.1"', 'android:versionName="1.6.2"'), encoding="utf-8")
+        unsigned2 = root / "unsigned-v2.apk"
+        run(tools / "aapt2.exe", "link", "-o", unsigned2, "--manifest", manifest2, "-I", android, compiled)
+        with zipfile.ZipFile(unsigned2, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(dex / "classes.dex", "classes.dex")
+        signed2 = repo / "apk" / UPDATE_APK
+        run(java, "-jar", tools / "lib/apksigner.jar", "sign", "--ks", keystore, "--ks-key-alias", "fixture",
+            "--ks-pass", "pass:" + PASSWORD, "--key-pass", "pass:" + PASSWORD,
+            "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--out", signed2, unsigned2)
+        expected_sha = hashlib.sha256(signed2.read_bytes()).hexdigest()
+
+        def verify_reviewed_update(apk, digest, expected_signer, package, version_code, version_name):
+            # CI-only reference gate. Verify all facts on one private snapshot.
+            # Production must enforce equivalent checks inside the installer,
+            # using the same bytes for validation and conversion/class loading.
+            with tempfile.TemporaryDirectory(prefix="reviewed-apk-", dir=root) as temp:
+                snapshot = Path(temp) / "candidate.apk"
+                with apk.open("rb") as src:
+                    data = src.read(16_000_001)
+                if not 0 < len(data) <= 16_000_000 or hashlib.sha256(data).hexdigest() != digest:
+                    return False
+                snapshot.write_bytes(data)
+                if verified_signer(snapshot) != expected_signer:
+                    return False
+                result = subprocess.run([str(tools / "aapt2.exe"), "dump", "badging", str(snapshot)],
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    return False
+                header = next((line for line in result.stdout.splitlines() if line.startswith("package: ")), "")
+                fields = dict(re.findall(r"([A-Za-z]+)='([^']*)'", header))
+                return (fields.get("name") == package and fields.get("versionCode") == str(version_code)
+                        and fields.get("versionName") == version_name)
+
+        assert verify_reviewed_update(signed2, expected_sha, signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, "0" * 64, signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG + ".other", 2, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG, 3, "1.6.2")
+        assert not verify_reviewed_update(signed2, expected_sha, signer, PKG, 2, "1.6.3")
+        for rejected in (unsigned2, wrong_apk, tampered):
+            assert not verify_reviewed_update(rejected, hashlib.sha256(rejected.read_bytes()).hexdigest(),
+                                              signer, PKG, 2, "1.6.2")
+        assert not verify_reviewed_update(signed, hashlib.sha256(signed.read_bytes()).hexdigest(),
+                                          signer, PKG, 2, "1.6.2")
+        print("PASS: CI-only exact update snapshot binds SHA-256, verified signer, package and version; negative candidates rejected", flush=True)
+        # Negative fixtures never reach the server installer. This is an oracle
+        # for future pre-execution enforcement, NOT backend enforcement itself.
 
         (repo / "repo.json").write_text(json.dumps({"index_v2": None, "meta": {
             "name": "Nooir signed CI fixture", "shortName": "QA", "website": "https://127.0.0.1",
@@ -201,7 +281,19 @@ def main():
         shutil.copyfile(java_home / "lib/security/cacerts", trust)
         run(keytool, "-importcert", "-noprompt", "-alias", "nooir-ci-fixture",
             "-file", cert, "-keystore", trust, "-storepass", "changeit")
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(repo))
+        class FixtureHandler(http.server.SimpleHTTPRequestHandler):
+            # Index contents deliberately change during the same fixture run.
+            # No heuristic caching or same-second If-Modified-Since 304s.
+            def end_headers(self):
+                self.send_header("Cache-Control", "no-store, max-age=0")
+                super().end_headers()
+
+            def send_head(self):
+                if "If-Modified-Since" in self.headers:
+                    del self.headers["If-Modified-Since"]
+                return super().send_head()
+
+        handler = functools.partial(FixtureHandler, directory=str(repo))
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 443), handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
@@ -211,6 +303,7 @@ def main():
             env = dict(os.environ)
             env["NOOIR_REAL_EXTENSION_FIXTURE_JAR"] = str(server)
             env["NOOIR_FIXTURE_SIGNER"] = signer
+            env["NOOIR_FIXTURE_INDEX"] = str(repo / "index.min.json")
             env["JAVA_TOOL_OPTIONS"] = ('-Djavax.net.ssl.trustStore="' + trust.as_posix() +
                                         '" -Djavax.net.ssl.trustStorePassword=changeit')
             run("cmd.exe", "/d", "/c", "gradle", "-p", "desktop/compose-preview", "qaCatalogInstall",

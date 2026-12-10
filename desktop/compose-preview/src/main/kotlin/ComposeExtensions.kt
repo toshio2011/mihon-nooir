@@ -37,6 +37,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
     var tab by remember { mutableStateOf("Installed") }
     var approval by remember { mutableStateOf<ExtensionApproval?>(null) }
     var removal by remember { mutableStateOf<DesktopBackupExtensions.Extension?>(null) }
+    var updateReview by remember { mutableStateOf<DesktopBackupExtensions.Extension?>(null) }
     var status by remember { mutableStateOf("") }
     var repositoryUrl by remember { mutableStateOf("") }
     var addConfirmation by remember { mutableStateOf(false) }
@@ -60,7 +61,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back, enabled = !installing) { Text("‹ Browse") }
             Text("Extensions", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            if (tab == "Available") {
+            if (tab != "Repositories") {
                 TextButton(onClick = { refreshConfirmation = true },
                     enabled = !loading && !installing && snapshot?.stores?.isNotEmpty() == true) { Text("Refresh catalogue") }
             }
@@ -69,8 +70,9 @@ internal fun ComposeExtensions(back: () -> Unit) {
         OutlinedTextField(search, { search = it.take(200) }, label = { Text("Search extensions or repositories") },
             modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !installing)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Installed", "Available", "Repositories").forEach { name ->
-                FilterChip(selected = tab == name, onClick = { tab = name }, label = { Text(name) }, enabled = !installing)
+            listOf("Installed", "Available", "Updates", "Repositories").forEach { name ->
+                val count=snapshot?.packages?.count{it.installed&&it.hasUpdate==true&&!it.obsolete}
+                FilterChip(selected = tab == name, onClick = { tab = name }, label = { Text(if(name=="Updates"&&count!=null)"Updates ($count)" else name) }, enabled = !installing)
             }
         }
         if (loading || installing) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -105,11 +107,13 @@ internal fun ComposeExtensions(back: () -> Unit) {
                 Text("Review repository identity before installing any package. A refresh contacts configured repositories.", style = MaterialTheme.typography.bodySmall)
             } else {
                 val rows = remember(data, search, tab) {
-                    data.packages.filter { it.installed == (tab == "Installed") &&
+                    data.packages.filter { it.installed == (tab != "Available") &&
+                        (tab!="Updates"||it.hasUpdate==true&&!it.obsolete) &&
                         (it.name.contains(search, true) || it.pkgName.contains(search, true)) }
                         .sortedBy { it.name.lowercase() }
                 }
                 Text("${rows.size} extensions")
+                if(tab=="Updates")Text("The backend reports update availability, not a verified target version or APK signature. Update execution is unavailable until the backend can verify the exact artifact before loading it.",style=MaterialTheme.typography.bodySmall)
                 if (tab == "Available") Text("Reload reads cached entries. Refresh catalogue checks configured repositories for current versions before approval.",
                     style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f)) {
@@ -126,10 +130,13 @@ internal fun ComposeExtensions(back: () -> Unit) {
                                 Text(item.pkgName)
                                 Text("${item.versionName ?: "Unknown version"} · ${store?.name ?: "Unverified repository"}")
                                 if (item.obsolete) Text("Obsolete")
+                                else if(item.installed&&item.hasUpdate==true)Text("Update available · verification required")
+                                else if(item.installed&&item.hasUpdate==null)Text("Update status unavailable")
                             }
                         }, trailingContent = {
                             if (item.installed) Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text("Installed")
+                                if(item.hasUpdate==true&&!item.obsolete)TextButton(onClick={updateReview=item},enabled=!installing){Text("Review update")}
+                                else Text("Installed")
                                 TextButton(onClick={removal=item},enabled=!installing && item.sources.isNotEmpty() &&
                                     0L !in item.sources && item.versionCode!=null && !item.versionName.isNullOrBlank()) { Text("Uninstall") }
                             }
@@ -141,6 +148,18 @@ internal fun ComposeExtensions(back: () -> Unit) {
                 }
             }
         }
+    }
+    updateReview?.let{item->
+        AlertDialog(onDismissRequest={updateReview=null},title={Text("Extension update review")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(item.name)
+                Text(item.pkgName)
+                Text("Installed version: "+(item.versionName?:"Unknown"))
+                Text("Catalogue repository: "+(item.indexUrl?:"Unknown"))
+                Text("Target version, exact bytes and signer continuity are not verified by the pinned update API. No update, uninstall or reinstall is requested by this review.")
+                Text("Refresh the catalogue to review current availability. Existing extensions remain unchanged.")
+            }},
+            confirmButton={TextButton(onClick={updateReview=null}){Text("Close")}})
     }
     if (addConfirmation) AlertDialog(onDismissRequest = { addConfirmation = false },
         title = { Text("Add trusted repository?") },
