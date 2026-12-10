@@ -20,6 +20,9 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
+// QA only: never grant update execution based on a successful API response alone.
+internal val LocalManagedBackendQa = staticCompositionLocalOf { false }
+
 internal sealed interface BackendState {
     data object Checking : BackendState
     data class Ready(val owned: Boolean) : BackendState
