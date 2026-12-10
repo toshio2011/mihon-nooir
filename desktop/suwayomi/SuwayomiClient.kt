@@ -71,8 +71,14 @@ data class SuwayomiMigrationNotes(val original:String?,val destination:String?) 
     val canCopy:Boolean get()=!original.isNullOrEmpty()&&destination.isNullOrEmpty()
     val conflict:Boolean get()=!original.isNullOrEmpty()&&!destination.isNullOrEmpty()&&original!=destination
 }
+data class SuwayomiMigrationTracks(val original:List<SuwayomiTrack>,val destination:List<SuwayomiTrack>) {
+    val missing:List<SuwayomiTrack> get()=original.filter{from->destination.none{it.trackerId==from.trackerId}}
+    val conflicts:List<SuwayomiTrack> get()=original.filter{from->destination.any{it.trackerId==from.trackerId&&it.remoteId!=from.remoteId}}
+}
 data class SuwayomiMigrationPlan(val original:SuwayomiMigrationSnapshot,val destination:SuwayomiMigrationSnapshot,
-    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>,val notes:SuwayomiMigrationNotes?=null)
+    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>,val notes:SuwayomiMigrationNotes?=null,
+    val tracking:SuwayomiMigrationTracks?=null)
+data class SuwayomiMigrationSwitch(val review:SuwayomiMigrationPlan,val blockers:List<String>)
 /** Conservative copy mode: match only unique positive chapter numbers on both sides.
  * No source cleanup, no page offsets across different editions, no false flag writes.
  */
@@ -358,17 +364,32 @@ class SuwayomiClient(
         return SuwayomiMigrationSnapshot(id,details.title,details.sourceName,mangaInLibrary(id),
             mangaCategoryIds(id).filter{it>0}.toSet(),details.chapters.sortedBy{it.id})
     }
-    fun previewMangaCopy(originalId:Int,destinationId:Int,copyNotes:Boolean=false):SuwayomiMigrationPlan {
+    fun previewMangaCopy(originalId:Int,destinationId:Int,copyNotes:Boolean=false,copyTracking:Boolean=false):SuwayomiMigrationPlan {
         require(originalId!=destinationId)
         val plan=planMangaCopy(migrationSnapshot(originalId),migrationSnapshot(destinationId))
-        if(!copyNotes)return plan
-        // Existing note reader refuses unknown/chunked formats. Fail review
-        // rather than treating unsupported metadata as an empty note.
-        return plan.copy(notes=SuwayomiMigrationNotes(mangaNote(originalId),mangaNote(destinationId)))
+        // Existing note reader refuses unknown/chunked formats rather than
+        // treating unsupported metadata as an empty note.
+        return plan.copy(
+            notes=if(copyNotes)SuwayomiMigrationNotes(mangaNote(originalId),mangaNote(destinationId)) else null,
+            tracking=if(copyTracking)SuwayomiMigrationTracks(tracks(originalId).sortedBy{it.id},tracks(destinationId).sortedBy{it.id}) else null)
+    }
+    /** Pinned Track.bindTrackRecord copies a local record, but can replace a
+     * destination record for the same tracker. Refuse replacement and recheck
+     * both lists before every write. External writers can still race upstream. */
+    fun copyMissingTrack(original:SuwayomiTrack,destinationId:Int):SuwayomiTrack {
+        require(destinationId>0&&destinationId!=original.mangaId&&mangaInLibrary(destinationId)&&mangaInLibrary(original.mangaId))
+        require(tracks(original.mangaId).singleOrNull{it.id==original.id}==original)
+        val before=tracks(destinationId)
+        require(before.none{it.trackerId==original.trackerId}) { "Destination tracker already linked; no replacement" }
+        val result=parseTrack(graphql("mutation NooirCopyTrack { bindTrackRecord(input: { mangaId: "+destinationId+", trackRecordId: "+original.id+" }) { trackRecord { "+trackFields+" } } }").obj("bindTrackRecord").obj("trackRecord"))
+        require(result.id!=original.id&&result==original.copy(id=result.id,mangaId=destinationId))
+        require(tracks(destinationId).sortedBy{it.id}==(before+result).sortedBy{it.id})
+        require(tracks(original.mangaId).singleOrNull{it.id==original.id}==original)
+        return result
     }
     fun executeMangaCopy(reviewed:SuwayomiMigrationPlan) {
         require(!libraryUpdateStatus().running) { "Library update running; reload" }
-        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id,reviewed.notes!=null)==reviewed) { "Manga changed; review again" }
+        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id,reviewed.notes!=null,reviewed.tracking!=null)==reviewed) { "Manga changed; review again" }
         val id=reviewed.destination.id
         // Copy first and only; no cleanup phase. A partial failure is recoverable
         // by reviewing fresh state and copying only remaining positive flags.
@@ -384,6 +405,14 @@ class SuwayomiClient(
             require(mangaNote(id)==(if(notes.canCopy)notes.original else notes.destination))
             require(mangaNote(reviewed.original.id)==notes.original)
         }
+        reviewed.tracking?.let{tracking->
+            require(tracks(reviewed.original.id).sortedBy{it.id}==tracking.original&&tracks(id).sortedBy{it.id}==tracking.destination)
+            tracking.missing.forEach{copyMissingTrack(it,id)}
+            val afterTracks=tracks(id)
+            require(tracking.destination.all{it in afterTracks})
+            require(tracking.missing.all{from->afterTracks.any{it==from.copy(id=it.id,mangaId=id)}})
+            require(tracks(reviewed.original.id).sortedBy{it.id}==tracking.original)
+        }
         val after=migrationSnapshot(id)
         require(after.inLibrary&&after.categories.containsAll(reviewed.categories))
         val chapters=after.chapters.associateBy{it.id}
@@ -391,6 +420,35 @@ class SuwayomiClient(
         require(reviewed.destination.chapters.filter{it.read==true}.all{chapters[it.id]?.read==true})
         require(reviewed.destination.chapters.filter{it.bookmarked==true}.all{chapters[it.id]?.bookmarked==true})
         require(migrationSnapshot(reviewed.original.id)==reviewed.original) { "Original changed concurrently; review both titles" }
+    }
+
+    /** Separate post-copy review. Never delete downloads, chapter data,
+     * categories, notes or tracker records. Do not switch if any known
+     * transferable information remains missing or ambiguous. */
+    fun previewMangaSwitch(originalId:Int,destinationId:Int):SuwayomiMigrationSwitch {
+        val plan=previewMangaCopy(originalId,destinationId,copyNotes=true,copyTracking=true)
+        val blockers=mutableListOf<String>()
+        if(!plan.destination.inLibrary)blockers+="Destination is not in the library."
+        if(plan.unmatched>0||plan.markRead.isNotEmpty()||plan.bookmark.isNotEmpty())blockers+="Read or bookmark information is not fully copied."
+        if(!plan.destination.categories.containsAll(plan.original.categories))blockers+="Categories are missing on the destination."
+        if(plan.notes?.let{it.canCopy||it.conflict}==true)blockers+="Original note has not been copied or differs from destination."
+        if(plan.tracking?.let{it.missing.isNotEmpty()||it.conflicts.isNotEmpty()}==true)blockers+="Tracker links are missing or conflict."
+        if(plan.original.chapters.any{it.read!=true&&(it.lastPageRead?:0)>0})blockers+="Original has partial-page progress that cannot safely be transferred."
+        return SuwayomiMigrationSwitch(plan,blockers)
+    }
+    fun executeMangaSwitch(reviewed:SuwayomiMigrationSwitch) {
+        val from=reviewed.review.original.id
+        val to=reviewed.review.destination.id
+        require(reviewed.blockers.isEmpty())
+        require(!libraryUpdateStatus().running)
+        val queue=downloadStatus()
+        require(queue.queue.none{it.mangaId==from||it.mangaId==to}) { "Finish active chapter downloads first" }
+        require(previewMangaSwitch(from,to)==reviewed) { "Migration state changed; review again" }
+        require(!setMangaInLibrary(from,false))
+        require(migrationSnapshot(from)==reviewed.review.original.copy(inLibrary=false))
+        require(migrationSnapshot(to)==reviewed.review.destination)
+        require(mangaNote(from)==reviewed.review.notes?.original&&mangaNote(to)==reviewed.review.notes?.destination)
+        require(tracks(from).sortedBy{it.id}==reviewed.review.tracking?.original&&tracks(to).sortedBy{it.id}==reviewed.review.tracking?.destination)
     }
 
     /** User's Suwayomi library (not an Android Mihon library sync). */

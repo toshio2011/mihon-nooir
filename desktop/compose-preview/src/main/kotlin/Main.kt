@@ -1356,6 +1356,9 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
     var results by remember{mutableStateOf<SuwayomiBrowsePage?>(null)}
     var plan by remember{mutableStateOf<SuwayomiMigrationPlan?>(null)}
     var copyNotes by remember{mutableStateOf(false)}
+    var copyTracking by remember{mutableStateOf(false)}
+    var copiedDestination by remember{mutableStateOf<Int?>(null)}
+    var switchReview by remember{mutableStateOf<SuwayomiMigrationSwitch?>(null)}
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var done by remember{mutableStateOf(false)}
@@ -1385,11 +1388,15 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
     AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Copy manga to another source")},
         text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Original: "+title)
-            Text("Copy mode keeps the original manga, downloads and notes. Library membership, categories and uniquely matched read/bookmarked chapters are copied. Optionally copy a plain note to an empty destination. Tracker links, page offsets and other metadata are not copied.")
+            Text("Copy mode keeps the original manga, downloads and notes. Library membership, categories and uniquely matched read/bookmarked chapters are copied. Optionally copy plain notes and missing local tracker links. Page offsets and other metadata are not copied.")
             if(!done){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Checkbox(copyNotes,{copyNotes=it;plan=null},enabled=!busy)
                     Text("Copy note only if destination has no note")
+                }
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(copyTracking,{copyTracking=it;plan=null},enabled=!busy)
+                    Text("Copy missing local tracker links (do not replace)")
                 }
                 if(source==null){
                     sourcePage?.let{page->
@@ -1413,7 +1420,7 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
                                 work{
                                     plan=withContext(Dispatchers.IO){
                                         client.refreshManga(candidate.id)
-                                        client.previewMangaCopy(originalId,candidate.id,copyNotes)
+                                        client.previewMangaCopy(originalId,candidate.id,copyNotes,copyTracking)
                                     }
                                 }
                             }){Text(candidate.title+" · "+candidate.author.orEmpty())}
@@ -1435,11 +1442,34 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
                             else->"No note change needed."
                         })
                     }
+                    reviewed.tracking?.let{tracking->
+                        Text("New local tracker links: "+tracking.missing.size+" · Conflicting links preserved: "+tracking.conflicts.size)
+                        Text("Both titles may subsequently update the same remote tracker. Close other editors before copying; the backend cannot atomically prevent competing link writes.",style=MaterialTheme.typography.bodySmall)
+                    }
                     Text("Review both titles. A failed copy may leave some destination changes already applied; the original is not removed.")
                     Button(enabled=!busy,onClick={
                         work{withContext(Dispatchers.IO){client.executeMangaCopy(reviewed)}
-                            plan=null;done=true;message="Copy verified. Original retained."}
+                            copiedDestination=reviewed.destination.id;plan=null;done=true;message="Copy verified. Original retained."}
                     }){Text("Confirm copy")}
+                }
+            }
+            if(done&&copiedDestination!=null){
+                val target=requireNotNull(copiedDestination)
+                TextButton(enabled=!busy,onClick={
+                    switchReview=null
+                    work{switchReview=withContext(Dispatchers.IO){client.previewMangaSwitch(originalId,target)}}
+                }){Text("Review switching library to destination")}
+                switchReview?.let{reviewed->
+                    if(reviewed.blockers.isNotEmpty())reviewed.blockers.forEach{Text(it)}
+                    else{
+                        Text("Remove only the original library membership? Original chapters, downloads, notes and local tracker records are not explicitly deleted.")
+                        Button(enabled=!busy,onClick={
+                            switchReview=null
+                            copiedDestination=null
+                            work{withContext(Dispatchers.IO){client.executeMangaSwitch(reviewed)}
+                                message="Library switched. Original information retained."}
+                        }){Text("Confirm library switch")}
+                    }
                 }
             }
             if(busy)CircularProgressIndicator()
