@@ -78,7 +78,7 @@ jobs:
             test "$(cat desktop/windows-version.txt)" = '1.0.22'
             git diff --exit-code "$candidate" HEAD -- overlay/ config/ tools/ .github/scripts/ .github/workflows/build-apk.yml .github/workflows/release-apk.yml
             changed=$(git diff --no-renames --name-only "$candidate" HEAD)
-            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/(desktop-preview|verify-nooir-windows-local-reconstruction|recover-nooir-qa-harness|verify-nooir-integrated-windows-qa)\.yml|desktop/backend-repair/(LOCAL_WINDOWS_TEST_BUILD\.md|build-local-nooir-windows\.sh|build-integrated-nooir-windows-qa\.sh)|$)' || true)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/(desktop-preview|verify-nooir-windows-local-reconstruction|recover-nooir-qa-harness|verify-nooir-integrated-windows-qa|retain-nooir-paired-test-inputs)\.yml|desktop/backend-repair/(LOCAL_WINDOWS_TEST_BUILD\.md|build-local-nooir-windows\.sh|build-integrated-nooir-windows-qa\.sh)|$)' || true)
             test -z "$unexpected" || { printf 'STOP: unexpected local reconstruction changes:\n%s\n' "$unexpected" >&2; exit 1; }
             echo 'PASS: exact reviewed QA baseline and Android source preserved; only local reconstruction files allowed'
           elif [[ "${GITHUB_HEAD_REF:-}" == "qa/final-backend-packaged-20261201" ]]; then

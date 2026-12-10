@@ -1,0 +1,99 @@
+name: Retain exact Nooir paired-test inputs
+on:
+  push:
+    branches: [qa/nooir-windows-local-reconstruction-20261204]
+    paths: ['.github/workflows/retain-nooir-paired-test-inputs.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  accepted-android:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/qa/nooir-windows-local-reconstruction-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve already accepted signed test APKs without rebuilding or signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir accepted-android
+          cd accepted-android
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15806395635/zip > original-accepted-signed-android.zip
+          printf '%s  %s\n' 293509260bdc60142d023727ae290bac0179b73a784bda5ef17404c3c3199d25 original-accepted-signed-android.zip | sha256sum --strict -c -
+          python3 - <<'PY'
+          import hashlib,zipfile
+          with zipfile.ZipFile('original-accepted-signed-android.zip') as z:
+              assert z.testzip() is None
+              assert len(z.namelist())==6 and len(set(z.namelist()))==6
+              manifest=z.read('SHA256SUMS.txt')
+              rows=[line.split(None,1) for line in manifest.decode().splitlines()]
+              assert len(rows)==5
+              expected={'app-'+abi+'-foss.apk' for abi in ('arm64-v8a','armeabi-v7a','universal','x86','x86_64')}
+              assert {n.removeprefix('./') for _,n in rows}==expected
+              assert set(z.namelist())==expected|{'SHA256SUMS.txt'}
+              for sha,name in rows:
+                  with z.open(name.removeprefix('./')) as f: assert hashlib.file_digest(f,'sha256').hexdigest()==sha,name
+              open('original-apk-SHA256SUMS.txt','wb').write(manifest)
+          print('PASS: original accepted archive and all five APK hashes matched')
+          PY
+          printf '%s\n' 'Original accepted preview-crash test artifact 15806395635, run 47254563026. Exact original ZIP preserved; no new signing, release, or claim of later-source acceptance.' > READ-ME.txt
+          sha256sum original-accepted-signed-android.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-accepted-signed-android-test-preserved
+          path: accepted-android/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+  dependency-evidence:
+    if: github.repository == 'toshio2011/mihon-nooir' && github.ref == 'refs/heads/qa/nooir-windows-local-reconstruction-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preserve verified inherited dependency source candidates and exact license texts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir inherited-review
+          cd inherited-review
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16238194351/zip > inherited-source-candidates.zip
+          printf '%s  %s\n' 345524ebdfc5865d025645e241e2326430203821565750b1af5c78777185ce7e inherited-source-candidates.zip | sha256sum --strict -c -
+          curl --fail --location --retry 3 --max-time 60 'https://raw.githubusercontent.com/Aliucord/axml/ed26565eb04b3ee99589901e6f379280f0a7a911/LICENSE.txt' -o AXML-LICENSE.txt
+          test "$(git hash-object AXML-LICENSE.txt)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          curl --fail --location --retry 3 --max-time 60 'https://raw.githubusercontent.com/junrar/junrar/1de660e148790448591e1d4076b2c961a1bfbca5/LICENSE' -o JUNRAR-LICENSE.txt
+          test "$(git hash-object JUNRAR-LICENSE.txt)" = ec35e09a8fbbf8e8acb3eeba7794b960abcc4e4f
+          python3 - <<'PY'
+          import hashlib,io,json,zipfile
+          with zipfile.ZipFile('inherited-source-candidates.zip') as z:
+              assert z.testzip() is None
+              assert len(z.namelist())==len(set(z.namelist()))
+              rows=[line.split(None,1) for line in z.read('SHA256SUMS.txt').decode().splitlines()]
+              assert len(rows)==147 and len(set(n for _,n in rows))==147
+              assert set(n for _,n in rows)==set(z.namelist())-{'SHA256SUMS.txt'}
+              for sha,name in rows:
+                  with z.open(name) as f: assert hashlib.file_digest(f,'sha256').hexdigest()==sha,name
+              review=json.loads(z.read('source-closure-review.json'))
+              candidates=[]
+              for c in review['components']:
+                  s=c.get('source_candidate')
+                  if not s: continue
+                  name='publisher-source-candidates/'+s['archive']
+                  data=z.read(name)
+                  assert len(data)==s['bytes'] and hashlib.sha256(data).hexdigest()==s['sha256'],name
+                  with zipfile.ZipFile(io.BytesIO(data)) as src: assert src.testzip() is None,name
+                  candidates.append(dict(coordinate=c['coordinate'],sha256=s['sha256'],archive=name))
+              assert len(review['components'])==247 and len(candidates)==36
+              report=dict(input_artifact=16238194351,manifest_entries=len(rows),component_declarations=len(review['components']),verified_source_candidates=candidates,additional_license_evidence=[dict(coordinate='com.github.Aliucord:axml:ed26565eb0',revision='ed26565eb04b3ee99589901e6f379280f0a7a911',blob='d645695673349e3947e8e5ae42332d0ac3164cd7',file='AXML-LICENSE.txt'),dict(coordinate='com.github.junrar:junrar:8.1.1',revision='1de660e148790448591e1d4076b2c961a1bfbca5',blob='ec35e09a8fbbf8e8acb3eeba7794b960abcc4e4f',file='JUNRAR-LICENSE.txt')],unresolved=['Exact JCEF class/native member identity and applicable full notices','Actual final backend resolved dependency and shaded-member identity','Complete corresponding-source and relink/build obligations where applicable','Recipient access and final package review'],note='Historical dependency review input verified, not proof of final package correspondence or distribution approval.')
+              open('verified-candidates.json','w').write(json.dumps(report,indent=2)+'\n')
+          print('PASS: 147 retained files, 247 declarations and 36 publisher source candidates; two pinned license texts')
+          PY
+          printf '%s\n' 'Review only. No executable or distribution approval. Match the current backend and final package before reuse.' > REVIEW-ONLY.txt
+          sha256sum inherited-source-candidates.zip AXML-LICENSE.txt JUNRAR-LICENSE.txt verified-candidates.json REVIEW-ONLY.txt > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-inherited-source-review-preserved
+          path: inherited-review/
+          retention-days: 30
+          if-no-files-found: error
