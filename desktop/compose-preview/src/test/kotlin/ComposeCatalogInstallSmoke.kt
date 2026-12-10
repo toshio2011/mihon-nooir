@@ -3,6 +3,7 @@ package dev.nooir.desktop.compose
 import com.sun.net.httpserver.HttpServer
 import dev.nooir.desktop.suwayomi.DesktopBackupTransport
 import dev.nooir.desktop.suwayomi.SuwayomiClient
+import dev.nooir.desktop.suwayomi.CategoryInclusion
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
