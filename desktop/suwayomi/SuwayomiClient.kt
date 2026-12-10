@@ -65,6 +65,15 @@ data class SuwayomiMangaCard(
 )
 
 data class SuwayomiCategory(val id: Int, val name: String, val order: Int)
+enum class CategoryInclusion { UNSET, INCLUDE, EXCLUDE }
+data class SuwayomiCategoryPolicy(val category:SuwayomiCategory,val defaultForNew:Boolean,
+    val update:CategoryInclusion,val download:CategoryInclusion)
+data class SuwayomiUpdatePreferences(val intervalHours:Double,val skipUnread:Boolean,
+    val skipNotStarted:Boolean,val skipCompleted:Boolean,val refreshMetadata:Boolean) {
+    companion object {
+        fun validInterval(value:Double)=value.isFinite()&&(value==0.0||value>=6.0&&value<=8760.0)
+    }
+}
 
 data class SuwayomiLibraryPage(
     val mangas: List<SuwayomiMangaCard>,
@@ -257,6 +266,32 @@ class SuwayomiClient(
         require(changed==reviewed.copy(name=value))
         require(categories().singleOrNull{it.id==reviewed.id}==changed) { "Category rename not confirmed; reload" }
         return changed
+    }
+
+    // Pinned CategoryType / UpdateCategoryPatch. No local policy cache or
+    // replacement scheduler; the backend remains authoritative.
+    private val categoryPolicyFields="id name order default includeInUpdate includeInDownload"
+    private fun parseCategoryPolicy(row:Map<String,Any?>):SuwayomiCategoryPolicy =
+        SuwayomiCategoryPolicy(SuwayomiCategory(row.int("id"),row.str("name"),row.int("order")),
+            row["default"] as? Boolean ?: error("Missing default category policy"),
+            CategoryInclusion.valueOf(row.str("includeInUpdate")),CategoryInclusion.valueOf(row.str("includeInDownload")))
+    fun categoryPolicy(id:Int):SuwayomiCategoryPolicy {
+        require(id>0)
+        return parseCategoryPolicy(graphql("query NooirCategoryPolicy { category(id: $id) { "+categoryPolicyFields+" } }").obj("category"))
+            .also{require(it.category.id==id)}
+    }
+    fun saveCategoryPolicy(reviewed:SuwayomiCategoryPolicy,next:SuwayomiCategoryPolicy):SuwayomiCategoryPolicy {
+        require(reviewed.category.id>0&&next.category==reviewed.category)
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(categoryPolicy(reviewed.category.id)==reviewed) { "Category policy changed; review again" }
+        val patch=mutableListOf<String>()
+        if(next.defaultForNew!=reviewed.defaultForNew)patch+="default: "+next.defaultForNew
+        if(next.update!=reviewed.update)patch+="includeInUpdate: "+next.update.name
+        if(next.download!=reviewed.download)patch+="includeInDownload: "+next.download.name
+        if(patch.isEmpty())return reviewed
+        val result=parseCategoryPolicy(graphql("mutation NooirSaveCategoryPolicy { updateCategory(input: { id: "+reviewed.category.id+", patch: { "+patch.joinToString(", ")+" } }) { category { "+categoryPolicyFields+" } } }").obj("updateCategory").obj("category"))
+        require(result==next&&categoryPolicy(reviewed.category.id)==next) { "Policy change not confirmed; reload" }
+        return result
     }
 
     /** Pinned position-based reorder. Review the entire non-system list and verify the result. */
@@ -600,6 +635,31 @@ class SuwayomiClient(
         val result=graphql("mutation NooirRequestLibraryUpdate { updateLibrary(input: { categories: "+cats+" }) { updateStatus { "+updateFields+" } } }")
             .obj("updateLibrary").obj("updateStatus")
         return parseLibraryUpdate(result)
+    }
+
+    private val updatePreferenceFields="globalUpdateInterval excludeUnreadChapters excludeNotStarted excludeCompleted updateMangas"
+    private fun parseUpdatePreferences(row:Map<String,Any?>):SuwayomiUpdatePreferences {
+        fun flag(key:String)=row[key] as? Boolean ?: error("Missing update preference")
+        val hours=(row["globalUpdateInterval"] as? Number)?.toDouble()?:error("Missing update interval")
+        require(hours.isFinite()&&(hours==0.0||hours>=6.0))
+        return SuwayomiUpdatePreferences(hours,flag("excludeUnreadChapters"),flag("excludeNotStarted"),flag("excludeCompleted"),flag("updateMangas"))
+    }
+    fun updatePreferences():SuwayomiUpdatePreferences =
+        parseUpdatePreferences(graphql("query NooirUpdatePreferences { settings { "+updatePreferenceFields+" } }").obj("settings"))
+    fun saveUpdatePreferences(reviewed:SuwayomiUpdatePreferences,next:SuwayomiUpdatePreferences):SuwayomiUpdatePreferences {
+        require(next.intervalHours==reviewed.intervalHours||SuwayomiUpdatePreferences.validInterval(next.intervalHours))
+        require(!libraryUpdateStatus().running) { "Library update running; reload" }
+        require(updatePreferences()==reviewed) { "Update preferences changed; review again" }
+        val patch=mutableListOf<String>()
+        if(next.intervalHours!=reviewed.intervalHours)patch+="globalUpdateInterval: "+next.intervalHours
+        if(next.skipUnread!=reviewed.skipUnread)patch+="excludeUnreadChapters: "+next.skipUnread
+        if(next.skipNotStarted!=reviewed.skipNotStarted)patch+="excludeNotStarted: "+next.skipNotStarted
+        if(next.skipCompleted!=reviewed.skipCompleted)patch+="excludeCompleted: "+next.skipCompleted
+        if(next.refreshMetadata!=reviewed.refreshMetadata)patch+="updateMangas: "+next.refreshMetadata
+        if(patch.isEmpty())return reviewed
+        val result=parseUpdatePreferences(graphql("mutation NooirSaveUpdatePreferences { setSettings(input: { settings: { "+patch.joinToString(", ")+" } }) { settings { "+updatePreferenceFields+" } } }").obj("setSettings").obj("settings"))
+        require(result==next&&updatePreferences()==next) { "Update preferences not confirmed; reload" }
+        return result
     }
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */

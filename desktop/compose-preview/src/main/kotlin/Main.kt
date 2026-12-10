@@ -945,6 +945,7 @@ private fun Library(client: SuwayomiClient) {
     var categoryError by remember { mutableStateOf(false) }
     var manageCategories by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
+    var policyCategory by remember { mutableStateOf<SuwayomiCategory?>(null) }
     var categoryName by remember { mutableStateOf("") }
     var categoryBusy by remember { mutableStateOf(false) }
     var categoryMessage by remember { mutableStateOf("") }
@@ -1026,6 +1027,9 @@ private fun Library(client: SuwayomiClient) {
                 if(displayError.isNotBlank())Text(displayError,color=MaterialTheme.colorScheme.error)
             }},
             confirmButton={TextButton(enabled=!displayBusy,onClick={displayOpen=false}){Text("Close")}})
+        policyCategory?.let{target->
+            CategoryPolicyDialog(client,target){policyCategory=null;manageCategories=true;revision++}
+        }
         if(manageCategories) AlertDialog(
             onDismissRequest={if(!categoryBusy)manageCategories=false},
             title={Text("Manage categories")},
@@ -1050,6 +1054,7 @@ private fun Library(client: SuwayomiClient) {
                         TextButton(enabled=!categoryBusy&&index>0,onClick={move(category,index)}){Text("Up")}
                         TextButton(enabled=!categoryBusy&&index<custom.lastIndex,onClick={move(category,index+2)}){Text("Down")}
                         TextButton(enabled=!categoryBusy,onClick={editingCategory=category;categoryName=category.name;categoryMessage=""}){Text("Rename")}
+                        TextButton(enabled=!categoryBusy,onClick={manageCategories=false;policyCategory=category}){Text("Policy")}
                     }
                 }
                 if(editingCategory!=null) TextButton(enabled=!categoryBusy,onClick={editingCategory=null;categoryName="";categoryMessage=""}){Text("Create new instead")}
@@ -1328,9 +1333,113 @@ private fun ChapterFeed(client: SuwayomiClient, history: Boolean) {
     }
 }
 
+@Composable
+private fun CategoryPolicyDialog(client:SuwayomiClient,category:SuwayomiCategory,close:()->Unit) {
+    var original by remember(category.id){mutableStateOf<SuwayomiCategoryPolicy?>(null)}
+    var draft by remember(category.id){mutableStateOf<SuwayomiCategoryPolicy?>(null)}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var revision by remember{mutableStateOf(0)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,category.id,revision){
+        val result=request{client.categoryPolicy(category.id)}
+        original=result.getOrNull();draft=original
+        message=if(result.isFailure)"Policy unavailable. Reload to retry." else ""
+    }
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Category policy · "+category.name)},
+        text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){
+            val p=draft
+            if(p!=null){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(p.defaultForNew,{draft=p.copy(defaultForNew=it)},enabled=!busy)
+                    Text("Default for new library titles")
+                }
+                Text("Library updates")
+                CategoryInclusion.entries.forEach{value->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected=p.update==value,onClick={draft=p.copy(update=value)},enabled=!busy)
+                        Text(value.name.lowercase().replaceFirstChar{it.uppercase()})
+                    }
+                }
+                Text("Automatic downloads")
+                CategoryInclusion.entries.forEach{value->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected=p.download==value,onClick={draft=p.copy(download=value)},enabled=!busy)
+                        Text(value.name.lowercase().replaceFirstChar{it.uppercase()})
+                    }
+                }
+                Text("Unset follows server policy; included update categories take precedence over unset categories. Excluded categories are skipped by normal updates.",style=MaterialTheme.typography.bodySmall)
+            }
+            if(message.isNotBlank())Text(message)
+            TextButton(enabled=!busy,onClick={revision++}){Text("Reload policy")}
+        }},
+        confirmButton={Button(enabled=!busy&&original!=null&&draft!=null&&original!=draft,onClick={
+            val before=original?:return@Button
+            val next=draft?:return@Button
+            busy=true
+            scope.launchProtected(operations){
+                try{val saved=withContext(Dispatchers.IO){client.saveCategoryPolicy(before,next)}
+                    original=saved;draft=saved;message="Policy saved."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){original=null;message="Policy not confirmed. Reload before retrying."}
+                finally{busy=false}
+            }
+        }){Text("Save policy")}},
+        dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+}
+
+@Composable
+private fun UpdatePreferencesDialog(client:SuwayomiClient,close:()->Unit) {
+    var original by remember{mutableStateOf<SuwayomiUpdatePreferences?>(null)}
+    var draft by remember{mutableStateOf<SuwayomiUpdatePreferences?>(null)}
+    var hours by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    var revision by remember{mutableStateOf(0)}
+    val scope=rememberCoroutineScope()
+    val operations=LocalOperations.current
+    LaunchedEffect(client,revision){
+        val result=request{client.updatePreferences()}
+        original=result.getOrNull();draft=original
+        hours=original?.intervalHours?.toString().orEmpty()
+        message=if(result.isFailure)"Schedule unavailable. Reload to retry." else ""
+    }
+    val interval=hours.toDoubleOrNull()
+    val valid=interval!=null&&(interval==original?.intervalHours||SuwayomiUpdatePreferences.validInterval(interval))
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Automatic library updates")},
+        text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){
+            draft?.let{p->
+                OutlinedTextField(hours,{hours=it.take(20)},enabled=!busy,singleLine=true,label={Text("Interval in hours (0 disables)")},isError=!valid)
+                Text("6–8760 hours, or 0 to disable. Uses Suwayomi's existing scheduler while the backend is running.",style=MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(p.skipUnread,{draft=p.copy(skipUnread=it)},enabled=!busy);Text("Skip titles with unread chapters")}
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(p.skipNotStarted,{draft=p.copy(skipNotStarted=it)},enabled=!busy);Text("Skip titles not started")}
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(p.skipCompleted,{draft=p.copy(skipCompleted=it)},enabled=!busy);Text("Skip completed titles")}
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(p.refreshMetadata,{draft=p.copy(refreshMetadata=it)},enabled=!busy);Text("Refresh metadata and covers")}
+            }
+            Text("Changes apply to the existing backend, including its web interface. Category and manga update rules still apply.",style=MaterialTheme.typography.bodySmall)
+            if(message.isNotBlank())Text(message)
+            TextButton(enabled=!busy,onClick={revision++}){Text("Reload settings")}
+        }},
+        confirmButton={Button(enabled=!busy&&valid&&original!=null&&draft!=null&&draft?.copy(intervalHours=interval?:0.0)!=original,onClick={
+            val before=original?:return@Button
+            val next=draft?.copy(intervalHours=interval?:return@Button)?:return@Button
+            busy=true
+            scope.launchProtected(operations){
+                try{val saved=withContext(Dispatchers.IO){client.saveUpdatePreferences(before,next)}
+                    original=saved;draft=saved;hours=saved.intervalHours.toString();message="Schedule saved."
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){original=null;message="Schedule not confirmed. Reload before retrying."}
+                finally{busy=false}
+            }
+        }){Text("Save schedule")}},
+        dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+}
+
 /** Explicit remote update action; local reload remains unchanged. */
 @Composable
 private fun LibraryUpdateDialog(client:SuwayomiClient,close:()->Unit) {
+    var scheduleOpen by remember{mutableStateOf(false)}
     var status by remember { mutableStateOf<SuwayomiLibraryUpdate?>(null) }
     var categories by remember { mutableStateOf<List<SuwayomiCategory>?>(null) }
     var categoryId by remember { mutableStateOf<Int?>(null) }
@@ -1345,7 +1454,8 @@ private fun LibraryUpdateDialog(client:SuwayomiClient,close:()->Unit) {
         result.fold({(s,c)->status=s;categories=c;if(categoryId!=null&&c.none{it.id==categoryId})categoryId=null},
             {status=null;categories=null;message="Update status unavailable. Reload to check."})
     }
-    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Library update")},
+    if(scheduleOpen)UpdatePreferencesDialog(client){scheduleOpen=false;revision++}
+    else AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Library update")},
         text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             val s=status
             if(s!=null) {
@@ -1364,6 +1474,7 @@ private fun LibraryUpdateDialog(client:SuwayomiClient,close:()->Unit) {
             Text("Contacts configured manga sources. A selected category requests a forced category update; all categories use server update rules.",style=MaterialTheme.typography.bodySmall)
             if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
             TextButton(enabled=!busy,onClick={revision++}){Text("Reload status")}
+            TextButton(enabled=!busy,onClick={scheduleOpen=true}){Text("Automatic update settings")}
         }},
         confirmButton={Button(enabled=status?.running==false&&categories!=null&&!busy,onClick={confirm=true}){Text("Request update")}},
         dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
