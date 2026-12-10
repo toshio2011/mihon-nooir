@@ -66,8 +66,13 @@ data class SuwayomiMangaCard(
 
 data class SuwayomiMigrationSnapshot(val id:Int,val title:String,val source:String?,val inLibrary:Boolean,
     val categories:Set<Int>,val chapters:List<SuwayomiChapter>)
+data class SuwayomiMigrationNotes(val original:String?,val destination:String?) {
+    // Do not overwrite any existing nonempty note, even if the source differs.
+    val canCopy:Boolean get()=!original.isNullOrEmpty()&&destination.isNullOrEmpty()
+    val conflict:Boolean get()=!original.isNullOrEmpty()&&!destination.isNullOrEmpty()&&original!=destination
+}
 data class SuwayomiMigrationPlan(val original:SuwayomiMigrationSnapshot,val destination:SuwayomiMigrationSnapshot,
-    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>)
+    val markRead:List<Int>,val bookmark:List<Int>,val unmatched:Int,val categories:Set<Int>,val notes:SuwayomiMigrationNotes?=null)
 /** Conservative copy mode: match only unique positive chapter numbers on both sides.
  * No source cleanup, no page offsets across different editions, no false flag writes.
  */
@@ -353,13 +358,17 @@ class SuwayomiClient(
         return SuwayomiMigrationSnapshot(id,details.title,details.sourceName,mangaInLibrary(id),
             mangaCategoryIds(id).filter{it>0}.toSet(),details.chapters.sortedBy{it.id})
     }
-    fun previewMangaCopy(originalId:Int,destinationId:Int):SuwayomiMigrationPlan {
+    fun previewMangaCopy(originalId:Int,destinationId:Int,copyNotes:Boolean=false):SuwayomiMigrationPlan {
         require(originalId!=destinationId)
-        return planMangaCopy(migrationSnapshot(originalId),migrationSnapshot(destinationId))
+        val plan=planMangaCopy(migrationSnapshot(originalId),migrationSnapshot(destinationId))
+        if(!copyNotes)return plan
+        // Existing note reader refuses unknown/chunked formats. Fail review
+        // rather than treating unsupported metadata as an empty note.
+        return plan.copy(notes=SuwayomiMigrationNotes(mangaNote(originalId),mangaNote(destinationId)))
     }
     fun executeMangaCopy(reviewed:SuwayomiMigrationPlan) {
         require(!libraryUpdateStatus().running) { "Library update running; reload" }
-        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id)==reviewed) { "Manga changed; review again" }
+        require(previewMangaCopy(reviewed.original.id,reviewed.destination.id,reviewed.notes!=null)==reviewed) { "Manga changed; review again" }
         val id=reviewed.destination.id
         // Copy first and only; no cleanup phase. A partial failure is recoverable
         // by reviewing fresh state and copying only remaining positive flags.
@@ -369,6 +378,12 @@ class SuwayomiClient(
         setMangaCategories(id,currentCategories,currentCategories+reviewed.categories)
         reviewed.markRead.chunked(500).forEach{updateChapterFlags(id,it,read=true)}
         reviewed.bookmark.chunked(500).forEach{updateChapterFlags(id,it,bookmarked=true)}
+        reviewed.notes?.let{notes->
+            require(mangaNote(reviewed.original.id)==notes.original&&mangaNote(id)==notes.destination) { "Notes changed; review again" }
+            if(notes.canCopy)saveMangaNote(id,notes.destination,requireNotNull(notes.original))
+            require(mangaNote(id)==(if(notes.canCopy)notes.original else notes.destination))
+            require(mangaNote(reviewed.original.id)==notes.original)
+        }
         val after=migrationSnapshot(id)
         require(after.inLibrary&&after.categories.containsAll(reviewed.categories))
         val chapters=after.chapters.associateBy{it.id}

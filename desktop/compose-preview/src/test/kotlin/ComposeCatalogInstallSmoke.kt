@@ -4,6 +4,10 @@ import com.sun.net.httpserver.HttpServer
 import dev.nooir.desktop.suwayomi.DesktopBackupTransport
 import dev.nooir.desktop.suwayomi.SuwayomiClient
 import dev.nooir.desktop.suwayomi.CategoryInclusion
+import dev.nooir.desktop.suwayomi.SuwayomiChapter
+import dev.nooir.desktop.suwayomi.SuwayomiMigrationSnapshot
+import dev.nooir.desktop.suwayomi.SuwayomiMigrationNotes
+import dev.nooir.desktop.suwayomi.planMangaCopy
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -316,6 +320,26 @@ fun main() {
         check(java.nio.file.Files.readString(file)==invalid)
         println("PASS: library display persistence, original default and invalid-file protection")
     } finally { displayRoot.toFile().deleteRecursively() }
+    // Duplicate and missing chapter matches must never write ambiguous flags.
+    val from=SuwayomiMigrationSnapshot(1,"Original","A",true,setOf(2),listOf(
+        SuwayomiChapter(10,"1",1.0,1,true,true,3,true),
+        SuwayomiChapter(11,"2",2.0,2,false,true,0,false),
+        SuwayomiChapter(12,"2 alt",2.0,3,false,false,0,true),
+        SuwayomiChapter(13,"3",3.0,4,false,true,0,false),
+        SuwayomiChapter(14,"4",4.0,5,false,false,0,true)))
+    val to=SuwayomiMigrationSnapshot(2,"Destination","B",false,setOf(3),listOf(
+        SuwayomiChapter(20,"1",1.0,1,false,false,0,false),
+        SuwayomiChapter(21,"2",2.0,2,false,false,0,false),
+        SuwayomiChapter(22,"4",4.0,3,false,true,0,true)))
+    val preview=planMangaCopy(from,to)
+    check(preview.markRead==listOf(20)&&preview.bookmark==listOf(20)&&preview.unmatched==3&&preview.categories==setOf(2,3))
+    check(runCatching{planMangaCopy(from,from)}.isFailure)
+    check(runCatching{planMangaCopy(from,to.copy(chapters=to.chapters.map{it.copy(read=null)}))}.isFailure)
+    check(SuwayomiMigrationNotes("original",null).canCopy)
+    check(SuwayomiMigrationNotes("original","").canCopy)
+    check(SuwayomiMigrationNotes("original","existing").conflict&&!SuwayomiMigrationNotes("original","existing").canCopy)
+    check(!SuwayomiMigrationNotes("same","same").conflict&&!SuwayomiMigrationNotes("same","same").canCopy)
+    println("PASS: migration ambiguity refusal, positive-only flags, category union and note conflict preservation")
     // Explicit CI-only opt-in. Default smoke runs remain network-free.
     System.getenv("NOOIR_REAL_EXTENSION_FIXTURE_JAR")?.let { verifyRealSignedFixture(java.io.File(it)) }
 }
@@ -457,7 +481,8 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         val destination=client.browse(sourceId,dev.nooir.desktop.suwayomi.SuwayomiBrowseMode.SEARCH,searchTerm="Migration").mangas.single()
         check(destination.id!=card.id&&destination.title=="Nooir Migration Destination")
         client.refreshManga(destination.id)
-        val copy=client.previewMangaCopy(card.id,destination.id)
+        val copy=client.previewMangaCopy(card.id,destination.id,copyNotes=true)
+        check(copy.notes?.canCopy==true)
         check(copy.markRead.size==1&&copy.bookmark.size==1&&copy.unmatched==0)
         check(runCatching{client.previewMangaCopy(card.id,card.id)}.isFailure)
         client.executeMangaCopy(copy)
@@ -466,7 +491,15 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         check(client.manga(card.id).chapters.single().let{it.read==true&&it.bookmarked==true&&it.downloaded})
         check(client.mangaNote(card.id)==fixtureNote)
         check(client.mangaCategoryIds(destination.id).contains(firstCategory.id))
+        check(client.mangaNote(destination.id)==fixtureNote)
         check(runCatching{client.executeMangaCopy(copy)}.isFailure)
+        val differentNote="Keep destination note"
+        check(client.saveMangaNote(destination.id,fixtureNote,differentNote)==differentNote)
+        val conflict=client.previewMangaCopy(card.id,destination.id,copyNotes=true)
+        check(conflict.notes?.conflict==true)
+        client.executeMangaCopy(conflict)
+        check(client.mangaNote(destination.id)==differentNote&&client.mangaNote(card.id)==fixtureNote)
+        println("PASS: real optional plain note copy and existing destination note preservation")
         println("PASS: real copy-mode manga migration preserves original download, note and flags; stale plan refused")
     } catch (failure:Throwable) {
         val log=root.resolve("server-output.log").toFile()

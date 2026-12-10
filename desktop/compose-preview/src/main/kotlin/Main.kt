@@ -1355,6 +1355,7 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
     var query by remember{mutableStateOf(title.take(200))}
     var results by remember{mutableStateOf<SuwayomiBrowsePage?>(null)}
     var plan by remember{mutableStateOf<SuwayomiMigrationPlan?>(null)}
+    var copyNotes by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var done by remember{mutableStateOf(false)}
@@ -1384,8 +1385,12 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
     AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Copy manga to another source")},
         text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Original: "+title)
-            Text("Copy mode keeps the original manga, downloads and notes. Only library membership, categories and uniquely matched read/bookmarked chapters are copied. Tracker links, page offsets and metadata are not copied.")
+            Text("Copy mode keeps the original manga, downloads and notes. Library membership, categories and uniquely matched read/bookmarked chapters are copied. Optionally copy a plain note to an empty destination. Tracker links, page offsets and other metadata are not copied.")
             if(!done){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(copyNotes,{copyNotes=it;plan=null},enabled=!busy)
+                    Text("Copy note only if destination has no note")
+                }
                 if(source==null){
                     sourcePage?.let{page->
                         page.sources.forEach{item->
@@ -1408,7 +1413,7 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
                                 work{
                                     plan=withContext(Dispatchers.IO){
                                         client.refreshManga(candidate.id)
-                                        client.previewMangaCopy(originalId,candidate.id)
+                                        client.previewMangaCopy(originalId,candidate.id,copyNotes)
                                     }
                                 }
                             }){Text(candidate.title+" · "+candidate.author.orEmpty())}
@@ -1423,6 +1428,13 @@ private fun MangaCopyDialog(client:SuwayomiClient,originalId:Int,title:String,cl
                     Text("Destination: "+reviewed.destination.title+" · "+reviewed.destination.source.orEmpty(),style=MaterialTheme.typography.titleSmall)
                     Text("Mark read: "+reviewed.markRead.size+" · Bookmarks: "+reviewed.bookmark.size+" · Unmatched flagged chapters: "+reviewed.unmatched)
                     Text("Categories after copy: at least "+reviewed.categories.size)
+                    reviewed.notes?.let{notes->
+                        Text(when{
+                            notes.canCopy->"Original note will be copied into the empty destination."
+                            notes.conflict->"Destination already has a different note. Both notes will be preserved."
+                            else->"No note change needed."
+                        })
+                    }
                     Text("Review both titles. A failed copy may leave some destination changes already applied; the original is not removed.")
                     Button(enabled=!busy,onClick={
                         work{withContext(Dispatchers.IO){client.executeMangaCopy(reviewed)}
