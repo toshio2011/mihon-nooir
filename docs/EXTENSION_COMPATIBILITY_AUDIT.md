@@ -86,3 +86,26 @@ Each row must use exact package version/digest, reviewed signer, test endpoint a
 - [ ] Fix confirmed low-risk issues; experimental changes separate; no second backend.
 - [ ] Regression: reading, offline/download, bookmarks, progress, chapter ordering, backup, XTC/XTCH/CBZ/EPUB, oversized CBZ preview and export.
 - [ ] Update guides after verified behaviors; stable binary gate separate, no third-party APK bundled.
+
+
+## 2026-12-10 unified acceptance checkpoint (supersedes earlier synthetic runtime status)
+
+Exact unified source [fb7ce0f8](https://github.com/toshio2011/mihon-nooir/commit/fb7ce0f88252cd4202964f26079603d6e88767b7), [backend real-server run 48510141224](https://github.com/toshio2011/mihon-nooir/actions/runs/48510141224), [desktop run 48510141085](https://github.com/toshio2011/mihon-nooir/actions/runs/48510141085). Both passed. This is synthetic/authorized localhost acceptance, not third-party extension certification. No production backend trust pin or Android loader change.
+
+| Operation | JVM backend + native desktop transport |
+|---|---|
+| Signed synthetic 1.6.1 APK initial install | PASS; retained exact APK digest, verified signer, installed JAR identity |
+| Unsigned install | PASS rejection before source registration |
+| Source discovery and manga/chapter/image path | PASS for synthetic fixture |
+| Chapter download and CBZ export | PASS |
+| Catalog refresh and newer version discovery | PASS |
+| Reviewed 1.6.1 to 1.6.2 APK upgrade | PASS through actual desktop transport |
+| Changed reviewed digest / unsigned / wrong-signer / tampered target / stale replay | PASS rejection |
+| Existing library, notes, downloaded chapter flags and restart | PASS |
+| Prior JAR retention | PASS; not equivalent to automatic rollback |
+| Same-repository continuity / ambiguity | PASS policy-level tests; actual multi-repository race acceptance open |
+| Standalone raw JAR and legacy unknown signer | PARTIAL: first-install compatibility retained; no cryptographic APK provenance, reviewed update unavailable |
+| Native WebView cookies / rendering / credentials | UNTESTED actual engine; protocol synthetic tests passed [48509540044](https://github.com/toshio2011/mihon-nooir/actions/runs/48509540044) |
+| Android 1.4/1.6 and Windows 1.3–1.6 ranges | Source-declared, not blanket runtime proof |
+
+The catalog inventory remains 2,251 unique packages / 4,010 IDs across 15 catalogs with 12/15 advertised routes parsing. None of the third-party runtime rows is promoted to PASS based on the synthetic fixture. Release gating: no automatic retries or unreviewed upgrade fallback, preserve legacy formats, separately resolve raw-JAR first-install trust, authenticated repository association, rollback and concurrent source use. WebView backend resource admission and cookie lifecycle require actual acceptance. Final packaging workflow is in [PR #208](https://github.com/toshio2011/mihon-nooir/pull/208); its exact build still needs validation.
