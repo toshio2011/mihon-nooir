@@ -296,6 +296,88 @@ class DesktopBackupTransport(endpoint: String) {
         return result
     }
 
+    enum class VerifiedUpdateStage { REVIEW, MUTATION, READBACK }
+    enum class VerifiedUpdateReadback { NOT_CHECKED, OLD_VERSION, TARGET_VERSION, OTHER_STATE, UNAVAILABLE }
+    class VerifiedUpdateFailure(val stage: VerifiedUpdateStage,
+                                val readback: VerifiedUpdateReadback, cause: Exception):
+        IllegalStateException(if(stage == VerifiedUpdateStage.REVIEW)
+            "Update stopped before execution; reload and review again."
+        else "Update outcome requires inspection. Reload installed extensions; do not automatically retry.", cause)
+
+    /**
+     * Candidate transport, intentionally not connected to any UI install button.
+     * Caller must obtain explicit approval and own a validated managed backend.
+     * Never fallback to legacy update, uninstall/reinstall, or automatic retry.
+     */
+    internal fun executeVerifiedCatalogUpdate(
+        approved: DesktopBackupExtensions.Extension,
+        approvedStore: DesktopBackupExtensions.Store,
+        review: VerifiedUpdateReview,
+    ): DesktopBackupExtensions.Extension {
+        var stage = VerifiedUpdateStage.REVIEW
+        fun requireIdle() {
+            val jobs=json("query NooirLibraryUpdateStatus { libraryUpdateStatus { jobsInfo { isRunning } } }")
+                .obj("libraryUpdateStatus").obj("jobsInfo")
+            require(jobs["isRunning"]==false) { "Finish library updates first" }
+            val downloads=json("query NooirDownloadStatus { downloadStatus { state queue { state } } }").obj("downloadStatus")
+            require(downloads.str("state") in setOf("STARTED","STOPPED")) { "Unknown downloader state" }
+            val queue=downloads.list("queue")
+            require(queue.size<=10000 && queue.all{it.asObject().str("state") in setOf("FINISHED","ERROR")}) {
+                "Finish active downloads first"
+            }
+        }
+        fun isTarget(row:DesktopBackupExtensions.Extension?):Boolean =
+            row!=null && row.installed && !row.obsolete &&
+                row.pkgName==review.pkgName && row.indexUrl==review.repository &&
+                row.versionCode==review.targetVersionCode && row.versionName==review.targetVersionName &&
+                row.sources==approved.sources
+        try {
+            requireIdle()
+            require(reviewCatalogUpdate(approved,approvedStore)==review) { "Update review changed" }
+            requireIdle()
+            require(exactCatalogExtension(approved.pkgName)==approved &&
+                extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore) {
+                "Installed extension or repository changed"
+            }
+            val values=linkedMapOf(
+                "pkgName" to review.pkgName, "repository" to review.repository,
+                "installedVersionCode" to review.installedVersionCode.toString(),
+                "installedVersionName" to review.installedVersionName,
+                "installedSignerSha256" to review.installedSignerSha256, "installedApkSha256" to review.installedApkSha256,
+                "targetVersionCode" to review.targetVersionCode.toString(), "targetVersionName" to review.targetVersionName,
+                "targetApkSha256" to review.targetApkSha256, "targetSignerSha256" to review.targetSignerSha256)
+            val args=values.entries.joinToString(","){(key,value)->key+":"+MiniJson.quote(value)}
+            stage=VerifiedUpdateStage.MUTATION
+            val returned=json("mutation NooirExecuteVerifiedUpdate { executeReviewedExtensionUpdate(input: { "+args+
+                " }) { "+values.keys.joinToString(" ")+" } }").obj("executeReviewedExtensionUpdate")
+            require(values.all{(key,value)->returned[key]==value}) { "Update response identity mismatch" }
+            stage=VerifiedUpdateStage.READBACK
+            val current=exactCatalogExtension(approved.pkgName)
+            require(isTarget(current) && extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore) {
+                "Updated extension state not confirmed"
+            }
+            return requireNotNull(current)
+        } catch(e:java.util.concurrent.CancellationException){throw e}
+        catch(e:InterruptedException){
+            Thread.currentThread().interrupt()
+            throw VerifiedUpdateFailure(stage,if(stage==VerifiedUpdateStage.REVIEW)VerifiedUpdateReadback.NOT_CHECKED else VerifiedUpdateReadback.UNAVAILABLE,e)
+        } catch(e:Exception){
+            val readback=if(stage==VerifiedUpdateStage.REVIEW) VerifiedUpdateReadback.NOT_CHECKED else try {
+                val current=exactCatalogExtension(approved.pkgName)
+                when {
+                    current==approved -> VerifiedUpdateReadback.OLD_VERSION
+                    isTarget(current) -> VerifiedUpdateReadback.TARGET_VERSION
+                    else -> VerifiedUpdateReadback.OTHER_STATE
+                }
+            } catch(interrupted:InterruptedException) {
+                Thread.currentThread().interrupt()
+                VerifiedUpdateReadback.UNAVAILABLE
+            } catch(cancelled:java.util.concurrent.CancellationException){throw cancelled}
+            catch(failed:Exception){VerifiedUpdateReadback.UNAVAILABLE}
+            throw VerifiedUpdateFailure(stage,readback,e)
+        }
+    }
+
     /** Explicit reviewed removal of an installed third-party package only.
      * No manga, chapter, download or note deletion is requested.
      */
