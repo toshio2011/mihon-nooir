@@ -38,6 +38,9 @@ internal fun ComposeExtensions(back: () -> Unit) {
     var approval by remember { mutableStateOf<ExtensionApproval?>(null) }
     var removal by remember { mutableStateOf<DesktopBackupExtensions.Extension?>(null) }
     var updateReview by remember { mutableStateOf<DesktopBackupExtensions.Extension?>(null) }
+    var verifiedUpdate by remember { mutableStateOf<DesktopBackupTransport.VerifiedUpdateReview?>(null) }
+    var verifyingUpdate by remember { mutableStateOf(false) }
+    var updateReviewMessage by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var repositoryUrl by remember { mutableStateOf("") }
     var addConfirmation by remember { mutableStateOf(false) }
@@ -113,7 +116,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
                         .sortedBy { it.name.lowercase() }
                 }
                 Text("${rows.size} extensions")
-                if(tab=="Updates")Text("The backend reports update availability, not a verified target version or APK signature. Update execution is unavailable until the backend can verify the exact artifact before loading it.",style=MaterialTheme.typography.bodySmall)
+                if(tab=="Updates")Text("Review an update to ask the managed backend to verify the actual APK, version and signer. Installation remains disabled in this preview.",style=MaterialTheme.typography.bodySmall)
                 if (tab == "Available") Text("Reload reads cached entries. Refresh catalogue checks configured repositories for current versions before approval.",
                     style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f)) {
@@ -135,7 +138,7 @@ internal fun ComposeExtensions(back: () -> Unit) {
                             }
                         }, trailingContent = {
                             if (item.installed) Row(verticalAlignment=Alignment.CenterVertically) {
-                                if(item.hasUpdate==true&&!item.obsolete)TextButton(onClick={updateReview=item},enabled=!installing){Text("Review update")}
+                                if(item.hasUpdate==true&&!item.obsolete)TextButton(onClick={verifiedUpdate=null;updateReviewMessage="";updateReview=item},enabled=!installing&&!verifyingUpdate){Text("Review update")}
                                 else Text("Installed")
                                 TextButton(onClick={removal=item},enabled=!installing && item.sources.isNotEmpty() &&
                                     0L !in item.sources && item.versionCode!=null && !item.versionName.isNullOrBlank()) { Text("Uninstall") }
@@ -149,17 +152,40 @@ internal fun ComposeExtensions(back: () -> Unit) {
             }
         }
     }
-    updateReview?.let{item->
-        AlertDialog(onDismissRequest={updateReview=null},title={Text("Extension update review")},
-            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(item.name)
+    updateReview?.let { item ->
+        val store = snapshot?.stores?.singleOrNull { it.indexUrl == item.indexUrl }
+        val verified = verifiedUpdate
+        AlertDialog(onDismissRequest = { if (!verifyingUpdate) { updateReview=null;verifiedUpdate=null } },
+            title = { Text("Extension update review") },
+            text = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(item.name, style=MaterialTheme.typography.titleMedium)
                 Text(item.pkgName)
-                Text("Installed version: "+(item.versionName?:"Unknown"))
-                Text("Catalogue repository: "+(item.indexUrl?:"Unknown"))
-                Text("Target version, exact bytes and signer continuity are not verified by the pinned update API. No update, uninstall or reinstall is requested by this review.")
-                Text("Refresh the catalogue to review current availability. Existing extensions remain unchanged.")
+                Text("Installed version: "+(item.versionName ?: "Unknown"))
+                Text("Catalogue repository: "+(item.indexUrl ?: "Unknown"))
+                if(verifyingUpdate) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(updateReviewMessage.isNotBlank()) Text(updateReviewMessage)
+                if(verified!=null) {
+                    Text("Verified target: ${verified.targetVersionName} (${verified.targetVersionCode})")
+                    Text("Matching installed signer SHA-256:",style=MaterialTheme.typography.bodySmall)
+                    Text(verified.targetSignerSha256,style=MaterialTheme.typography.bodySmall)
+                    Text("Target APK SHA-256:",style=MaterialTheme.typography.bodySmall)
+                    Text(verified.targetApkSha256,style=MaterialTheme.typography.bodySmall)
+                    Text("Verification is read-only. No update has been installed.")
+                } else Text("Verification contacts the configured repository and checks the APK against the installed signer. Unsupported backends or legacy installations cannot supply verified evidence.")
+                Text("Update execution is not enabled in this preview.")
             }},
-            confirmButton={TextButton(onClick={updateReview=null}){Text("Close")}})
+            confirmButton={Button(onClick={
+                val reviewedStore=store ?: return@Button
+                verifyingUpdate=true; installing=true; verifiedUpdate=null;updateReviewMessage=""
+                scope.launchProtected(operations) {
+                    try {
+                        verifiedUpdate=withContext(Dispatchers.IO){api.reviewCatalogUpdate(item,reviewedStore)}
+                    } catch(e:CancellationException){throw e}
+                    catch(e:Exception){updateReviewMessage="Verified update review unavailable. The backend may not support verification, the installed signer may be unknown, or the target may have changed. No installation requested."}
+                    finally { verifyingUpdate=false;installing=false }
+                }
+            },enabled=store!=null&&!verifyingUpdate&&verified==null){Text("Verify APK")}},
+            dismissButton={TextButton(onClick={updateReview=null;verifiedUpdate=null},enabled=!verifyingUpdate){Text("Close")}})
     }
     if (addConfirmation) AlertDialog(onDismissRequest = { addConfirmation = false },
         title = { Text("Add trusted repository?") },

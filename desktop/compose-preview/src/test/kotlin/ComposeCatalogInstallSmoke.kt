@@ -26,6 +26,8 @@ fun main() {
     val fullQueries = AtomicInteger(0)
     val duplicateRows = AtomicBoolean(false)
     val updateAvailable = AtomicBoolean(false)
+    val verifiedReviewCalls = AtomicInteger(0)
+    val reviewMode = java.util.concurrent.atomic.AtomicReference("valid")
     val membership = AtomicBoolean(false)
     val categoryIds = java.util.concurrent.atomic.AtomicReference(setOf(1))
     val createdCategory = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -156,6 +158,21 @@ fun main() {
                     val queue=if(pendingDownloads.get())"""{"state":"QUEUED","tries":0,"position":0,"chapter":{"id":3,"mangaId":1,"name":"Fixture"},"manga":{"id":1,"title":"Fixture"}}""" else ""
                     """{"data":{"downloadStatus":{"state":"STOPPED","queue":[$queue]}}}"""
                 }
+                "NooirVerifyUpdateReview" in q -> {
+                    verifiedReviewCalls.incrementAndGet()
+                    val mode = reviewMode.get()
+                    if(mode=="unsupported") """{"errors":[{"message":"Unknown field"}]}"""
+                    else {
+                        val signer="a".repeat(64)
+                        val targetSigner=if(mode=="signer") "b".repeat(64) else signer
+                        val targetHash=if(mode=="digest") "invalid" else "c".repeat(64)
+                        val targetVersion=if(mode=="downgrade") "6" else "8"
+                        val repo=if(mode=="repo") "https://other.example/repo.json" else url
+                        val result="""{"data":{"reviewExtensionUpdate":{"pkgName":"synthetic.catalog","repository":"$repo","installedVersionCode":"7","installedVersionName":"1.7","installedSignerSha256":"$signer","installedApkSha256":"${"d".repeat(64)}","targetVersionCode":"$targetVersion","targetVersionName":"1.8","targetApkSha256":"$targetHash","targetSignerSha256":"$targetSigner"}}}"""
+                        if(mode=="stale") version.set("9")
+                        result
+                    }
+                }
                 "NooirUninstallExtension" in q -> {
                     check("uninstall: true" in q && installed.compareAndSet(true,false))
                     uninstallWrites.incrementAndGet()
@@ -218,6 +235,18 @@ fun main() {
         updateAvailable.set(true)
         val advertised=requireNotNull(api.exactCatalogExtension(item.pkgName))
         check(advertised.installed&&advertised.hasUpdate==true&&advertised.versionCode==7L&&calls.get()==3)
+        val verified=api.reviewCatalogUpdate(advertised,store)
+        check(verified.targetVersionCode==8L&&verified.installedVersionCode==7L&&verified.targetSignerSha256=="a".repeat(64))
+        check(verified.targetApkSha256=="c".repeat(64)&&verifiedReviewCalls.get()==1&&calls.get()==3)
+        for(mode in listOf("unsupported","signer","digest","downgrade","repo","stale")){
+            reviewMode.set(mode)
+            check(runCatching{api.reviewCatalogUpdate(advertised,store)}.isFailure)
+            check(calls.get()==3)
+        }
+        version.set("7");reviewMode.set("valid")
+        check(runCatching{api.reviewCatalogUpdate(advertised.copy(versionCode=6L),store)}.isFailure)
+        check(verifiedReviewCalls.get()==7)
+        println("PASS: verified read-only update review, unsupported backend, signer/digest/version/repository mismatch and stale readback rejection")
         updateAvailable.set(false)
         check(api.exactCatalogExtension(item.pkgName)?.hasUpdate==false&&calls.get()==3)
         println("PASS: read-only update availability, installed version unchanged and no install mutation")

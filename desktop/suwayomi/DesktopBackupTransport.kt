@@ -237,6 +237,65 @@ class DesktopBackupTransport(endpoint: String) {
             throw CatalogInstallFailure(stage, e, readback)
         }
     }
+    /** Evidence returned by a managed backend; this is not an execution token. */
+    data class VerifiedUpdateReview(
+        val pkgName: String,
+        val repository: String,
+        val installedVersionCode: Long,
+        val installedVersionName: String,
+        val installedSignerSha256: String,
+        val installedApkSha256: String,
+        val targetVersionCode: Long,
+        val targetVersionName: String,
+        val targetApkSha256: String,
+        val targetSignerSha256: String,
+    )
+
+    /** Explicit read-only artifact verification. Never calls the legacy updater.
+     * The original pinned server lacks this API: report unavailable, not verified.
+     */
+    fun reviewCatalogUpdate(approved: DesktopBackupExtensions.Extension,
+                            approvedStore: DesktopBackupExtensions.Store): VerifiedUpdateReview {
+        require(approved.installed && approved.hasUpdate == true && !approved.obsolete &&
+            approved.pkgName.length <= 128 &&
+            approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
+            approved.versionCode != null && approved.versionCode >= 0 &&
+            !approved.versionName.isNullOrBlank() && approved.sources.isNotEmpty() &&
+            0L !in approved.sources && approved.indexUrl == approvedStore.indexUrl) {
+            "Select an installed extension with a current update"
+        }
+        val identity = DesktopBackupInspector.Store(approvedStore.name, approvedStore.indexUrl,
+            approvedStore.signingKey, approvedStore.legacy, approvedStore.extensionListUrl.orEmpty())
+        require(identity.reviewableHttps && approvedStore.signingKey.isNotBlank()) { "Repository requires review" }
+        fun checkCurrent() {
+            require(exactCatalogExtension(approved.pkgName) == approved &&
+                extensionStores().singleOrNull { it.indexUrl == approvedStore.indexUrl } == approvedStore) {
+                "Catalogue or repository changed; reload and review again"
+            }
+        }
+        checkCurrent()
+        val fields = "pkgName repository installedVersionCode installedVersionName installedSignerSha256 installedApkSha256 targetVersionCode targetVersionName targetApkSha256 targetSignerSha256"
+        val row = json("mutation NooirVerifyUpdateReview { reviewExtensionUpdate(input: { pkgName: " +
+            MiniJson.quote(approved.pkgName) + " }) { " + fields + " } }").obj("reviewExtensionUpdate")
+        fun sha(key: String): String = row.str(key).also {
+            require(it.matches(Regex("[0-9a-f]{64}"))) { "Invalid verified digest" }
+        }
+        fun code(key: String): Long = row.str(key).toLongOrNull()
+            ?.takeIf { it >= 0 && it <= Int.MAX_VALUE.toLong() } ?: error("Invalid verified version")
+        val result = VerifiedUpdateReview(row.str("pkgName"), row.str("repository"),
+            code("installedVersionCode"), row.str("installedVersionName"),
+            sha("installedSignerSha256"), sha("installedApkSha256"),
+            code("targetVersionCode"), row.str("targetVersionName"),
+            sha("targetApkSha256"), sha("targetSignerSha256"))
+        require(result.pkgName == approved.pkgName && result.repository == approvedStore.indexUrl &&
+            result.installedVersionCode == approved.versionCode && result.installedVersionName == approved.versionName &&
+            result.targetVersionCode > result.installedVersionCode &&
+            result.targetVersionName.isNotBlank() && result.targetVersionName.length <= 16 &&
+            result.targetSignerSha256 == result.installedSignerSha256) { "Backend review identity mismatch" }
+        checkCurrent()
+        return result
+    }
+
     /** Explicit reviewed removal of an installed third-party package only.
      * No manga, chapter, download or note deletion is requested.
      */
