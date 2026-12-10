@@ -1,0 +1,39 @@
+name: Actual source WebView engine acceptance
+on:
+  pull_request:
+    paths:
+      - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
+      - 'desktop/compose-preview/build.gradle.kts'
+      - '.github/workflows/nooir-real-webview-qa.yml'
+permissions:
+  contents: read
+jobs:
+  real-kcef:
+    if: github.head_ref == 'feature/nooir-native-webview-protocol-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Prepare native browser display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1
+      - name: Obtain pinned official backend for isolated test
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/Suwayomi-Server-v2.4.2366.jar"
+          curl --fail --location --retry 2 --max-time 180 'https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2366/Suwayomi-Server-v2.4.2366.jar' -o "$jar"
+          echo "af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd  $jar" | sha256sum -c -
+      - name: Exercise real browser engine and protocol
+        run: |
+          xvfb-run -a -s '-screen 0 1280x960x24' gradle -p desktop/compose-preview qaRealSourceWebView "-PqaBackendJar=$RUNNER_TEMP/Suwayomi-Server-v2.4.2366.jar" --no-daemon --stacktrace
