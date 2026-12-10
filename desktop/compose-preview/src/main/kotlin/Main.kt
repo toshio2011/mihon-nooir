@@ -252,6 +252,32 @@ internal class AppearancePreferenceStore(private val root:Path=DesktopDataHome.r
         } finally { Files.deleteIfExists(temp) }
     }
 }
+internal enum class LibraryLayout(val label:String,val width:Int) {
+    STANDARD("Standard grid",150), COMPACT("Compact grid",110), LARGE("Large covers",220), LIST("List",150)
+}
+internal data class LibraryDisplayPreferences(val layout:LibraryLayout=LibraryLayout.STANDARD,val unreadBadges:Boolean=true)
+internal class LibraryDisplayStore(private val root:Path=DesktopDataHome.root()) {
+    private val file=root.resolve("library-display-v1.txt")
+    fun load():LibraryDisplayPreferences {
+        if(Files.notExists(file,NOFOLLOW_LINKS))return LibraryDisplayPreferences()
+        require(Files.isRegularFile(file,NOFOLLOW_LINKS))
+        val bytes=Files.newInputStream(file).use{it.readNBytes(257)}
+        require(bytes.size in 1..256)
+        val lines=bytes.toString(Charsets.UTF_8).trimEnd('\r','\n').lines()
+        require(lines.size==3&&lines[0]=="NOOIR_LIBRARY_DISPLAY_V1")
+        return LibraryDisplayPreferences(LibraryLayout.valueOf(lines[1]),lines[2].toBooleanStrict())
+    }
+    fun save(p:LibraryDisplayPreferences) {
+        load()
+        Files.createDirectories(root)
+        val temp=Files.createTempFile(root,".library-display-",".tmp")
+        try {
+            Files.writeString(temp,listOf("NOOIR_LIBRARY_DISPLAY_V1",p.layout.name,p.unreadBadges.toString()).joinToString("\n",postfix="\n"))
+            try { Files.move(temp,file,ATOMIC_MOVE,REPLACE_EXISTING) }
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,file,REPLACE_EXISTING)}
+        } finally { Files.deleteIfExists(temp) }
+    }
+}
 internal fun nooirAppearance(p:AppearancePreferences):ColorScheme {
     val base=if(p.dark) darkColorScheme() else lightColorScheme()
     if(p.accent==NooirAccent.DEFAULT)return base
@@ -924,6 +950,27 @@ private fun Library(client: SuwayomiClient) {
     var categoryMessage by remember { mutableStateOf("") }
     val categoryOperations=LocalOperations.current
     val categoryScope=rememberCoroutineScope()
+    val displayStore=remember { LibraryDisplayStore() }
+    var display by remember { mutableStateOf(LibraryDisplayPreferences()) }
+    var displayReady by remember { mutableStateOf(false) }
+    var displayBusy by remember { mutableStateOf(false) }
+    var displayOpen by remember { mutableStateOf(false) }
+    var displayError by remember { mutableStateOf("") }
+    LaunchedEffect(displayStore) {
+        val result=request { displayStore.load() }
+        display=result.getOrDefault(LibraryDisplayPreferences())
+        if(result.isFailure)displayError="Saved display preferences are invalid; original retained."
+        displayReady=true
+    }
+    fun changeDisplay(next:LibraryDisplayPreferences) {
+        displayBusy=true;displayError=""
+        categoryScope.launchProtected(categoryOperations) {
+            try { withContext(Dispatchers.IO){displayStore.save(next)};display=next }
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){displayError="Display preferences not saved. Original retained."}
+            finally{displayBusy=false}
+        }
+    }
     LaunchedEffect(client, revision) {
         request { client.categories() }.fold({ values ->
             categories = values; categoryError = false
@@ -959,9 +1006,26 @@ private fun Library(client: SuwayomiClient) {
     else Column(Modifier.fillMaxSize().padding(24.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("Library", style = MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))
+            TextButton(enabled=displayReady&&!displayBusy,onClick={displayOpen=true}){Text("Display")}
             TextButton(onClick={editingCategory=null;categoryName="";categoryMessage="";manageCategories=true},
                 enabled=!categoryError&&!categoryBusy){Text("Manage categories")}
         }
+        if(displayOpen) AlertDialog(
+            onDismissRequest={if(!displayBusy)displayOpen=false},title={Text("Library display")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                LibraryLayout.entries.forEach { layout ->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected=display.layout==layout,onClick={changeDisplay(display.copy(layout=layout))},enabled=!displayBusy)
+                        Text(layout.label)
+                    }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=display.unreadBadges,onCheckedChange={changeDisplay(display.copy(unreadBadges=it))},enabled=!displayBusy)
+                    Text("Show unread badges")
+                }
+                if(displayError.isNotBlank())Text(displayError,color=MaterialTheme.colorScheme.error)
+            }},
+            confirmButton={TextButton(enabled=!displayBusy,onClick={displayOpen=false}){Text("Close")}})
         if(manageCategories) AlertDialog(
             onDismissRequest={if(!categoryBusy)manageCategories=false},
             title={Text("Manage categories")},
@@ -1035,13 +1099,29 @@ private fun Library(client: SuwayomiClient) {
                 }
                 if(submittedSearch.isNotBlank())Text("${cards.size} matching titles")
                 if (cards.isEmpty()) Text("No matching titles")
-                LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier = Modifier.weight(1f),
+                if(display.layout==LibraryLayout.LIST) {
+                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        items(cards,key={it.id}){item ->
+                            Card(onClick={selected=item}){
+                                Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                    Cover(client,item,Modifier.width(56.dp).height(80.dp))
+                                    Column(Modifier.weight(1f)){
+                                        Text(item.title,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                        item.author?.takeIf{it.isNotBlank()}?.let{Text(it,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)}
+                                    }
+                                    item.unreadCount?.takeIf{display.unreadBadges&&it>0}?.let{Text(it.toString(),style=MaterialTheme.typography.labelMedium)}
+                                }
+                            }
+                        }
+                    }
+                } else
+                LazyVerticalGrid(GridCells.Adaptive(display.layout.width.dp), modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(cards, key = { it.id }) { item ->
                         Card(onClick = { selected = item }) {
                             Box(Modifier.fillMaxWidth().aspectRatio(0.70f)) {
                                 Cover(client, item, Modifier.fillMaxSize())
-                                item.unreadCount?.takeIf { it > 0 }?.let { count ->
+                                item.unreadCount?.takeIf { display.unreadBadges && it > 0 }?.let { count ->
                                     Surface(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
                                         Text(count.toString(), Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                                     }

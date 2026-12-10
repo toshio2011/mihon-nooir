@@ -233,6 +233,24 @@ fun main() {
         check(java.nio.file.Files.readString(file)=="FUTURE_FORMAT")
         println("PASS: appearance persistence, original default and invalid-file protection")
     } finally { appearanceRoot.toFile().deleteRecursively() }
+    val displayRoot=java.nio.file.Files.createTempDirectory("nooir-library-display-test-")
+    try {
+        val store=LibraryDisplayStore(displayRoot)
+        check(store.load()==LibraryDisplayPreferences())
+        check(store.load().layout.width==150 && store.load().unreadBadges)
+        for(layout in LibraryLayout.entries) for(badges in listOf(true,false)){
+            val choice=LibraryDisplayPreferences(layout,badges)
+            store.save(choice)
+            check(LibraryDisplayStore(displayRoot).load()==choice)
+        }
+        val file=displayRoot.resolve("library-display-v1.txt")
+        val invalid="NOOIR_LIBRARY_DISPLAY_V2\nFUTURE\ntrue\n"
+        java.nio.file.Files.writeString(file,invalid)
+        check(runCatching{store.load()}.isFailure)
+        check(runCatching{store.save(LibraryDisplayPreferences())}.isFailure)
+        check(java.nio.file.Files.readString(file)==invalid)
+        println("PASS: library display persistence, original default and invalid-file protection")
+    } finally { displayRoot.toFile().deleteRecursively() }
     // Explicit CI-only opt-in. Default smoke runs remain network-free.
     System.getenv("NOOIR_REAL_EXTENSION_FIXTURE_JAR")?.let { verifyRealSignedFixture(java.io.File(it)) }
 }
