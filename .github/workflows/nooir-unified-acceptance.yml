@@ -193,6 +193,8 @@ jobs:
             $qa = Join-Path $env:RUNNER_TEMP ('nooir-unified-packaged-' + [guid]::NewGuid().ToString())
             $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
             New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            # Explicit isolation marker required before ComposeBackendSession construction.
+            [IO.File]::WriteAllText((Join-Path $qa '.nooir-isolated-backend-qa'), 'NOOIR_ISOLATED_BACKEND_QA_V1')
             $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
             'existing cache must remain untouched' | Set-Content -LiteralPath $marker
             $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash

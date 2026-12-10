@@ -165,3 +165,12 @@ tasks.register<JavaExec>("qaSourceWebViewProtocol") {
     mainClass.set("dev.nooir.desktop.compose.ComposeSourceWebViewSmokeKt")
     systemProperty("java.awt.headless", "true")
 }
+
+
+tasks.register<JavaExec>("qaRealSourceWebView") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposeRealSourceWebViewSmokeKt")
+    args(providers.gradleProperty("qaBackendJar").orElse("").get())
+    systemProperty("java.awt.headless", "false")
+}

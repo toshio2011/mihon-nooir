@@ -1981,7 +1981,8 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen) {
+        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen,
+            LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
                 title = { Text("Operation in progress") },
