@@ -26,6 +26,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
       - name: Apply exact source integration candidate
         run: |
           set -euo pipefail
@@ -35,11 +38,7 @@ jobs:
         working-directory: upstream
         run: |
           set -euo pipefail
-          mkdir -p AndroidCompat/lib
-          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-stub-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-stub-build.log"; exit 1; }
-          jar tf AndroidCompat/lib/android.jar > "$RUNNER_TEMP/nooir-stubs.txt"
-          grep -Fx android/content/res/Configuration.class "$RUNNER_TEMP/nooir-stubs.txt"
-          grep -Fx android/webkit/RenderProcessGoneDetail.class "$RUNNER_TEMP/nooir-stubs.txt"
+          bash ../tools/backend-unified/regenerate_stubs.sh
       - name: Compile full backend candidate without uploading binaries
         working-directory: upstream
         shell: bash
@@ -55,10 +54,20 @@ jobs:
             fi
           fi
           test "$heap_mb" -ge 4096
+          for attempt in 1 2 3; do
+            if (
           ./gradlew --no-daemon --max-workers=2 \
             "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
             -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar :server:test \
             --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+            ) 2>&1 | tee "$RUNNER_TEMP/nooir-backend-build.log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code (429|502|503)|HTTP (429|502|503)' "$RUNNER_TEMP/nooir-backend-build.log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 30))"
+          done
           jar=$(find server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
           test "$(printf '%s\n' "$jar" | wc -l)" -eq 1
           test -s "$jar"
@@ -73,9 +82,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nooir-provenance-classes"
           javac --release 21 -cp "$jar" -d "$RUNNER_TEMP/nooir-provenance-classes" tools/backend-install-provenance/VerifiedInstallIdentitySmoke.java
           java -cp "$RUNNER_TEMP/nooir-provenance-classes:$jar" dev.nooir.backend.security.VerifiedInstallIdentitySmoke
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.12.1'
       - name: Test actual rebuilt server with signed and unsigned loopback APKs
         shell: bash
         run: |
@@ -117,6 +123,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
       - name: Reconstruct exact reviewed source
         shell: bash
         run: |
@@ -137,11 +146,7 @@ jobs:
           set -euo pipefail
           export PATH="/c/ProgramData/chocolatey/bin:$PATH"
           command -v zip
-          mkdir -p AndroidCompat/lib
-          bash AndroidCompat/getAndroid.sh > "$RUNNER_TEMP/nooir-windows-stub.log" 2>&1 || { tail -80 "$RUNNER_TEMP/nooir-windows-stub.log"; exit 1; }
-          jar tf AndroidCompat/lib/android.jar > "$RUNNER_TEMP/nooir-windows-stubs.txt"
-          grep -Fx android/content/res/Configuration.class "$RUNNER_TEMP/nooir-windows-stubs.txt"
-          grep -Fx android/webkit/RenderProcessGoneDetail.class "$RUNNER_TEMP/nooir-windows-stubs.txt"
+          bash ../tools/backend-unified/regenerate_stubs.sh
       - name: Build Windows backend candidate and run note regression
         working-directory: upstream
         shell: pwsh
@@ -149,9 +154,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
           if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.12.1'
       - name: Build isolated Windows portable image and exercise actual launcher
         shell: pwsh
         run: |
