@@ -337,6 +337,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var preparedImage by remember(client,card.id){mutableStateOf<ReaderPreparedImage?>(null)}
     var wheelTransitionAt by remember(card.id){mutableStateOf<Long?>(null)}
     val ownedBackend=LocalOwnedReadingBackend.current
+    val atomicProgress=LocalManagedBackendQa.current
+    var progressBlocked by remember(card.id,chapter.id){mutableStateOf(false)}
     val localPositions=remember{OnlineReadingPositionStore()}
     var localStatus by remember(card.id,chapter.id){mutableStateOf("")}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
@@ -474,6 +476,21 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
             val name=chapter.name
             val result=request{localPositions.saveFurthest("managed-loopback",current,card.title,name,localPage)}
             localStatus=if(result.isSuccess)"Position saved on this desktop." else "Local resume could not be saved."
+            // Only the isolated, verified backend advertises the atomic mutation.
+            // A stale result or uncertain reply stops automatic server writes
+            // for this chapter; local resume remains available.
+            val expected=savedPage
+            if(atomicProgress && !progressBlocked && expected!=null && localPage>expected){
+                val reply=request{client.advanceManagedPosition(current,expected,localPage)}
+                val confirmed=reply.getOrNull()
+                if(confirmed?.first==true){
+                    savedPage=confirmed.second
+                    localStatus="Position saved to managed reading service."
+                }else{
+                    progressBlocked=true
+                    localStatus="Server progress changed or was not confirmed; local resume retained."
+                }
+            }
         }
     }
     val wheelTurn by rememberUpdatedState<(Float)->Boolean>({delta->

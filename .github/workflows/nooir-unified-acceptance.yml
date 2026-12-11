@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   backend-source:
-    if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
+    if: github.head_ref == 'integration/nooir-hub-desktop-20261210' || github.head_ref == 'fix/nooir-windows-owner-acceptance-20261211'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -109,7 +109,7 @@ jobs:
     # The Linux signed-extension runtime job remains a separate required
     # acceptance result; a failed Linux job is NOT waived for delivery.
     # This job uploads text/source review evidence only, never executables.
-    if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
+    if: github.head_ref == 'integration/nooir-hub-desktop-20261210' || github.head_ref == 'fix/nooir-windows-owner-acceptance-20261211'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

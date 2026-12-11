@@ -261,7 +261,24 @@ def main():
         check(restartedApi.sources(0,100).sources.any { it.id == sourceId })
         check(restartedApi.mangaInLibrary(destination.id) && restartedApi.mangaNote(card.id)==fixtureNote)
         check(restartedApi.manga(card.id).chapters.single().let { it.downloaded && it.read==true && it.bookmarked==true })
-        println("PASS: patched backend restart retains provenance, source, library, note, download and chapter flags")''')
+        println("PASS: patched backend restart retains provenance, source, library, note, download and chapter flags")
+        val atomicChapter = restartedApi.openOnlineChapter(card.id,chapter.id)
+        check(atomicChapter.pageCount==2 && atomicChapter.syncConflict==null)
+        // Reset explicitly inside the disposable fixture, then emulate a stale
+        // desktop writer by attempting the same expected value twice.
+        val resetQuery="mutation { updateChapter(input:{id:"+chapter.id+",patch:{lastPageRead:0}}){chapter{id lastPageRead}} }"
+        val reset = java.net.http.HttpRequest.newBuilder(java.net.URI.create(restarted+"/api/graphql"))
+            .header("Content-Type","application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                """{"query":"""+dev.nooir.desktop.suwayomi.MiniJson.quote(resetQuery)+"}"))
+            .build()
+        val resetReply=java.net.http.HttpClient.newHttpClient().send(reset,java.net.http.HttpResponse.BodyHandlers.ofString())
+        check(resetReply.statusCode()==200 && !(dev.nooir.desktop.suwayomi.MiniJson.parse(resetReply.body()) as Map<*,*>).containsKey("errors"))
+        check(restartedApi.advanceManagedPosition(atomicChapter,0,1)==(true to 1))
+        check(restartedApi.advanceManagedPosition(atomicChapter,0,1)==(false to 1))
+        check(restartedApi.openOnlineChapter(card.id,chapter.id).lastPageRead==1)
+        check(restartedApi.manga(card.id).chapters.single().let{it.read==true && it.bookmarked==true && it.downloaded})
+        println("PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags")''')
     compile(py, str(PY), "exec")
     PY.write_text(py, encoding="utf-8", newline="\n")
     KT.write_text(kt, encoding="utf-8", newline="\n")

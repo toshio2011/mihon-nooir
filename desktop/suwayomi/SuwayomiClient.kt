@@ -1186,6 +1186,24 @@ class SuwayomiClient(
         return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict)
     }
 
+    /** Available only on the reviewed managed Nooir backend. A stale
+     * expected page is never retried automatically or sent to upstream updateChapter. */
+    fun advanceManagedPosition(chapter:SuwayomiOnlineChapter,expected:Int,page:Int):Pair<Boolean,Int>{
+        require(chapter.syncConflict==null && chapter.chapterId>0 && chapter.mangaId>0 &&
+            chapter.sourceOrder>=0 && chapter.pageCount in 1..5000 && expected in 0 until page && page in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirAdvancePosition { advanceNooirPosition(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+", page: "+page+" }) { applied chapter { id mangaId pageCount lastPageRead } } }")
+            .obj("advanceNooirPosition")
+        val current=result.obj("chapter")
+        require(current.int("id")==chapter.chapterId && current.int("mangaId")==chapter.mangaId &&
+            current.int("pageCount")==chapter.pageCount)
+        val confirmed=current.int("lastPageRead")
+        val applied=result["applied"] as? Boolean ?: error("Missing advance result")
+        require(confirmed in 0..chapter.pageCount && (!applied || confirmed==page))
+        return applied to confirmed
+    }
+
     /** Explicit action; refuse known rewind. Concurrent remote writers are not atomic. */
     fun saveOnlinePosition(chapter: SuwayomiOnlineChapter, page: Int): Int {
         require(chapter.syncConflict == null) { "Resolve server reading conflict first" }
