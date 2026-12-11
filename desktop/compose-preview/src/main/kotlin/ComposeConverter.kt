@@ -274,9 +274,9 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { preview = true }, enabled = !busy && finished != null) { Text("Preview converted book") }
                         Spacer(Modifier.weight(1f))
-                        TextButton(enabled=!busy && source!=null && File(outputText).isAbsolute &&
+                        Button(enabled=!busy && source!=null && File(outputText).isAbsolute &&
                             File(outputText).extension.equals(format.extension,true) && format in formats,onClick={
-                            val input=source ?: return@TextButton
+                            val input=source ?: return@Button
                             val target=File(outputText)
                             val selectedMode=mode;val selectedFormat=format;val selectedDevice=device.id
                             val selectedOptions=options;val selectedTypography=typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
@@ -287,11 +287,11 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                                 }
                                 close()
                             }catch(e:Exception){result=e.message ?: "Unable to queue conversion"}
-                        }){Text("Queue & close")}
+                        }){Text("Convert in background")}
                         TextButton(onClick = close, enabled = !busy) { Text("Close") }
-                        Button(enabled = !busy && !sessionConversions.active && source != null && File(outputText).isAbsolute &&
+                        TextButton(enabled = !busy && !sessionConversions.active && source != null && File(outputText).isAbsolute &&
                             File(outputText).extension.equals(format.extension,true) && format in formats, onClick = {
-                            val input = source ?: return@Button
+                            val input = source ?: return@TextButton
                             val target = File(outputText)
                             val selectedMode = mode; val selectedFormat = format; val selectedDevice = device.id
                             val selectedOptions = options; val selectedTypography = typography;val selectedDetails=PdfBookDetails(pdfTitle,pdfAuthor)
@@ -308,7 +308,7 @@ internal fun ComposeConverter(initialInput:UniversalInput=UniversalInput.COMIC,c
                                 catch (e: Exception) { result = "Conversion failed. Check input compatibility and choose a new output path." }
                                 finally { busy = false }
                             }
-                        }) { Text("Convert") }
+                        }) { Text("Convert here") }
                     }
                 }
             }

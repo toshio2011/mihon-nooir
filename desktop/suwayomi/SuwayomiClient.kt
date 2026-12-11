@@ -150,7 +150,7 @@ data class SuwayomiFeedEntry(
 data class SuwayomiFeedPage(val entries: List<SuwayomiFeedEntry>, val totalCount: Int)
 
 data class SuwayomiDownload(val chapterId:Int,val mangaId:Int,val mangaTitle:String,val chapterName:String,
-    val state:String,val tries:Int,val position:Int)
+    val state:String,val tries:Int,val position:Int,val progress:Float?=null)
 data class SuwayomiDownloads(val state:String,val queue:List<SuwayomiDownload>)
 data class SuwayomiLibraryUpdate(val running:Boolean,val total:Int,val finished:Int,
     val skippedCategories:Int,val skippedManga:Int)
@@ -885,9 +885,12 @@ class SuwayomiClient(
         require(chapters.size <= 50_000) { "Too many chapters" }
         require(result.int("id") == id && chapters.map { it.id }.distinct().size == chapters.size)
         val firstUnread = result["firstUnreadChapter"]?.asObject()?.int("id")
-        require(firstUnread == null || chapters.any { it.id == firstUnread && it.read != true })
+        // A concurrent backend cache/update can expose an outdated first-unread ID.
+        // Keep the valid chapter list rather than failing the entire detail page.
+        val safeFirstUnread=firstUnread?.takeIf{id->chapters.any{it.id==id&&it.read!=true}}
+            ?: chapters.filter{it.read==false}.minByOrNull{it.sourceOrder}?.id
         return SuwayomiManga(result.int("id"), result.str("title"),
-            result["author"] as? String ?: "", chapters, firstUnread,
+            result["author"] as? String ?: "", chapters, safeFirstUnread,
             description = (result["description"] as? String)?.take(100_000),
             status = result["status"] as? String,
             genres = (result["genre"] as? List<*>)?.filterIsInstance<String>()?.take(200).orEmpty(),
@@ -969,14 +972,15 @@ class SuwayomiClient(
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */
     fun downloadStatus():SuwayomiDownloads {
-        val root=graphql("query NooirDownloadStatus { downloadStatus { state queue { state tries position chapter { id mangaId name } manga { id title } } } }").obj("downloadStatus")
+        val root=graphql("query NooirDownloadStatus { downloadStatus { state queue { state tries position progress chapter { id mangaId name } manga { id title } } } }").obj("downloadStatus")
         val state=root.str("state")
         require(state in setOf("STARTED","STOPPED"))
         val rows=root.list("queue")
         require(rows.size<=10000)
         val entries=rows.map{
             val item=it.asObject();val c=item.obj("chapter");val m=item.obj("manga")
-            val row=SuwayomiDownload(c.int("id"),m.int("id"),m.str("title"),c.str("name"),item.str("state"),item.int("tries"),item.int("position"))
+            val row=SuwayomiDownload(c.int("id"),m.int("id"),m.str("title"),c.str("name"),item.str("state"),item.int("tries"),item.int("position"),
+                (item["progress"] as? Number)?.toFloat()?.takeIf{it.isFinite()&&it in 0f..1f})
             require(row.chapterId>0 && row.mangaId>0 && c.int("mangaId")==row.mangaId && row.tries>=0 && row.position>=0 &&
                 row.state in setOf("QUEUED","DOWNLOADING","FINISHED","ERROR"))
             row

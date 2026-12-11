@@ -125,9 +125,9 @@ private fun decodeCover(bytes: ByteArray): ImageBitmap? {
 }
 
 @Composable
-private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Modifier) {
+private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Modifier, revision:Int=0) {
     var bitmap by remember(client, card.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(client, card.id) {
+    LaunchedEffect(client, card.id,revision) {
         bitmap = coverSlots.withPermit {
             request { client.thumbnail(card.id)?.let(::decodeCover) }.getOrNull()
         }
@@ -671,7 +671,9 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var filterOpen by remember(card.id) { mutableStateOf(false) }
     var flagAction by remember(card.id) { mutableStateOf<String?>(null) }
     var actionsOpen by remember(card.id) { mutableStateOf(false) }
-    var downloadConfirm by remember(card.id) { mutableStateOf<List<Int>>(emptyList()) }
+    val downloads=LocalSessionDownloads.current
+    var refreshError by remember(card.id){mutableStateOf("")}
+    var refreshing by remember(card.id){mutableStateOf(false)}
     var downloadStatus by remember(card.id) { mutableStateOf("") }
     var downloading by remember(card.id) { mutableStateOf(false) }
     var membership by remember(card.id) { mutableStateOf<Boolean?>(null) }
@@ -693,12 +695,28 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
-        state = null
-        state = request {
-            if (refreshRevision > consumedRefresh) client.refreshManga(card.id)
-            client.manga(card.id)
-        }
-        consumedRefresh = refreshRevision
+        refreshing=true;refreshError=""
+        try{
+            if(refreshRevision>consumedRefresh){
+                val fetched=request{client.refreshManga(card.id)}
+                consumedRefresh=refreshRevision
+                if(fetched.isFailure)refreshError="Source refresh failed. Showing cached chapters if available."
+            }
+            var loaded=request{client.manga(card.id)}
+            if(refreshAllowed && refreshRevision==0 && reloadRevision==0 && loaded.getOrNull()?.chapters?.isEmpty()==true){
+                val fetched=request{client.refreshManga(card.id)}
+                if(fetched.isSuccess)loaded=request{client.manga(card.id)}
+                else refreshError="Source did not return chapters. Try Refresh."
+            }
+            if(loaded.isSuccess || state?.isSuccess!=true)state=loaded
+            else refreshError="Could not reload chapters. Previous list retained."
+        }finally{refreshing=false}
+    }
+    // The backend may remove completed entries immediately. Reload the
+    // manga when its queue membership/state changes, never infer completion.
+    val queueIdentity=downloads.status?.queue?.filter{it.mangaId==card.id}?.map{it.chapterId to it.state}
+    LaunchedEffect(card.id,queueIdentity){
+        if(queueIdentity!=null)reloadRevision++
     }
     LaunchedEffect(client, card.id, membershipRevision, reloadRevision) {
         membership = null
@@ -868,9 +886,11 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
             TextButton(onClick = { filterOpen = true }, enabled = state?.isSuccess == true && !downloading) { Text("Filter / sort") }
             TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh") }
         }
+        if(refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(refreshError.isNotBlank())Text(refreshError,color=MaterialTheme.colorScheme.error)
         val result = state
         if (result == null) CircularProgressIndicator()
-        else if (result.isFailure) Text("Unable to load chapters. Return to the library and retry.", color = MaterialTheme.colorScheme.error)
+        else if (result.isFailure) {Text("Unable to load chapters. Check source and reading service logs.", color = MaterialTheme.colorScheme.error);TextButton(onClick={reloadRevision++}){Text("Retry cached chapters")}}
         else {
             val chapters = result.getOrThrow().chapters
             val visible = remember(chapters,readFilter,downloadFilter,bookmarkFilter,chapterSort,descending) {
@@ -910,7 +930,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 if (selectionMode) {
                     Text("${selectedIds.size} selected")
                     TextButton(onClick={selectedIds=visible.take(500).map{it.id}.toSet()},enabled=!downloading){Text(if(visible.size>500) "Select first 500" else "Select all")}
-                    TextButton(onClick={downloadConfirm=visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id}},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download")}
+                    TextButton(onClick={downloads.enqueue(visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id});selectedIds=emptySet();selectionMode=false},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download in background")}
                     TextButton(onClick = { exportOpen = true }, enabled = selectedIds.isNotEmpty() && !downloading) { Text("Export") }
                 }
             }
@@ -938,25 +958,14 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     }
                 }){Text("Apply")}},dismissButton={TextButton(onClick={flagAction=null}){Text("Cancel")}})
             if(downloadStatus.isNotBlank()) Text(downloadStatus,style=MaterialTheme.typography.bodySmall)
-            if(downloadConfirm.isNotEmpty()) AlertDialog(onDismissRequest={downloadConfirm=emptyList()},title={Text("Download chapters?")},
-                text={Text("Queue "+downloadConfirm.size+" chapters in the local reading service? Download completion is separate from queue acceptance.")},
-                confirmButton={Button(onClick={
-                    val ids=downloadConfirm.toList();downloadConfirm=emptyList();downloading=true
-                    scope.launchProtected(operations){
-                        try {
-                            withContext(Dispatchers.IO){client.enqueue(ids)}
-                            downloadStatus="Queued "+ids.size+" chapters. Reload chapter status after downloads finish."
-                            reloadRevision++
-                        }catch(e:CancellationException){throw e}
-                        catch(e:Exception){downloadStatus="Download request not confirmed. Check the reading service before retrying."}
-                        finally{downloading=false}
-                    }
-                }){Text("Queue downloads")}},dismissButton={TextButton(onClick={downloadConfirm=emptyList()}){Text("Cancel")}})
+            if(downloads.message.isNotBlank())Text(downloads.message,style=MaterialTheme.typography.bodySmall)
+            if(downloads.error.isNotBlank())Text(downloads.error,color=MaterialTheme.colorScheme.error)
             if (visible.isEmpty()) Text("No chapters match this filter.")
             LazyColumn(Modifier.weight(1f)) {
                 items(visible, key = { it.id }) { chapter ->
+                    val queued=downloads.row(chapter.id)
                     ListItem(headlineContent = { Text(chapter.name) },
-                        supportingContent = { Text(listOfNotNull(if (chapter.downloaded) "Downloaded" else "Online",
+                        supportingContent = { Text(listOfNotNull(if (chapter.downloaded) "Downloaded" else if(chapter.id in downloads.pending)"Requesting download…" else queued?.let(downloads::label)?:"Online",
                             chapter.read?.let { if (it) "Read" else "Unread" }, if(chapter.bookmarked==true) "Bookmarked" else null, chapter.lastPageRead?.takeIf { it > 0 }?.let { "Saved page " + (it + 1) }).joinToString(" · ")) },
                         leadingContent = if (selectionMode) {
                             { Checkbox(checked = chapter.id in selectedIds, onCheckedChange = { checked ->
@@ -965,7 +974,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                             }, enabled = !downloading && (chapter.id in selectedIds || selectedIds.size < 500)) }
                         } else null,
                         trailingContent = { Row {
-                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloadConfirm=listOf(chapter.id)},enabled=!downloading){Text("Download")}
+                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloads.enqueue(listOf(chapter.id))},enabled=!downloading&&chapter.id !in downloads.pending&&(queued==null||queued.state=="ERROR")){Text(if(queued?.state=="ERROR")"Retry" else "Download")}
                             TextButton(onClick = { opened = chapter }, enabled = !selectionMode && !downloading) { Text("Read") }
                         } })
                     HorizontalDivider()
@@ -2098,6 +2107,7 @@ fun main() = application {
             }
         }
         val client = remember { SuwayomiClient() }
+        val sessionDownloads=remember(client){SessionDownloads(lifecycle,client)}
         var backendState by remember { mutableStateOf<BackendState>(BackendState.Checking) }
         var setupRevision by remember { mutableStateOf(0) }
         LaunchedEffect(setupRevision) {
@@ -2106,7 +2116,8 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen,
+        LaunchedEffect(backendState){if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()}
+        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
             LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
@@ -2188,9 +2199,10 @@ fun main() = application {
                                 if (transferOpen) ComposeReaderTransferHub { transferOpen = false }
                                 var downloadsOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent={Text("Download queue")},
-                                    supportingContent={Text("Actual chapter downloads from the reading service")},
+                                    supportingContent={Text(sessionDownloads.status?.queue?.let{q->"${q.count{it.state in setOf("QUEUED","DOWNLOADING")}} active · ${q.count{it.state=="ERROR"}} failed"}?:"Chapter downloads continue while you read")},
                                     trailingContent={TextButton(onClick={downloadsOpen=true}){Text("Open")}})
                                 if(downloadsOpen) ComposeDownloads(client){downloadsOpen=false}
+                                ListItem(headlineContent={Text("Reading service logs")},supportingContent={Text("Local diagnostic folder")},trailingContent={TextButton(onClick={runCatching{java.awt.Desktop.getDesktop().open(DesktopDataHome.root().resolve("managed-suwayomi").toFile())}}){Text("Open folder")}})
                                 val connection = backendState as? BackendState.Ready
                                 ListItem(headlineContent = { Text("Reading service") },
                                     supportingContent = { Text(if (connection?.owned == true && backend.isPatchedQa) "Nooir-managed test backend · do not update Suwayomi separately" else if(connection?.owned==true) "Managed official backend · verified extension update unavailable" else "Connected to existing local service · verified extension update unavailable") },
@@ -2203,7 +2215,7 @@ fun main() = application {
                                         trailingContent = { TextButton(onClick = { updateOpen = true }) { Text("Open") } })
                                     if (updateOpen) ComposeUpdateDialog(desktopPreviewLabel().removeSuffix("-preview")) { updateOpen = false }
                                 }
-                                Text("Experimental desktop interface. Conversion jobs and chapter downloads are separate.")
+                                Text("Downloads and background conversions continue while you browse or read.")
                             }
                         }
                     }
