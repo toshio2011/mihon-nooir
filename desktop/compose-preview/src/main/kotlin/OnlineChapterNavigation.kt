@@ -27,3 +27,17 @@ internal suspend fun resolveAdjacentOnlineChapter(
     val fresh=load()
     return fresh to adjacentOnlineChapter(fresh,currentId,direction)
 }
+
+/** Resume locally only at or ahead of the server's position. Never mutate the server. */
+internal fun resumeOnlinePage(server:Int,local:Int?,count:Int):Int {
+    require(count>0 && server in 0..count)
+    return maxOf(server,local?.takeIf{it in 0 until count}?:0).coerceAtMost(count-1)
+}
+
+/** Only a deliberate nonzero vertical wheel event at an actual list edge can turn chapters. */
+internal fun continuousWheelDirection(delta:Float,canBack:Boolean,canForward:Boolean,laidOut:Boolean,blocked:Boolean):Int = when {
+    !laidOut || blocked || !delta.isFinite() -> 0
+    delta>0f && !canForward -> 1
+    delta<0f && !canBack -> -1
+    else -> 0
+}

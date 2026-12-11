@@ -3,6 +3,7 @@ package dev.nooir.desktop.compose
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clipToBounds
@@ -57,6 +58,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.awt.image.BufferedImage
 import dev.nooir.desktop.storage.DesktopDataHome
+import dev.nooir.desktop.ui.OnlineReadingPositionStore
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -66,6 +68,8 @@ import javax.imageio.ImageIO
 
 // One reader owns the immersive state. Restore the original window placement
 // on exit or if navigation disposes the reader.
+private val LocalOwnedReadingBackend=staticCompositionLocalOf { false }
+
 private class ReaderFullscreen(private val window:WindowState){
     var active by mutableStateOf(false)
         private set
@@ -177,6 +181,9 @@ internal fun readerSpreadEnd(page:Int, count:Int, doublePage:Boolean):Int =
 internal fun readerStep(page:Int,count:Int,doublePage:Boolean,delta:Int):Int =
     if(delta>0) readerSpreadStart(minOf(readerSpreadEnd(page,count,doublePage)+1,count-1),doublePage)
     else readerSpreadStart((page-1).coerceAtLeast(0),doublePage)
+
+private data class ReaderImageKey(val manifest:SuwayomiOnlineChapter,val start:Int,val end:Int,val rtl:Boolean)
+private data class ReaderPreparedImage(val key:ReaderImageKey,val image:ImageBitmap)
 
 private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,start:Int,end:Int,rtl:Boolean):ImageBitmap {
     if(start==end)return decodeReaderPage(client.onlinePage(manifest,start))
@@ -327,6 +334,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var chapterMessage by remember{mutableStateOf("")}
     var chapterEntry by remember{mutableStateOf(0)}
     var preparedChapter by remember(client,card.id){mutableStateOf<SuwayomiOnlineChapter?>(null)}
+    var preparedImage by remember(client,card.id){mutableStateOf<ReaderPreparedImage?>(null)}
+    var wheelTransitionAt by remember(card.id){mutableStateOf<Long?>(null)}
+    val ownedBackend=LocalOwnedReadingBackend.current
+    val localPositions=remember{OnlineReadingPositionStore()}
+    var localStatus by remember(card.id,chapter.id){mutableStateOf("")}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
     var openRevision by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -369,7 +381,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         preparedChapter=null
         val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id) }
         result.getOrNull()?.let {
-            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->it.lastPageRead.coerceIn(0,it.pageCount-1)}
+            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0)
+                request{localPositions.load("managed-loopback",it,card.title,chapter.name)}.getOrElse{
+                    localStatus="Local resume unavailable; server position retained.";null
+                } else null
+            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeOnlinePage(it.lastPageRead,local,it.pageCount)}
             page=readerSpreadStart(start,doublePage&&!continuous)
             savedPage=it.lastPageRead
             chapterEntry=0
@@ -407,6 +423,15 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     // Keep the old page on screen if the adjacent source fails.
                     val ready=request{client.openOnlineChapter(card.id,next.id)}.getOrThrow()
                     require(ready.chapterId==next.id && ready.mangaId==card.id)
+                    // Prepare the first/last spread while the current page is still visible.
+                    // Do not speculatively call fetchChapterPages on an unopened chapter.
+                    if(!continuous){
+                        val first=readerSpreadStart(if(direction>0)0 else ready.pageCount-1,doublePage)
+                        val end=readerSpreadEnd(first,ready.pageCount,doublePage)
+                        val key=ReaderImageKey(ready,first,end,rightToLeft)
+                        val image=pageSlots.withPermit { request{decodeReaderSpread(client,ready,first,end,rightToLeft)} }.getOrThrow()
+                        preparedImage=ReaderPreparedImage(key,image)
+                    }else preparedImage=null
                     preparedChapter=ready
                     chapterEntry=direction
                     chapter=next
@@ -442,6 +467,27 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         else goTo(readerStep(page,m.pageCount,doublePage&&!continuous,direction))
     }
     val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
+    val localPage=if(continuous)page else lastPage
+    LaunchedEffect(ownedBackend,manifest,localPage,canSave){
+        val current=manifest ?: return@LaunchedEffect
+        if(ownedBackend && canSave && current.syncConflict==null){
+            val name=chapter.name
+            val result=request{localPositions.saveFurthest("managed-loopback",current,card.title,name,localPage)}
+            localStatus=if(result.isSuccess)"Position saved on this desktop." else "Local resume could not be saved."
+        }
+    }
+    val wheelTurn by rememberUpdatedState<(Float)->Boolean>({delta->
+        val current=manifest
+        val direction=continuousWheelDirection(delta,scrollState.canScrollBackward,scrollState.canScrollForward,
+            current!=null && scrollState.layoutInfo.visibleItemsInfo.isNotEmpty() && scrollState.layoutInfo.totalItemsCount==current.pageCount,
+            saving || saveOpen || chapterSwitching || operations.active)
+        val now=System.nanoTime()
+        if(direction!=0 && (wheelTransitionAt==null || now-wheelTransitionAt!!>=750_000_000L)){
+            wheelTransitionAt=now
+            moveChapter(direction)
+            true
+        }else false
+    })
     LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
     }
@@ -523,13 +569,27 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
             Text("Unable to open chapter. Check the installed source and server connection.", color = MaterialTheme.colorScheme.error)
             Button(onClick = { openRevision++ }) { Text("Retry chapter") }
         } else {
+            val imageKey=ReaderImageKey(manifest,page,lastPage,rightToLeft)
+            var prefetched by remember(client,manifest,doublePage,rightToLeft){mutableStateOf<ReaderPreparedImage?>(null)}
             var imageResult by remember(manifest, page, pageRevision,doublePage,rightToLeft,continuous) { mutableStateOf<Result<ImageBitmap>?>(null) }
             LaunchedEffect(client, manifest, page, pageRevision,doublePage,rightToLeft,continuous) {
                 if(continuous)return@LaunchedEffect
                 val index = page
-                imageResult = pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
+                val ready=if(pageRevision==0) (preparedImage?.takeIf{it.key==imageKey} ?: prefetched?.takeIf{it.key==imageKey}) else null
+                preparedImage=null
+                prefetched=null
+                imageResult = if(ready!=null)Result.success(ready.image) else pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
                 pageReady=true
                 pageDecoded=imageResult?.isSuccess==true
+            }
+            LaunchedEffect(client,imageKey,pageDecoded,continuous,chapterSwitching){
+                if(!continuous && pageDecoded && !chapterSwitching && lastPage+1<manifest.pageCount){
+                    val next=readerStep(page,manifest.pageCount,doublePage,1)
+                    val end=readerSpreadEnd(next,manifest.pageCount,doublePage)
+                    // At most one extra spread, behind the foreground decoder semaphore.
+                    val image=pageSlots.withPermit { request{decodeReaderSpread(client,manifest,next,end,rightToLeft)} }.getOrNull()
+                    if(image!=null)prefetched=ReaderPreparedImage(ReaderImageKey(manifest,next,end,rightToLeft),image)
+                }
             }
             if (manifest.syncConflict != null) Text("Reading-position conflict reported by server. No position is being written.")
             val rendered = imageResult
@@ -538,7 +598,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(manifest){
                         awaitPointerEventScope{
                             while(true){
-                                val event=awaitPointerEvent()
+                                val event=awaitPointerEvent(PointerEventPass.Initial)
+                                if(event.type==PointerEventType.Scroll && !event.keyboardModifiers.isCtrlPressed){
+                                    val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
+                                    if(wheelTurn(delta))event.changes.forEach{it.consume()}
+                                }
                                 if(event.type==PointerEventType.Scroll&&event.keyboardModifiers.isCtrlPressed){
                                     val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
                                     if(delta!=0f){
@@ -596,6 +660,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
+            if(showControls && localStatus.isNotBlank())Text(localStatus,style=MaterialTheme.typography.labelSmall)
             if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
@@ -2138,6 +2203,7 @@ fun main() = application {
         }
         LaunchedEffect(backendState){if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()}
         CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
+            LocalOwnedReadingBackend provides ((backendState as? BackendState.Ready)?.owned == true),
             LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },

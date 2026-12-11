@@ -31,5 +31,15 @@ fun main(){
         check(reads==4)
         check(runCatching{resolveAdjacentOnlineChapter(chapters,12,1){error("offline")}}.isFailure)
     }
-    println("PASS: online traversal uses canonical source order and refreshes stale boundaries")
+    check(resumeOnlinePage(1,3,5)==3)
+    check(resumeOnlinePage(3,1,5)==3)
+    check(resumeOnlinePage(5,1,5)==4)
+    check(resumeOnlinePage(0,99,5)==0)
+    check(continuousWheelDirection(1f,true,false,true,false)==1)
+    check(continuousWheelDirection(-1f,false,true,true,false)==-1)
+    check(continuousWheelDirection(1f,true,true,true,false)==0)
+    check(continuousWheelDirection(1f,false,false,false,false)==0)
+    check(continuousWheelDirection(1f,true,false,true,true)==0)
+    check(continuousWheelDirection(Float.NaN,true,false,true,false)==0)
+    println("PASS: online traversal, stale boundaries, local resume and wheel edges")
 }
