@@ -18,6 +18,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 
 /** Poll once for the app session, not once per screen. The backend owns actual
@@ -32,6 +34,20 @@ internal class SessionDownloads(private val scope:CoroutineScope,private val cli
     var message by mutableStateOf("")
         private set
     private var monitor:kotlinx.coroutines.Job?=null
+    private val gate=Mutex()
+    private val watch=linkedMapOf<Int,MutableSet<Int>>()
+    var completionRevision by mutableStateOf(0)
+        private set
+    var lastCompletedManga by mutableStateOf<Int?>(null)
+        private set
+    private val completedByManga=mutableStateMapOf<Int,Int>()
+    fun revisionFor(mangaId:Int)=completedByManga[mangaId]?:0
+    private fun recordCompletion(mangaId:Int,ids:Set<Int>){
+        if(ids.isNotEmpty()){
+            completedByManga[mangaId]=revisionFor(mangaId)+1
+            lastCompletedManga=mangaId;completionRevision++
+        }
+    }
     fun start(){
         if(monitor?.isActive==true)return
         monitor=scope.launch{
@@ -42,24 +58,68 @@ internal class SessionDownloads(private val scope:CoroutineScope,private val cli
         }
     }
     fun stop(){monitor?.cancel();monitor=null;status=null}
-    private suspend fun refresh(){
-        try{status=withContext(Dispatchers.IO){client.downloadStatus()};error=""}
+    private suspend fun refresh()=gate.withLock{
+        try{
+            val updated=withContext(Dispatchers.IO){client.downloadStatus()}
+            status=updated;error=""
+            // Reconcile chapters that disappeared (or finished) even if no
+            // active queue row was ever seen by the screen.
+            for((mangaId,ids) in watch.toList()){
+                val verify=ids.filter{id->updated.queue.none{it.chapterId==id && it.state in setOf("QUEUED","DOWNLOADING")}}.take(500)
+                if(verify.isEmpty())continue
+                val result=withContext(Dispatchers.IO){client.verifyDownloads(mangaId,verify)}
+                status=result.status
+                recordCompletion(mangaId,result.downloaded)
+                if(result.downloaded.isNotEmpty())message="${result.downloaded.size} chapter(s) downloaded."
+                if(result.failed.isNotEmpty())message="Download failed. Retry the chapter."
+                if(result.unconfirmed.isNotEmpty())message="Download not confirmed. Check the chapter and source before retrying."
+                ids.removeAll(result.downloaded+result.failed+result.unconfirmed)
+                if(ids.isEmpty())watch.remove(mangaId)
+            }
+        }
         catch(e:CancellationException){throw e}
         catch(e:Exception){error="Download status unavailable. Check the reading service."}
     }
-    fun enqueue(ids:List<Int>){
-        val fresh=ids.distinct().filter{it !in pending&&status?.queue?.none{q->q.chapterId==it&&q.state in setOf("QUEUED","DOWNLOADING")}!=false}
+    fun enqueue(mangaId:Int,ids:List<Int>){
+        val fresh=ids.distinct().filter{it !in pending}
         if(fresh.isEmpty())return
         pending=pending+fresh
-        message=""
+        message="Requesting downloads…"
         scope.launch{
             try{
-                withContext(Dispatchers.IO){client.enqueue(fresh)}
-                message="Download request accepted · "+fresh.size+" chapter(s)."
-                refresh()
+                gate.withLock{
+                    val receipt=withContext(Dispatchers.IO){client.enqueueVerified(mangaId,fresh)}
+                    status=receipt.status;error=""
+                    recordCompletion(mangaId,receipt.downloaded)
+                    val remaining=fresh.toSet()-receipt.downloaded-receipt.failed-receipt.unconfirmed
+                    if(remaining.isNotEmpty())watch.getOrPut(mangaId){linkedSetOf()}.addAll(remaining)
+                    message=when{
+                        receipt.failed.isNotEmpty()->"${receipt.failed.size} download(s) failed. Retry from the chapter."
+                        receipt.unconfirmed.isNotEmpty()->"${receipt.unconfirmed.size} download(s) not confirmed. Check the source and retry if needed."
+                        remaining.isEmpty()->"${receipt.downloaded.size} chapter(s) downloaded."
+                        receipt.status.state=="STOPPED"->"Downloads queued but paused. Resume downloads to continue."
+                        else->"${remaining.size} chapter(s) queued or downloading."
+                    }
+                }
             }catch(e:CancellationException){throw e}
             catch(e:Exception){message="Download request not confirmed. Check the queue before retrying."}
             finally{pending=pending-fresh.toSet()}
+        }
+    }
+    fun resume(){
+        scope.launch{
+            try{
+                gate.withLock{
+                    val latest=withContext(Dispatchers.IO){client.downloadStatus()}
+                    status=latest
+                    if(latest.state=="STOPPED" && latest.queue.any{it.state=="QUEUED"}){
+                        try{withContext(Dispatchers.IO){client.setDownloaderRunning(true)}}catch(e:CancellationException){throw e}catch(_:Exception){}
+                        status=withContext(Dispatchers.IO){client.downloadStatus()}
+                    }
+                    message=if(status?.state=="STARTED")"Downloads resumed." else if(status?.queue?.none{it.state=="QUEUED"}==true)"No paused chapters remain." else "Downloader still paused. Check the reading service."
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){message="Could not confirm downloader resume."}
         }
     }
     fun row(chapterId:Int)=status?.queue?.firstOrNull{it.chapterId==chapterId}
@@ -67,7 +127,7 @@ internal class SessionDownloads(private val scope:CoroutineScope,private val cli
         "DOWNLOADING"->"Downloading"+(row.progress?.let{" "+(it*100).toInt()+"%"}?:"…")
         "ERROR"->"Download failed · retry from chapter"
         "FINISHED"->"Verifying download"
-        else->"Queued"
+        else->if(status?.state=="STOPPED")"Paused · resume downloads" else "Queued"
     }
 }
 internal val LocalSessionDownloads=staticCompositionLocalOf<SessionDownloads>{error("Missing download session")}

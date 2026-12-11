@@ -152,6 +152,7 @@ data class SuwayomiFeedPage(val entries: List<SuwayomiFeedEntry>, val totalCount
 data class SuwayomiDownload(val chapterId:Int,val mangaId:Int,val mangaTitle:String,val chapterName:String,
     val state:String,val tries:Int,val position:Int,val progress:Float?=null)
 data class SuwayomiDownloads(val state:String,val queue:List<SuwayomiDownload>)
+data class SuwayomiDownloadReceipt(val status:SuwayomiDownloads,val downloaded:Set<Int>,val unconfirmed:Set<Int>,val failed:Set<Int>)
 data class SuwayomiLibraryUpdate(val running:Boolean,val total:Int,val finished:Int,
     val skippedCategories:Int,val skippedManga:Int)
 
@@ -1007,6 +1008,37 @@ class SuwayomiClient(
             chapterId+"] }) { downloadStatus { queue { chapter { id } } } } }")
             .obj("dequeueChapterDownloads").obj("downloadStatus").list("queue")
         require(result.none{it.asObject().obj("chapter").int("id")==chapterId}) { "Queue removal not confirmed" }
+    }
+
+    /** Enqueue only missing/retryable chapters belonging to this manga. A lost
+     * mutation response is reconciled by readback, never by automatic resubmission.
+     * Pinned backend starts newly queued work itself. */
+    fun enqueueVerified(mangaId:Int,ids:List<Int>):SuwayomiDownloadReceipt {
+        require(mangaId>0 && ids.isNotEmpty() && ids.size<=500 && ids.all{it>0} && ids.distinct().size==ids.size)
+        val before=manga(mangaId).chapters.associateBy{it.id}
+        require(ids.all{it in before}){"Chapter does not belong to this manga"}
+        val queue=downloadStatus().queue.associateBy{it.chapterId}
+        require(ids.all{queue[it]?.mangaId?.let{owner->owner==mangaId}!=false})
+        val fresh=ids.filter{before.getValue(it).downloaded==false && queue[it]?.state !in setOf("QUEUED","DOWNLOADING","FINISHED")}
+        if(fresh.isNotEmpty()){
+            // Backend can time out after enqueue or complete before the response.
+            // Read back exactly once; never blindly enqueue twice.
+            try{enqueue(fresh)}catch(e:InterruptedException){throw e}catch(_:Exception){}
+        }
+        return verifyDownloads(mangaId,ids)
+    }
+
+    fun verifyDownloads(mangaId:Int,ids:List<Int>):SuwayomiDownloadReceipt {
+        require(mangaId>0 && ids.isNotEmpty() && ids.size<=500 && ids.all{it>0} && ids.distinct().size==ids.size)
+        val status=downloadStatus()
+        val chapters=manga(mangaId).chapters.associateBy{it.id}
+        require(ids.all{it in chapters}){"Chapter list changed"}
+        val rows=status.queue.filter{it.chapterId in ids}
+        require(rows.all{it.mangaId==mangaId})
+        val completed=ids.filter{chapters.getValue(it).downloaded}.toSet()
+        val failed=rows.filter{it.state=="ERROR" && it.chapterId !in completed}.map{it.chapterId}.toSet()
+        val active=rows.filter{it.state in setOf("QUEUED","DOWNLOADING","FINISHED")}.map{it.chapterId}.toSet()
+        return SuwayomiDownloadReceipt(status,completed,ids.toSet()-completed-failed-active,failed)
     }
 
     fun enqueue(ids: List<Int>) {

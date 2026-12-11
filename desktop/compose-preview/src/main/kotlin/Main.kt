@@ -797,6 +797,8 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     // The backend may remove completed entries immediately. Reload the
     // manga when its queue membership/state changes, never infer completion.
     val queueIdentity=downloads.status?.queue?.filter{it.mangaId==card.id}?.map{it.chapterId to it.state}
+    val downloadRevision=downloads.revisionFor(card.id)
+    LaunchedEffect(card.id,downloadRevision){if(downloadRevision>0)reloadRevision++}
     var previousQueueIdentity by remember(card.id){mutableStateOf<List<Pair<Int,String>>?>(null)}
     LaunchedEffect(card.id,queueIdentity){
         val previous=previousQueueIdentity
@@ -1015,7 +1017,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 if (selectionMode) {
                     Text("${selectedIds.size} selected")
                     TextButton(onClick={selectedIds=visible.take(500).map{it.id}.toSet()},enabled=!downloading){Text(if(visible.size>500) "Select first 500" else "Select all")}
-                    TextButton(onClick={downloads.enqueue(visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id});selectedIds=emptySet();selectionMode=false},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download in background")}
+                    TextButton(onClick={downloads.enqueue(card.id,visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id});selectedIds=emptySet();selectionMode=false},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download in background")}
                     TextButton(onClick = { exportOpen = true }, enabled = selectedIds.isNotEmpty() && !downloading) { Text("Export") }
                 }
             }
@@ -1044,6 +1046,8 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }){Text("Apply")}},dismissButton={TextButton(onClick={flagAction=null}){Text("Cancel")}})
             if(downloadStatus.isNotBlank()) Text(downloadStatus,style=MaterialTheme.typography.bodySmall)
             if(downloads.message.isNotBlank())Text(downloads.message,style=MaterialTheme.typography.bodySmall)
+            if(downloads.status?.state=="STOPPED" && downloads.status?.queue?.any{it.mangaId==card.id&&it.state=="QUEUED"}==true)
+                OutlinedButton(onClick={downloads.resume()}){Text("Resume downloads")}
             if(downloads.error.isNotBlank())Text(downloads.error,color=MaterialTheme.colorScheme.error)
             if (visible.isEmpty()) Text("No chapters match this filter.")
             LazyColumn(Modifier.weight(1f)) {
@@ -1059,7 +1063,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                             }, enabled = !downloading && (chapter.id in selectedIds || selectedIds.size < 500)) }
                         } else null,
                         trailingContent = { Row {
-                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloads.enqueue(listOf(chapter.id))},enabled=!downloading&&chapter.id !in downloads.pending&&(queued==null||queued.state=="ERROR")){Text(if(queued?.state=="ERROR")"Retry" else "Download")}
+                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloads.enqueue(card.id,listOf(chapter.id))},enabled=!downloading&&chapter.id !in downloads.pending&&(queued==null||queued.state=="ERROR")){Text(if(queued?.state=="ERROR")"Retry" else "Download")}
                             TextButton(onClick = { opened = chapter }, enabled = !selectionMode && !downloading) { Text("Read") }
                         } })
                     HorizontalDivider()

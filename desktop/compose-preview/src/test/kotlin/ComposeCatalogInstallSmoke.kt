@@ -559,7 +559,8 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         // Pinned DownloadManager.addMultipleToQueue automatically starts newly
         // queued chapters. An unconditional second start can race a tiny job
         // finishing and then wait for a STARTED event on an empty queue.
-        client.enqueue(listOf(chapter.id))
+        val receipt=client.enqueueVerified(card.id,listOf(chapter.id))
+        check(receipt.failed.isEmpty() && receipt.unconfirmed.isEmpty()) { "Actual fixture enqueue not confirmed" }
         val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(90)
         while(!client.manga(card.id).chapters.single().downloaded && System.nanoTime()<deadline) {
             check(client.downloadStatus().queue.none { it.chapterId==chapter.id && it.state=="ERROR" }) { "Fixture download failed" }
@@ -572,7 +573,10 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
             val images=zip.entries().toList().filter { !it.isDirectory && it.name.lowercase().endsWith(".png") }
             check(images.size==2) { "Expected two PNG pages in fixture CBZ" }
         }
-        println("PASS: actual extension chapter download and CBZ export")
+        val again=client.enqueueVerified(card.id,listOf(chapter.id))
+        check(again.downloaded==setOf(chapter.id)&&again.failed.isEmpty()&&again.unconfirmed.isEmpty())
+        check(client.downloadStatus().queue.none{it.chapterId==chapter.id})
+        println("PASS: actual extension chapter download, CBZ export and already-downloaded idempotence")
         val reviewedRemoval=requireNotNull(transport.exactCatalogExtension(pkg))
         transport.uninstallCatalogExtension(reviewedRemoval)
         check(transport.exactCatalogExtension(pkg)?.installed!=true)
