@@ -4,6 +4,10 @@ import kotlinx.coroutines.runBlocking
 import dev.nooir.desktop.ui.OnlineReadingPositionStore
 import dev.nooir.desktop.suwayomi.SuwayomiOnlineChapter
 import java.nio.file.Files
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+import dev.nooir.desktop.suwayomi.SuwayomiClient
 
 fun main(){
     val first=SuwayomiChapter(10,"Prologue",0.0,0,false)
@@ -56,5 +60,53 @@ fun main(){
         check(store.load("managed-loopback",manifest,"Other manga","Chapter 1")==null)
         check(runCatching{store.saveFurthest("managed-loopback",manifest,"Manga","Chapter 1",5)}.isFailure)
     }finally{root.toFile().deleteRecursively()}
+    verifyDownloadReceipts()
     println("PASS: online traversal, stale boundaries, persistent monotonic local resume and wheel edges")
+}
+
+/** Deterministic transport evidence: no network or external extension. */
+private fun verifyDownloadReceipts(){
+    val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+    val writes=AtomicInteger()
+    val mode=java.util.concurrent.atomic.AtomicReference("empty")
+    server.createContext("/api/graphql"){ex->
+        try{
+            val q=ex.requestBody.readNBytes(100001).toString(Charsets.UTF_8)
+            val response=when{
+                "query NooirManga" in q -> """{"data":{"manga":{"id":1,"title":"Fixture","chapters":{"nodes":[{"id":10,"name":"Chapter 1","chapterNumber":1,"sourceOrder":1,"isDownloaded":${mode.get()=="complete"}},{"id":11,"name":"Chapter 2","chapterNumber":2,"sourceOrder":2,"isDownloaded":false}]}}}}"""
+                "NooirDownloadStatus" in q -> {
+                    val state=if(mode.get()=="queued")"QUEUED" else if(mode.get()=="error")"ERROR" else null
+                    val row=if(state==null)"" else """{"state":"$state","tries":0,"position":0,"progress":0.0,"chapter":{"id":10,"mangaId":1,"name":"Chapter 1"},"manga":{"id":1,"title":"Fixture"}}"""
+                    """{"data":{"downloadStatus":{"state":"STOPPED","queue":[$row]}}}"""
+                }
+                "NooirEnqueue" in q -> {
+                    check("ids: [10]" in q)
+                    writes.incrementAndGet()
+                    mode.set(when(mode.get()){"empty"->"queued";"lost"->"complete";"error"->"queued";else->mode.get()})
+                    if(mode.get()=="complete")"""{"errors":[{"message":"fixture response lost"}]}"""
+                    else """{"data":{"enqueueChapterDownloads":{"clientMutationId":null}}}"""
+                }
+                else -> error("Unexpected download operation")
+            }.toByteArray()
+            ex.sendResponseHeaders(200,response.size.toLong())
+            ex.responseBody.use{it.write(response)}
+        }finally{ex.close()}
+    }
+    server.start()
+    try{
+        val api=SuwayomiClient("http://127.0.0.1:${server.address.port}")
+        val queued=api.enqueueVerified(1,listOf(10))
+        check(queued.status.state=="STOPPED" && queued.status.queue.single().state=="QUEUED" && queued.unconfirmed.isEmpty())
+        api.enqueueVerified(1,listOf(10))
+        check(writes.get()==1)
+        mode.set("lost")
+        val fast=api.enqueueVerified(1,listOf(10))
+        check(fast.downloaded==setOf(10) && fast.unconfirmed.isEmpty() && writes.get()==2)
+        check(api.enqueueVerified(1,listOf(10)).downloaded==setOf(10)&&writes.get()==2)
+        mode.set("error")
+        check(api.verifyDownloads(1,listOf(10)).failed==setOf(10))
+        check(api.enqueueVerified(1,listOf(10)).status.queue.single().state=="QUEUED"&&writes.get()==3)
+        check(runCatching{api.enqueueVerified(1,listOf(999))}.isFailure&&writes.get()==3)
+        println("PASS: paused queue, duplicate suppression, lost response reconciliation, retry and foreign chapter refusal")
+    }finally{server.stop(0)}
 }

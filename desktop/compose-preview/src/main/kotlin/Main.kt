@@ -581,6 +581,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                 imageResult = if(ready!=null)Result.success(ready.image) else pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
                 pageReady=true
                 pageDecoded=imageResult?.isSuccess==true
+                if(pageDecoded && System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")
+                    println("QA_READER_VISIBLE ${manifest.chapterId} $index $lastPage")
             }
             LaunchedEffect(client,imageKey,pageDecoded,continuous,chapterSwitching){
                 if(!continuous && pageDecoded && !chapterSwitching && lastPage+1<manifest.pageCount){

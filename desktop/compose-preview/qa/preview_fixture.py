@@ -90,11 +90,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, COVERS[int(match.group(1))], "image/png")
             evidence("COVER_OK " + match.group(1))
             return
-        page = re.fullmatch(r"/api/v1/manga/1/chapter/1/page/([0-2])", self.path)
+        page = re.fullmatch(r"/api/v1/manga/1/chapter/([12])/page/([0-2])", self.path)
         if page:
-            index = int(page.group(1))
-            self.reply(200, PAGES[index], "image/png")
-            evidence(f"PAGE_OK {index}")
+            chapter, index = map(int, page.groups())
+            self.reply(200, PAGES[index] if chapter == 1 else comic_page(index+3), "image/png")
+            evidence(f"PAGE_OK {index}" if chapter == 1 else f"CHAPTER_2_PAGE_OK {index}")
             return
         if self.path == "/api/v1/chapter/101/download?markAsRead=false":
             self.reply(200, CBZ, "application/zip")
@@ -108,7 +108,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, b"invalid request", "text/plain")
             return
         query = json.loads(self.rfile.read(size))["query"]
-        if "query NooirLibrary" in query and "mutation" not in query:
+        if "query NooirDownloadStatus" in query:
+            data = {"data": {"downloadStatus": {"state": "STOPPED", "queue": []}}}
+            marker = "DOWNLOAD_STATUS_OK"
+        elif "query NooirLibrary" in query and "mutation" not in query:
             paging = re.search(r"first: (\d+), offset: (\d+)", query)
             if not paging or not 1 <= int(paging.group(1)) <= 200:
                 self.reply(400, b"invalid library pagination", "text/plain")
@@ -165,13 +168,15 @@ class Handler(BaseHTTPRequestHandler):
                                      "source": {"displayName": "Synthetic source"}, "updateStrategy": "ALWAYS_UPDATE", "chaptersAge": "86400",
                                      "firstUnreadChapter": {"id": manga_id*100+1}, "chapters": {"nodes": chapters}}}}
             marker = f"MANGA_OK {manga_id}"
-        elif "mutation NooirChapterPages" in query and re.search(r"chapterId: 101\b", query):
+        elif "mutation NooirChapterPages" in query and re.search(r"chapterId: 10[12]\b", query):
+            chapter_id = int(re.search(r"chapterId: (10[12])\b", query).group(1))
+            order = chapter_id - 100
             data = {"data": {"fetchChapterPages": {
-                "pages": [f"/api/v1/manga/1/chapter/1/page/{n}" for n in range(3)],
-                "chapter": {"id": 101, "mangaId": 1, "sourceOrder": 1, "pageCount": 3, "lastPageRead": 0},
+                "pages": [f"/api/v1/manga/1/chapter/{order}/page/{n}" for n in range(3)],
+                "chapter": {"id": chapter_id, "mangaId": 1, "sourceOrder": order, "pageCount": 3, "lastPageRead": 0},
                 "syncConflict": None
             }}}
-            marker = "READER_OK 101"
+            marker = f"READER_OK {chapter_id}"
         else:
             evidence("REJECTED_OPERATION")
             self.reply(400, b"unsupported fixture operation", "text/plain")

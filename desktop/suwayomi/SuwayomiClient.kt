@@ -1025,7 +1025,15 @@ class SuwayomiClient(
             // Read back exactly once; never blindly enqueue twice.
             try{enqueue(fresh)}catch(e:InterruptedException){throw e}catch(_:Exception){}
         }
-        return verifyDownloads(mangaId,ids)
+        // The pinned server may publish queue and chapter updates asynchronously.
+        // A brief read-only reconciliation is safe even after a lost mutation reply.
+        var receipt=verifyDownloads(mangaId,ids)
+        repeat(3){
+            if(receipt.unconfirmed.isEmpty())return receipt
+            Thread.sleep(500)
+            receipt=verifyDownloads(mangaId,ids)
+        }
+        return receipt
     }
 
     fun verifyDownloads(mangaId:Int,ids:List<Int>):SuwayomiDownloadReceipt {
