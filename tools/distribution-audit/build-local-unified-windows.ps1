@@ -1,0 +1,108 @@
+# Local-only source build of the unified managed Nooir Hub QA candidate.
+# Requires Windows x64, Java 21 JDK, Gradle 8.12.1, Git Bash, zip and Python 3.
+# Never uploads or promotes an executable. Use a new folder, not your library.
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory=$true)][string]$BuildRoot,
+  [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required' }
+$root = [IO.Path]::GetFullPath($BuildRoot)
+if (Test-Path -LiteralPath $root) { throw 'Choose a new build directory' }
+if (!(Test-Path -LiteralPath $GitBash -PathType Leaf)) { throw 'Git for Windows Bash required; use -GitBash if installed elsewhere' }
+foreach ($command in @('git','python','gradle')) {
+  if (!(Get-Command $command -ErrorAction SilentlyContinue)) { throw "Missing prerequisite: $command" }
+}
+if (!$env:JAVA_HOME -or !(Test-Path -LiteralPath "$env:JAVA_HOME/bin/java.exe")) { throw 'JAVA_HOME must identify a JDK 21 installation' }
+function Run([scriptblock]$Command) {
+  & $Command
+  if ($LASTEXITCODE -ne 0) { throw "Native command failed ($LASTEXITCODE): $Command" }
+}
+$javaVersion = (& "$env:JAVA_HOME/bin/java.exe" -version 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "21(?:\.|")') { throw 'JDK 21 required' }
+$gradleVersion = (& gradle --version | Out-String)
+if ($LASTEXITCODE -ne 0 -or $gradleVersion -notmatch '(?m)^Gradle 8\.12\.1\s*$') { throw 'Gradle 8.12.1 required' }
+Run { & $GitBash -c 'command -v zip && command -v curl && command -v base64' }
+$pin = '14debd35995030398fcee42d9e7071b094badadb'
+$upstreamPin = '40bc5da57820324ed0ae724cbbc020cc4673b594'
+New-Item -ItemType Directory -Path $root | Out-Null
+$source = Join-Path $root 'source'
+$oldTemp = $env:RUNNER_TEMP
+$env:RUNNER_TEMP = Join-Path $root 'logs'
+New-Item -ItemType Directory -Path $env:RUNNER_TEMP | Out-Null
+Push-Location $root
+try {
+  Run { git clone --no-checkout https://github.com/toshio2011/mihon-nooir.git $source }
+  Run { git -C $source checkout --detach $pin }
+  Set-Location $source
+  Run { git clone --no-checkout https://github.com/Suwayomi/Suwayomi-Server.git upstream }
+  Run { git -C upstream checkout --detach $upstreamPin }
+  Run { python tools/backend-unified/apply_unified.py upstream }
+  Run { git -C upstream diff --check }
+  Push-Location upstream
+  try {
+    Run { & $GitBash ../tools/backend-unified/regenerate_stubs.sh }
+    Run { & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' }
+  } finally { Pop-Location }
+  $jars = @(Get-ChildItem -LiteralPath 'upstream/server/build' -Filter 'Suwayomi-Server-*.jar' -File)
+  if ($jars.Count -ne 1) { throw 'Expected one rebuilt backend JAR' }
+  $stage = Join-Path $root 'backend-staging'
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  $jar = Join-Path $stage 'Suwayomi-Server-v2.4.2366.jar'
+  Copy-Item -LiteralPath $jars[0].FullName -Destination $jar
+  $hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+  $entries = & "$env:JAVA_HOME/bin/jar.exe" tf $jar
+  if ($LASTEXITCODE -ne 0 -or $entries -notcontains 'dev/nooir/backend/security/VerifiedInstallIdentity.class' -or $entries -notcontains 'com/android/apksig/ApkVerifier.class') { throw 'Missing verified backend implementation' }
+  $old = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
+  $paths = @('desktop/compose-preview/src/main/kotlin/ComposeBackend.kt','tests/ComposeBackendCacheSmoke.kt')
+  try {
+    foreach ($path in $paths) {
+      $full = (Resolve-Path -LiteralPath $path).Path
+      $text = [IO.File]::ReadAllText($full)
+      if ([regex]::Matches($text,[regex]::Escape($old)).Count -ne 1) { throw "Unexpected QA digest anchor: $path" }
+      [IO.File]::WriteAllText($full,$text.Replace($old,$hash))
+    }
+    Run { gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace }
+    Run { gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace }
+    $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
+    $portable = Join-Path $root 'Nooir-Hub-local-QA'
+    Copy-Item -LiteralPath $image -Destination $portable -Recurse
+    Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$portable/backend-java" -Recurse
+    New-Item -ItemType Directory -Path "$portable/backend-repair" | Out-Null
+    Copy-Item -LiteralPath $jar -Destination "$portable/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+    if ((Get-FileHash -LiteralPath "$portable/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'Bundled JAR changed' }
+    if (!(Test-Path -LiteralPath "$portable/MihonNooir-Compose-Preview.exe") -or !(Test-Path -LiteralPath "$portable/backend-java/bin/java.exe")) { throw 'Portable runtime incomplete' }
+    $evidence = Join-Path $root 'inventory'
+    Run { python tools/distribution-audit/inventory_package.py $portable $evidence --application-commit $pin --backend-commit $upstreamPin }
+    $patch = @(git diff --no-ext-diff -- $paths)
+    if ($LASTEXITCODE -ne 0 -or !$patch.Count) { throw 'Missing scratch application patch' }
+    [IO.File]::WriteAllLines((Join-Path $evidence 'application-qa.patch'),[string[]]$patch)
+    [IO.File]::WriteAllText((Join-Path $evidence 'backend-sha256.txt'),$hash)
+    # User-owned isolated QA directory is separate from the image and existing library.
+    $qa = Join-Path $root 'isolated-test-library'
+    New-Item -ItemType Directory -Path $qa | Out-Null
+    [IO.File]::WriteAllText((Join-Path $qa '.nooir-isolated-backend-qa'),'NOOIR_ISOLATED_BACKEND_QA_V1')
+    $launcher = @'
+$ErrorActionPreference = 'Stop'
+$qa = Join-Path $PSScriptRoot 'isolated-test-library'
+$marker = Join-Path $qa '.nooir-isolated-backend-qa'
+if (!(Test-Path -LiteralPath $marker) -or [IO.File]::ReadAllText($marker).Trim() -cne 'NOOIR_ISOLATED_BACKEND_QA_V1') { throw 'Isolated QA marker missing' }
+if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Another reading service is listening; close it before this isolated test' }
+$env:MIHONNOOIR_DATA_DIR = $qa
+$env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+$exe = Join-Path $PSScriptRoot 'Nooir-Hub-local-QA/MihonNooir-Compose-Preview.exe'
+Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
+'@
+    [IO.File]::WriteAllText((Join-Path $root 'Start-Nooir-Hub-QA.ps1'),$launcher)
+    Write-Host "Local-only image built; launch with PowerShell: $root\Start-Nooir-Hub-QA.ps1"
+    Write-Host "Backend SHA-256: $hash"
+    Write-Host 'This image has not undergone owner acceptance or redistribution clearance. Never publish it.'
+  } finally {
+    Run { git restore -- $paths }
+  }
+} finally {
+  Pop-Location
+  $env:RUNNER_TEMP = $oldTemp
+}
