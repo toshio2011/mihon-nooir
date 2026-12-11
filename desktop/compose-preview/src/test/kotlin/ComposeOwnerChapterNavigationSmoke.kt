@@ -1,6 +1,9 @@
 package dev.nooir.desktop.compose
 import dev.nooir.desktop.suwayomi.SuwayomiChapter
 import kotlinx.coroutines.runBlocking
+import dev.nooir.desktop.ui.OnlineReadingPositionStore
+import dev.nooir.desktop.suwayomi.SuwayomiOnlineChapter
+import java.nio.file.Files
 
 fun main(){
     val first=SuwayomiChapter(10,"Prologue",0.0,0,false)
@@ -41,5 +44,17 @@ fun main(){
     check(continuousWheelDirection(1f,false,false,false,false)==0)
     check(continuousWheelDirection(1f,true,false,true,true)==0)
     check(continuousWheelDirection(Float.NaN,true,false,true,false)==0)
-    println("PASS: online traversal, stale boundaries, local resume and wheel edges")
+    val root=Files.createTempDirectory("nooir-local-resume-")
+    try {
+        val manifest=SuwayomiOnlineChapter(12,1,2,5,0,null)
+        val store=OnlineReadingPositionStore(root)
+        check(store.load("managed-loopback",manifest,"Manga","Chapter 1")==null)
+        store.saveFurthest("managed-loopback",manifest,"Manga","Chapter 1",3)
+        store.saveFurthest("managed-loopback",manifest,"Manga","Chapter 1",1)
+        check(OnlineReadingPositionStore(root).load("managed-loopback",manifest,"Manga","Chapter 1")==3)
+        check(store.load("managed-loopback",manifest.copy(pageCount=6),"Manga","Chapter 1")==null)
+        check(store.load("managed-loopback",manifest,"Other manga","Chapter 1")==null)
+        check(runCatching{store.saveFurthest("managed-loopback",manifest,"Manga","Chapter 1",5)}.isFailure)
+    }finally{root.toFile().deleteRecursively()}
+    println("PASS: online traversal, stale boundaries, persistent monotonic local resume and wheel edges")
 }
