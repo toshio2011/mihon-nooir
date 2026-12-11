@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$BuildRoot,
-  [Parameter(Mandatory=$true)][string]$PriorInventoryZip,
+  [string]$PriorInventoryZip = (Join-Path $PSScriptRoot 'prior-inventory.zip'),
   [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
 )
 $ErrorActionPreference = 'Stop'
@@ -30,7 +30,7 @@ Run { & $GitBash -c 'command -v curl && command -v base64 && command -v sha256su
 $prior = (Resolve-Path -LiteralPath $PriorInventoryZip).Path
 if ((Get-FileHash -LiteralPath $prior -Algorithm SHA256).Hash.ToLowerInvariant() -cne '553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac') { throw 'Prior metadata inventory checksum mismatch' }
 $pin = '062040ea1de7c885caf7399057d4baa362c43b18'
-$recipePin = 'b2239f3f28fec913546a469723519c519ef43d2c'
+$recipePin = '2777e0f0168cabdad2dc099b5070f492c96a078f'
 $upstreamPin = '40bc5da57820324ed0ae724cbbc020cc4673b594'
 New-Item -ItemType Directory -Path $root | Out-Null
 $source = Join-Path $root 'source'
@@ -47,6 +47,7 @@ try {
   Run { git clone --no-checkout https://github.com/Suwayomi/Suwayomi-Server.git upstream }
   Run { git -C upstream checkout --detach $upstreamPin }
   Run { python tools/backend-unified/apply_unified.py upstream }
+  Run { python audit-recipe/tools/distribution-audit/apply_windows_only_payload.py upstream }
   Run { git -C upstream diff --check }
   Run { & $GitBash audit-recipe/tools/distribution-audit/generate_unified_stubs.sh }
   Push-Location upstream
@@ -62,6 +63,7 @@ try {
   $hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
   $entries = & "$env:JAVA_HOME/bin/jar.exe" tf $jar
   if ($LASTEXITCODE -ne 0 -or $entries -notcontains 'dev/nooir/backend/security/VerifiedInstallIdentity.class' -or $entries -notcontains 'com/android/apksig/ApkVerifier.class') { throw 'Missing verified backend implementation' }
+  if ($entries -contains 'dorkbox/systemTray/gnomeShell/appindicator.zip') { throw 'Unexpected Linux-only GNOME resource' }
   $old = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
   $paths = @('desktop/compose-preview/src/main/kotlin/ComposeBackend.kt','tests/ComposeBackendCacheSmoke.kt')
   try {
@@ -103,7 +105,15 @@ $exe = Join-Path $PSScriptRoot 'Nooir-Hub-local-QA/MihonNooir-Compose-Preview.ex
 Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
 '@
     [IO.File]::WriteAllText((Join-Path $root 'Start-Nooir-Hub-QA.ps1'),$launcher)
+    $zip = Join-Path $root 'Nooir-Hub-Windows-local-QA.zip'
+    Push-Location $root
+    try {
+      Run { python -m zipfile -c $zip 'Nooir-Hub-local-QA' 'Start-Nooir-Hub-QA.ps1' 'isolated-test-library/.nooir-isolated-backend-qa' }
+      Run { python -m zipfile -t $zip }
+    } finally { Pop-Location }
     Write-Host "Local-only image built; launch with PowerShell: $root\Start-Nooir-Hub-QA.ps1"
+    Write-Host "Local portable ZIP: $zip"
+    Write-Host "ZIP SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
     Write-Host "Backend SHA-256: $hash"
     Write-Host 'Local wrapper not yet exercised on a physical Windows machine. Underlying source recipe passed native CI. Do not redistribute.'
   } finally {

@@ -1,19 +1,15 @@
-# Local Nooir Hub Windows source build (optional fallback)
+# Personal Windows build fallback — exact tested recipe
 
-The native Windows launcher and signed-extension fixture passed against the same backend SHA-256 in [run 48712840535](https://github.com/toshio2011/mihon-nooir/actions/runs/48712840535). This is an optional source-only way to build the same pinned application and source-generated compatibility recipe for personal testing, while distribution review remains open. The wrapper itself has not been run on a Windows machine.
+The public executable distribution review is still open. A Windows owner can independently build the accepted Windows-only recipe for personal testing. This does not grant permission to redistribute any resulting binary. The pinned underlying recipe passed actual Windows launcher, same-binary signed extension tests, and portable ZIP staging in [48717666153](https://github.com/toshio2011/mihon-nooir/actions/runs/48717666153). The PowerShell wrapper itself is not yet end-to-end tested.
 
-Prerequisites: Windows x64, JDK 21 (JAVA_HOME and PATH), Gradle 8.12.1, Python 3, Git for Windows Bash (curl/base64/sha256sum). No separately installed Suwayomi or Android SDK compatibility binary. Sufficient free disk space and internet access are required.
+Requirements: Windows x64; PowerShell 7; Git for Windows (including Bash); Python 3.12; Gradle 8.12.1; JDK 21 (JAVA_HOME and PATH). Internet and free disk space are required. Do not use an existing data directory.
 
-Download the metadata-only [prior class-name inventory](https://github.com/toshio2011/mihon-nooir/actions/runs/47295622919/artifacts/15560562217) from Actions. If that link is unavailable, obtain artifact 15560562217 via the GitHub Actions artifact API. Required ZIP SHA-256: 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac. Do not substitute a different inventory.
+The source-only script needs the metadata-only prior inventory ZIP, SHA-256 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac, Actions artifact 15560562217. Place it beside the script as prior-inventory.zip.
 
-Run with PowerShell using a **new** build folder:
+Run:
 
 ```powershell
-.\build-local-unified-windows.ps1 -BuildRoot D:\nooir-unified-private-qa -PriorInventoryZip D:\Downloads\prior-inventory.zip
+.\build-local-unified-windows.ps1 -BuildRoot D:\NooirHub-local-QA
 ```
 
-Then run the generated Start-Nooir-Hub-QA.ps1. The app explicitly offers managed setup and retains its own isolated test library. Close your own existing service on port 4567 before starting. Do not point this QA build at your normal library.
-
-Exact application: 062040ea1de7c885caf7399057d4baa362c43b18; source-generation recipe: b2239f3f28fec913546a469723519c519ef43d2c; upstream: 40bc5da57820324ed0ae724cbbc020cc4673b594. The generator verifies the pinned public API signature and class-name metadata, compiles new compatibility declarations, and never uses the SDK prebuilt JAR. The local app's backend digest is derived from locally built bytes, not assumed byte-identical to hosted CI.
-
-This fallback is not a downloadable prebuilt Windows ZIP, not an official release, and not clearance to redistribute third-party binaries. Final distribution review remains open.
+The script clones pinned application 062040ea1de7c885caf7399057d4baa362c43b18 and audited Windows-only generator recipe 2777e0f0168cabdad2dc099b5070f492c96a078f, recreates the backend from pinned Suwayomi source, excludes the Linux-only GNOME archive, builds the desktop app with the exact locally generated backend hash and stages a separate portable image and ZIP. No separately installed Suwayomi or Android SDK prebuilt stub is required. Run the generated Start-Nooir-Hub-QA.ps1, not the executable by itself, for isolated managed-backend testing. Never use an existing library as the QA root. Local compilation and testing are distinct from the approved CI binary and may produce different bytes. No official release or public distribution is authorized.

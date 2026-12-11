@@ -58,10 +58,18 @@ with zipfile.ZipFile(materials / "accepted-evidence.zip") as baseline:
         "android-stub-recipe.sh", "AOSP-frameworks-base-34a1b9c-NOTICE.txt",
         "UPSTREAM-MPL-2.0.txt", "NOOIR-LICENSE.txt", "nested-archive-review.json",
         "generation-evidence/normalized-java-input-manifest.json",
-        "generation-evidence/generator-dependencies.txt",
     ]
     for name in stable:
         assert baseline.read(name) == (current / name).read_bytes(), name
+    # Generator output contains Gradle banners and elapsed times that vary.
+    # Compare all actual generator dependency names and hashes instead.
+    def generator_hashes(data):
+        result = [line.strip() for line in data.decode("utf-8-sig").splitlines()
+                  if re.fullmatch(r"[^\s]+\.(?:jar|pom|zip|aar) [0-9a-f]{64}",line.strip())]
+        assert result, "Generator dependency digests missing"
+        return Counter(result)
+    gen = "generation-evidence/generator-dependencies.txt"
+    assert generator_hashes(baseline.read(gen)) == generator_hashes((current/gen).read_bytes()), "Generator dependencies changed"
     for name in baseline.namelist():
         if name.startswith(("notices/", "new-backend-source/")) and not name.endswith("/"):
             assert baseline.read(name) == (current / name).read_bytes(), name
