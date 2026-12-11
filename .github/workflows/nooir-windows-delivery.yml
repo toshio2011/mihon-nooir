@@ -3,8 +3,7 @@ on:
   push:
     branches: [audit/extension-compatibility-20261209]
     paths:
-      - '.github/workflows/nooir-windows-delivery.yml'
-      - 'tools/distribution-audit/apply_windows_only_payload.py'
+      - 'tools/distribution-audit/WINDOWS_DISTRIBUTION_APPROVAL.json'
   workflow_dispatch:
     inputs:
       reviewed_distribution:
@@ -17,6 +16,7 @@ permissions:
   actions: read
 jobs:
   generated-backend:
+    if: github.ref == 'refs/heads/audit/extension-compatibility-20261209' && (github.event_name == 'push' || inputs.reviewed_distribution)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -29,6 +29,15 @@ jobs:
           ref: ${{ github.sha }}
           path: audit-recipe
           persist-credentials: false
+      - name: Require explicit recorded distribution approval before spending build time
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $approval = 'audit-recipe/tools/distribution-audit/WINDOWS_DISTRIBUTION_APPROVAL.json'
+          if (!(Test-Path -LiteralPath $approval -PathType Leaf)) { throw 'Owner distribution review record is not present; no executable build or upload' }
+          $record = Get-Content -LiteralPath $approval -Raw | ConvertFrom-Json
+          if ($record.scope -cne 'Nooir Hub Windows x64 isolated QA artifact only' -or $record.reviewedEvidenceSha256 -cne '5c20920176757175c1f5d884051a535576145878848831191b24b5ac8b7b6b67' -or $record.recipientSourceSha256 -cne '3852657b1310fdb11b703a72b3a3cfca6e4ee4185213082332f40ac45d6aa18e' -or $record.javaSourceSha256 -cne '87092b72d7a2b4d3fce753c52e205d3f2af9f98f26b36e62ee01eab0d9a31bcd' -or $record.distributionReviewComplete -ne $true) { throw 'Review record does not authorize these exact materials' }
+          if ([string]::IsNullOrWhiteSpace($record.reviewReference)) { throw 'Missing substantive reviewer decision reference' }
       - uses: actions/checkout@v4
         with:
           repository: Suwayomi/Suwayomi-Server
@@ -258,6 +267,18 @@ jobs:
           } finally {
             Remove-Item Env:NOOIR_PATCHED_SERVER_JAR,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
           }
+      - name: Retrieve immutable reviewed source materials and baseline evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reviewed-materials
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16490085713/zip > reviewed-materials/accepted-evidence.zip
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16491879939/zip > reviewed-materials/windows-recipient-source.zip
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16485469068/zip > reviewed-materials/java-runtime-source.zip
+          printf '%s  %s\n' 5c20920176757175c1f5d884051a535576145878848831191b24b5ac8b7b6b67 reviewed-materials/accepted-evidence.zip 3852657b1310fdb11b703a72b3a3cfca6e4ee4185213082332f40ac45d6aa18e reviewed-materials/windows-recipient-source.zip 87092b72d7a2b4d3fce753c52e205d3f2af9f98f26b36e62ee01eab0d9a31bcd reviewed-materials/java-runtime-source.zip | sha256sum -c -
+          python audit-recipe/tools/distribution-audit/verify_delivery_review_match.py reviewed-materials unified-distribution-evidence
       - name: Assemble and verify actual portable candidate archive on runner
         shell: pwsh
         run: |
@@ -268,6 +289,11 @@ jobs:
           New-Item -ItemType Directory -Path $bundle | Out-Null
           Copy-Item -LiteralPath $image -Destination (Join-Path $bundle 'Nooir-Hub') -Recurse
           Copy-Item -LiteralPath $proof -Destination (Join-Path $bundle 'source-and-notice-evidence') -Recurse
+          $sources = Join-Path $bundle 'corresponding-source'
+          New-Item -ItemType Directory -Path $sources | Out-Null
+          Copy-Item -LiteralPath 'reviewed-materials/windows-recipient-source.zip','reviewed-materials/java-runtime-source.zip' -Destination $sources
+          Copy-Item -LiteralPath 'audit-recipe/tools/distribution-audit/WINDOWS_DISTRIBUTION_APPROVAL.json' -Destination (Join-Path $sources 'distribution-review-record.json')
+          [IO.File]::WriteAllText((Join-Path $bundle 'READ-ME-FIRST.txt'),"Nooir Hub Windows x64 isolated QA build. Extract the complete archive. Run Start-Nooir-Hub-QA.ps1 in PowerShell. Keep all folders together. A new isolated test library is used; never replace your existing library. Close any service you own on port 4567 before launching. This is unsigned, not a public release. The corresponding-source and source-and-notice-evidence folders contain the reviewed upstream source materials, notices and current scratch application patch.")
           $launcher = @'
           $ErrorActionPreference = 'Stop'
           $qa = Join-Path $PSScriptRoot 'isolated-test-library'
@@ -302,12 +328,16 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $proof 'staged-windows-zip-sha256.txt'),$digest)
           [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'),"$digest  Nooir-Hub-Windows-x64-QA.zip")
           Write-Host "PASS: actual portable ZIP staged and integrity verified; SHA256 $digest"
-          # No upload occurs from this step. Staging alone is not approval.
-      - name: Distribution review gate
-        if: github.event_name == 'workflow_dispatch' && inputs.reviewed_distribution
-        shell: pwsh
-        run: |
-          throw 'Distribution gate intentionally closed until exact recipient source/notice bundle and remaining dependency review are approved. No executable upload.'
+          # Retention requires the earlier explicit review record and exact-material match.
+      - name: Retain owner-approved portable test artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nooir-Hub-Windows-x64-isolated-QA
+          path: windows-delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: success()
         with:
