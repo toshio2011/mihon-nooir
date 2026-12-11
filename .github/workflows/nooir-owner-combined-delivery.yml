@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'c771278e5cad1a235fb2953c76c959bc1efa81c8'
+          ref: 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -41,9 +41,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'c771278e5cad1a235fb2953c76c959bc1efa81c8'
-          gh api repos/toshio2011/mihon-nooir/actions/runs/48755005600 > combined-run.json
-          python -c 'import json; x=json.load(open("combined-run.json")); assert x["head_sha"]=="c771278e5cad1a235fb2953c76c959bc1efa81c8" and x["conclusion"]=="success", "Combined source and launcher acceptance is not green"'
+          test "$(git rev-parse HEAD)" = 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
+          gh api repos/toshio2011/mihon-nooir/actions/runs/48755762293 > combined-run.json
+          python -c 'import json; x=json.load(open("combined-run.json")); assert x["head_sha"]=="fbd036a2d27cf5c8688152231fbc3cf75e9802f9" and x["conclusion"]=="success", "Combined source and launcher acceptance is not green"'
           rm combined-run.json
       - name: Fetch exact prior class-name inventory (metadata only)
         shell: bash
@@ -230,7 +230,7 @@ jobs:
           }
           $env:NOOIR_PATCHED_SERVER_JAR = $jar
           $env:NOOIR_PATCHED_SERVER_SHA = $expected
-          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = 'c771278e5cad1a235fb2953c76c959bc1efa81c8'
+          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
           $log = Join-Path $env:RUNNER_TEMP 'nooir-same-package-signed-fixture.log'
           try {
             python audit-recipe/tools/distribution-audit/run_generated_signed_windows.py 2>&1 | Tee-Object -FilePath $log

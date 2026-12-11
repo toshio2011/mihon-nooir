@@ -6,7 +6,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$BuildRoot,
   [string]$PriorInventoryZip = (Join-Path $PSScriptRoot 'prior-inventory.zip'),
-  [ValidateSet('062040ea1de7c885caf7399057d4baa362c43b18','c771278e5cad1a235fb2953c76c959bc1efa81c8')][string]$ApplicationCommit = 'c771278e5cad1a235fb2953c76c959bc1efa81c8',
+  [ValidateSet('062040ea1de7c885caf7399057d4baa362c43b18','fbd036a2d27cf5c8688152231fbc3cf75e9802f9')][string]$ApplicationCommit = 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9',
   [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
 )
 $ErrorActionPreference = 'Stop'
