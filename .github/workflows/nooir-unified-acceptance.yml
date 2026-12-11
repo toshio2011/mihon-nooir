@@ -29,6 +29,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
+      - name: Validate exact signed fixture adaptation before compiling backend
+        run: python3 tools/backend-execution-runtime/run_patched_fixture.py --check-only
       - name: Apply exact source integration candidate
         run: |
           set -euo pipefail
