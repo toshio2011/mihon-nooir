@@ -4,6 +4,7 @@ on:
     branches: [audit/extension-compatibility-20261209]
     paths:
       - '.github/workflows/nooir-windows-delivery.yml'
+      - 'tools/distribution-audit/apply_windows_only_payload.py'
   workflow_dispatch:
     inputs:
       reviewed_distribution:
