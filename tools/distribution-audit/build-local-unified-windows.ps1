@@ -6,6 +6,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$BuildRoot,
   [string]$PriorInventoryZip = (Join-Path $PSScriptRoot 'prior-inventory.zip'),
+  [ValidateSet('062040ea1de7c885caf7399057d4baa362c43b18','c771278e5cad1a235fb2953c76c959bc1efa81c8')][string]$ApplicationCommit = 'c771278e5cad1a235fb2953c76c959bc1efa81c8',
   [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
 )
 $ErrorActionPreference = 'Stop'
@@ -29,7 +30,7 @@ if ($LASTEXITCODE -ne 0 -or $gradleVersion -notmatch '(?m)^Gradle 8\.12\.1\s*$')
 Run { & $GitBash -c 'command -v curl && command -v base64 && command -v sha256sum && command -v javac && command -v gradle' }
 $prior = (Resolve-Path -LiteralPath $PriorInventoryZip).Path
 if ((Get-FileHash -LiteralPath $prior -Algorithm SHA256).Hash.ToLowerInvariant() -cne '553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac') { throw 'Prior metadata inventory checksum mismatch' }
-$pin = '062040ea1de7c885caf7399057d4baa362c43b18'
+$pin = $ApplicationCommit
 $recipePin = '2777e0f0168cabdad2dc099b5070f492c96a078f'
 $upstreamPin = '40bc5da57820324ed0ae724cbbc020cc4673b594'
 New-Item -ItemType Directory -Path $root | Out-Null
