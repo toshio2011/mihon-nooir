@@ -20,7 +20,7 @@ jobs:
           ref: '8d9fd6fa96e5066571a13823b07c2934e5958d8b'
           path: java-build-source
           persist-credentials: false
-      - name: Retrieve exact runtime and matching published sources
+      - name: Retrieve matching sources and compare full JDK plus stripped Compose runtime
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -38,7 +38,7 @@ jobs:
           test "$(git -C java-build-source rev-parse HEAD)" = 8d9fd6fa96e5066571a13823b07c2934e5958d8b
           git -C java-build-source archive --format=tar.gz --prefix=temurin-build/ HEAD > java-review/temurin-build-8d9fd6f.tar.gz
           python tools/distribution-audit/verify_java_provenance.py "$RUNNER_TEMP/evidence.zip" "$RUNNER_TEMP/jdk.zip" java-review
-          (cd java-review && sha256sum * > SHA256SUMS.txt)
+          (cd java-review && sha256sum -- *.tar.gz java-provenance.json > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: exact-java-runtime-source-materials-NOT-INSTALLABLE

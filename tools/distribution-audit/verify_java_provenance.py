@@ -28,7 +28,18 @@ for prefix in ("backend-java/", "runtime/"):
     for row in rows:
         if row["status"]!="identical":
             print("REVIEW",prefix+row["path"],row["status"])
-    assert any(r["path"]=="bin/java.exe" and r["status"]=="identical" for r in rows), prefix
+    # Compose's native launcher uses a stripped jlink runtime. It need not
+    # include java.exe. Require the exact official JVM DLL in both images.
+    assert any(r["path"]=="bin/server/jvm.dll" and r["status"]=="identical" for r in rows), prefix
+    if prefix == "backend-java/":
+        assert any(r["path"]=="bin/java.exe" and r["status"]=="identical" for r in rows), prefix
+        assert all(r["status"]=="identical" for r in rows), "Full backend JDK differs"
+    else:
+        differences = {r["path"] for r in rows if r["status"]!="identical"}
+        assert differences <= {"release", "lib/modules"}, differences
+        # This is a bounded provenance comparison, not proof of the
+        # transformed module contents or a redistribution determination.
+        report["composeTransformationReview"] = sorted(differences)
 # A transformed jlink image is not assumed identical to the vendor archive.
 # Differing files are retained as review items, not accepted silently.
 report["status"]="SOURCE_RETAINED_COMPARISON_REVIEW_REQUIRED"
