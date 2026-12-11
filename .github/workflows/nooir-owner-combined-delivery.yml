@@ -1,5 +1,8 @@
 name: Nooir Hub exact owner combined Windows staging
 on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-owner-combined-delivery.yml']
   workflow_dispatch:
 permissions:
   contents: read

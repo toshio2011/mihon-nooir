@@ -10,3 +10,7 @@ The earlier source-generated Windows-only package used application 062040ea and 
 4. Physical Windows testing remains necessary; the local wrapper can compile the pinned source for personal isolated testing with `-ApplicationCommit fbd036a2d27cf5c8688152231fbc3cf75e9802f9`. The wrapper is not yet physically validated. Do not substitute an older app-only or stock-backend ZIP for this combined candidate.
 
 Already passed: exact 85f92cf UI/launcher, c4c09e2 signed download, e30d8d9 actual active backend download overlapping XTC conversion and reading. Do not repeat unrelated work. The candidate fbd036a includes conditional progress and a corrected exact signed-fixture pin, still under test. Automatic read completion, external sync and WebView are not declared complete here.
+
+## Acceptance passed — 12 December 2026
+
+Run 48755762293 completed successfully, including rebuilt server signed v1-to-v2 update, preserved library and restart, atomic progress stale-write refusal, concurrent reading/download/XTC, and Windows managed launcher persistence. Exact source-generated staging may now run. A narrowly scoped workflow-file push trigger initiates this one staging checkpoint; no executable upload is authorized. The same-job package must still pass all required markers and inventory checks.
