@@ -16,6 +16,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.request
 import zipfile
 import zlib
@@ -71,9 +72,10 @@ public final class FixtureSource extends HttpSource {
         return Observable.just(Collections.singletonList(ch));
     }
     public Observable<List<Page>> fetchPageList(SChapter ch) {
+        String prefix = ch.getUrl().startsWith("/migration/") ? "/slow-" : "/";
         return Observable.just(Arrays.asList(
-            new Page(0, "", getBaseUrl() + "/page0.png", null),
-            new Page(1, "", getBaseUrl() + "/page1.png", null)
+            new Page(0, "", getBaseUrl() + prefix + "page0.png", null),
+            new Page(1, "", getBaseUrl() + prefix + "page1.png", null)
         ));
     }
 }
@@ -269,6 +271,11 @@ def main():
                          "baseUrl": "https://127.0.0.1"}]}]), encoding="utf-8")
         (repo / "page0.png").write_bytes(png((255, 0, 0)))
         (repo / "page1.png").write_bytes(png((0, 0, 255)))
+        (repo / "slow-page0.png").write_bytes(png((255, 0, 0)))
+        (repo / "slow-page1.png").write_bytes(png((0, 0, 255)))
+        # Coordination files live outside the HTTP-served repository.
+        download_entered = root / "download-entered"
+        download_release = root / "download-release"
         (repo / "icon" / (PKG + ".png")).write_bytes(png((255, 0, 0)))
 
         cert, key = root / "tls.pem", root / "tls.key"
@@ -289,6 +296,14 @@ def main():
                 super().end_headers()
 
             def send_head(self):
+                if self.path in ("/slow-page0.png", "/slow-page1.png"):
+                    download_entered.touch()
+                    deadline = time.monotonic() + 90
+                    while not download_release.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    if not download_release.exists():
+                        self.send_error(503, "Synthetic download gate timed out")
+                        return None
                 if "If-Modified-Since" in self.headers:
                     del self.headers["If-Modified-Since"]
                 return super().send_head()
@@ -304,6 +319,8 @@ def main():
             env["NOOIR_REAL_EXTENSION_FIXTURE_JAR"] = str(server)
             env["NOOIR_FIXTURE_SIGNER"] = signer
             env["NOOIR_FIXTURE_INDEX"] = str(repo / "index.min.json")
+            env["NOOIR_FIXTURE_DOWNLOAD_ENTERED"] = str(download_entered)
+            env["NOOIR_FIXTURE_DOWNLOAD_RELEASE"] = str(download_release)
             env["JAVA_TOOL_OPTIONS"] = ('-Djavax.net.ssl.trustStore="' + trust.as_posix() +
                                         '" -Djavax.net.ssl.trustStorePassword=changeit')
             run("cmd.exe", "/d", "/c", "gradle", "-p", "desktop/compose-preview", "qaCatalogInstall",

@@ -655,6 +655,7 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
             check(client.mangaInLibrary(destination.id)&&client.manga(card.id).chapters.single().downloaded)
             println("PASS: actual backend reports newer catalogue version without installing it")
         } finally { java.nio.file.Files.writeString(index,originalIndex) }
+        verifyConcurrentReadingDownloadConversion(root,endpoint,client,card.id,chapter.id,destination.id)
     } catch (failure:Throwable) {
         val log=root.resolve("server-output.log").toFile()
         if(log.isFile) {
@@ -671,4 +672,69 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         }
         throw failure
     } finally { manager.close() }
+}
+
+/** Gate a real HTTP image response so a real backend download stays active
+ * while the app session exports another already downloaded chapter and reads it.
+ * This is a disposable signed extension fixture, not production traffic. */
+private fun verifyConcurrentReadingDownloadConversion(root:java.nio.file.Path,endpoint:String,client:SuwayomiClient,
+    mangaId:Int,chapterId:Int,destinationId:Int)=kotlinx.coroutines.runBlocking {
+    val entered=java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_DOWNLOAD_ENTERED")))
+    val release=java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_DOWNLOAD_RELEASE")))
+    val slow=client.manga(destinationId).chapters.single()
+    check(!slow.downloaded && !java.nio.file.Files.exists(entered))
+    val downloadSession=SessionDownloads(this,client)
+    val conversionSession=SessionConversions(this)
+    val convertStarted=java.util.concurrent.CountDownLatch(1)
+    val convertRelease=java.util.concurrent.CountDownLatch(1)
+    try {
+        downloadSession.start()
+        downloadSession.enqueue(destinationId,listOf(slow.id))
+        kotlinx.coroutines.withTimeout(45000){
+            while(!java.nio.file.Files.exists(entered)||downloadSession.row(slow.id)?.state!="DOWNLOADING")
+                kotlinx.coroutines.delay(100)
+        }
+        check(downloadSession.pending.isEmpty())
+        check(!client.manga(destinationId).chapters.single().downloaded)
+        val target=root.resolve("concurrent-export.xtc").toFile()
+        val options=dev.nooir.mangabridge.MangaConversionOptions.preset("Manga").copy(includeCover=false)
+        conversionSession.submit(target,"Concurrent real conversion"){
+            convertStarted.countDown()
+            check(convertRelease.await(25,java.util.concurrent.TimeUnit.SECONDS))
+            runComposeExport(arrayOf("--mode","export","--base-url",endpoint,
+                "--manga-id",mangaId.toString(),"--chapters",chapterId.toString(),"--format","XTC",
+                "--device","X4","--output",target.absolutePath,"--options-token",options.token(),
+                "--download-missing","false"),target)
+        }
+        kotlinx.coroutines.withTimeout(10000){
+            while(convertStarted.count>0)kotlinx.coroutines.delay(50)
+        }
+        check(conversionSession.active && downloadSession.row(slow.id)?.state=="DOWNLOADING")
+        val image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+            val manifest=client.openOnlineChapter(mangaId,chapterId)
+            javax.imageio.ImageIO.read(client.onlinePage(manifest,1).inputStream())
+        }
+        check(image!=null && image.getRGB(0,0)==java.awt.Color.BLUE.rgb)
+        image.flush()
+        convertRelease.countDown()
+        kotlinx.coroutines.withTimeout(25000){while(conversionSession.active)kotlinx.coroutines.delay(50)}
+        check(conversionSession.jobs.single().state==SessionJobState.COMPLETED){conversionSession.jobs.single().detail}
+        val book=dev.nooir.bridge.XtcBookPreview(target)
+        check(book.pageCount>=2 && book.page(0).width==480)
+        check(client.downloadStatus().queue.any{it.chapterId==slow.id && it.state=="DOWNLOADING"})
+        check(!client.manga(destinationId).chapters.single().downloaded)
+        java.nio.file.Files.writeString(release,"release")
+        kotlinx.coroutines.withTimeout(45000){
+            while(downloadSession.revisionFor(destinationId)==0)kotlinx.coroutines.delay(100)
+        }
+        check(client.manga(destinationId).chapters.single().downloaded)
+        val cbz=root.resolve("concurrent-download.cbz").toFile()
+        client.downloadCbz(slow.id,cbz)
+        java.util.zip.ZipFile(cbz).use{zip->check(zip.entries().toList().count{!it.isDirectory && it.name.endsWith(".png",true)}==2)}
+        println("PASS: real active backend download overlaps app-owned XTC conversion and independent reader; verified completion without queue screen")
+    }finally{
+        convertRelease.countDown()
+        java.nio.file.Files.writeString(release,"release")
+        downloadSession.stop()
+    }
 }
