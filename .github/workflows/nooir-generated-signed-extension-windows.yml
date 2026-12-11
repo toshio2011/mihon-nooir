@@ -63,7 +63,7 @@ jobs:
           $jars = @(Get-ChildItem server/build -Filter 'Suwayomi-Server-*.jar' -File)
           if ($jars.Count -ne 1) { throw 'Expected one server' }
           Get-FileHash -Algorithm SHA256 -LiteralPath $jars[0].FullName | Format-List | Out-File ../evidence/backend-sha256.txt
-      - name: Run actual signed extension installation, update and recovery on generated backend
+      - name: Run actual signed extension installation, update and recovery with normalized Windows scratch input
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

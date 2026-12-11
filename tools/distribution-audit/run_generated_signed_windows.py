@@ -10,7 +10,8 @@ runner = root / "tools/backend-execution-runtime/run_patched_fixture.py"
 assert sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
 assert subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip() == "062040ea1de7c885caf7399057d4baa362c43b18"
 original = runner.read_bytes()
-source = original.decode("utf-8")
+source = original.decode("utf-8").replace("\r\n", "\n")
+# Preserve original checkout bytes in finally; normalize only the scratch input.
 def replace(old, new):
     global source
     assert source.count(old) == 1, old
