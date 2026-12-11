@@ -60,7 +60,45 @@ def main():
     content=path.read_text(encoding="utf-8")
     anchor="    data class UpdateChapterPatch("
     assert content.count(anchor)==1
-    addition="""    data class AdvanceNooirPositionInput(
+    addition="""    data class FinishNooirChapterInput(
+        val chapterId: Int,
+        val mangaId: Int,
+        val sourceOrder: Int,
+        val pageCount: Int,
+        val expectedPage: Int,
+    )
+
+    // Explicit forward transition beyond the final decoded page. A concurrent
+    // progress change refuses the entire write, including the read flag.
+    @RequireAuth
+    fun finishNooirChapter(input: FinishNooirChapterInput): AdvanceNooirPositionPayload {
+        require(input.chapterId > 0 && input.mangaId > 0 && input.sourceOrder >= 0)
+        require(input.pageCount in 1..5000 && input.expectedPage in 0 until input.pageCount)
+        return transaction {
+            val updated = ChapterTable.update({
+                (ChapterTable.id eq input.chapterId) and
+                    (ChapterTable.manga eq input.mangaId) and
+                    (ChapterTable.sourceOrder eq input.sourceOrder) and
+                    (ChapterTable.pageCount eq input.pageCount) and
+                    (ChapterTable.lastPageRead eq input.expectedPage) and
+                    (ChapterTable.isRead eq false) and
+                    (ChapterTable.isSyncing eq false)
+            }) {
+                it[ChapterTable.lastPageRead] = input.pageCount - 1
+                it[ChapterTable.isRead] = true
+                it[ChapterTable.lastReadAt] = Instant.now().epochSecond
+            }
+            val current = ChapterTable.selectAll().where {
+                (ChapterTable.id eq input.chapterId) and
+                    (ChapterTable.manga eq input.mangaId) and
+                    (ChapterTable.sourceOrder eq input.sourceOrder) and
+                    (ChapterTable.pageCount eq input.pageCount)
+            }.single()
+            AdvanceNooirPositionPayload(updated == 1, ChapterType(current))
+        }
+    }
+
+    data class AdvanceNooirPositionInput(
         val chapterId: Int,
         val mangaId: Int,
         val sourceOrder: Int,

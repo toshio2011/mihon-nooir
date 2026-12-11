@@ -41,3 +41,7 @@ internal fun continuousWheelDirection(delta:Float,canBack:Boolean,canForward:Boo
     delta<0f && !canBack -> -1
     else -> 0
 }
+
+/** Only a forward action from the actual end with decoded final content can finish. */
+internal fun chapterCompletionEligible(direction:Int,atEnd:Boolean,laidOut:Boolean,finalDecoded:Boolean):Boolean =
+    direction==1 && atEnd && laidOut && finalDecoded

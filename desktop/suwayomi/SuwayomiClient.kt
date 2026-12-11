@@ -1204,6 +1204,25 @@ class SuwayomiClient(
         return applied to confirmed
     }
 
+    /** Mark read only after a deliberate final-page turn on the verified backend.
+     * A stale or uncertain mutation is never automatically retried. */
+    fun finishManagedChapter(chapter:SuwayomiOnlineChapter,expected:Int):Boolean {
+        require(chapter.syncConflict==null && chapter.chapterId>0 && chapter.mangaId>0 &&
+            chapter.sourceOrder>=0 && chapter.pageCount in 1..5000 && expected in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirFinishChapter { finishNooirChapter(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+" }) { applied chapter { id mangaId pageCount lastPageRead isRead } } }")
+            .obj("finishNooirChapter")
+        val current=result.obj("chapter")
+        require(current.int("id")==chapter.chapterId && current.int("mangaId")==chapter.mangaId &&
+            current.int("pageCount")==chapter.pageCount)
+        val applied=result["applied"] as? Boolean ?: error("Missing completion result")
+        val read=current["isRead"] as? Boolean ?: error("Missing chapter read status")
+        val confirmed=current.int("lastPageRead")
+        require(confirmed in 0..chapter.pageCount && (!applied || (read && confirmed==chapter.pageCount-1)))
+        return applied
+    }
+
     /** Explicit action; refuse known rewind. Concurrent remote writers are not atomic. */
     fun saveOnlinePosition(chapter: SuwayomiOnlineChapter, page: Int): Int {
         require(chapter.syncConflict == null) { "Resolve server reading conflict first" }
