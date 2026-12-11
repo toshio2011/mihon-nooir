@@ -103,9 +103,12 @@ jobs:
           python3 tools/backend-execution-runtime/run_patched_fixture.py
 
   packaged-windows-qa:
-    # Rebuild from the same pinned recipe on Windows; do not distribute a
-    # backend binary or alter the production trust pin.
-    needs: backend-source
+    # Windows independently reconstructs the pinned backend, runs the note,
+    # backup and category regressions, verifies the cache and launches the
+    # package. It can collect evidence even during a Linux Maven outage.
+    # The Linux signed-extension runtime job remains a separate required
+    # acceptance result; a failed Linux job is NOT waived for delivery.
+    # This job uploads text/source review evidence only, never executables.
     if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
     runs-on: windows-latest
     timeout-minutes: 60
