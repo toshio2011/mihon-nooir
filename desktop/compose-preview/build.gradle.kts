@@ -174,3 +174,10 @@ tasks.register<JavaExec>("qaRealSourceWebView") {
     args(providers.gradleProperty("qaBackendJar").orElse("").get())
     systemProperty("java.awt.headless", "false")
 }
+
+ tasks.register<JavaExec>("qaOwnerChapterNavigation") {
+    dependsOn("testClasses")
+    classpath=sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposeOwnerChapterNavigationSmokeKt")
+    systemProperty("java.awt.headless","true")
+}

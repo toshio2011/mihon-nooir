@@ -325,7 +325,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var chapterList by remember(card.id){mutableStateOf<List<SuwayomiChapter>?>(null)}
     var chapterSwitching by remember{mutableStateOf(false)}
     var chapterMessage by remember{mutableStateOf("")}
-    var openAtEnd by remember{mutableStateOf(false)}
+    var chapterEntry by remember{mutableStateOf(0)}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
     var openRevision by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -344,11 +344,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         return
     }
     val defaults=loadedPreferences.getOrDefault(ReaderPreferences())
-    var fitMode by remember(card.id,chapter.id){mutableStateOf(defaults.fit)}
-    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(defaults.rtl)}
-    var doublePage by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Double page")}
-    var continuous by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Continuous")}
-    var continuousZoom by remember(card.id,chapter.id){mutableStateOf(defaults.continuousZoom)}
+    var fitMode by remember(card.id){mutableStateOf(defaults.fit)}
+    var rightToLeft by remember(card.id){mutableStateOf(defaults.rtl)}
+    var doublePage by remember(card.id){mutableStateOf(defaults.mode=="Double page")}
+    var continuous by remember(card.id){mutableStateOf(defaults.mode=="Continuous")}
+    var continuousZoom by remember(card.id){mutableStateOf(defaults.continuousZoom)}
     var preferencesStatus by remember{mutableStateOf(if(loadedPreferences.isFailure)"Saved reader preferences invalid; using defaults. Original retained." else "")}
     var savingPreferences by remember{mutableStateOf(false)}
     var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
@@ -361,10 +361,10 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         manifestResult = null
         val result = request { client.openOnlineChapter(card.id, chapter.id) }
         result.getOrNull()?.let {
-            val start=if(openAtEnd)it.pageCount-1 else it.lastPageRead.coerceIn(0,it.pageCount-1)
+            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->it.lastPageRead.coerceIn(0,it.pageCount-1)}
             page=readerSpreadStart(start,doublePage&&!continuous)
             savedPage=it.lastPageRead
-            openAtEnd=false
+            chapterEntry=0
         }
         manifestResult = result
     }
@@ -393,7 +393,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                 val next=adjacentOnlineChapter(entries,current.id,direction)
                 if(next==null)chapterMessage=if(direction>0)"No next chapter." else "No previous chapter."
                 else {
-                    openAtEnd=direction<0
+                    chapterEntry=direction
                     chapter=next
                 }
             }catch(e:CancellationException){throw e}
@@ -715,8 +715,11 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     // The backend may remove completed entries immediately. Reload the
     // manga when its queue membership/state changes, never infer completion.
     val queueIdentity=downloads.status?.queue?.filter{it.mangaId==card.id}?.map{it.chapterId to it.state}
+    var previousQueueIdentity by remember(card.id){mutableStateOf<List<Pair<Int,String>>?>(null)}
     LaunchedEffect(card.id,queueIdentity){
-        if(queueIdentity!=null)reloadRevision++
+        val previous=previousQueueIdentity
+        previousQueueIdentity=queueIdentity
+        if(previous!=null && queueIdentity!=null && previous!=queueIdentity)reloadRevision++
     }
     LaunchedEffect(client, card.id, membershipRevision, reloadRevision) {
         membership = null
@@ -855,7 +858,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }, dismissButton = { TextButton(onClick = { categoriesOpen = false }) { Text("Cancel") } })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Cover(client, card, Modifier.width(128.dp).height(184.dp))
+            Cover(client, card, Modifier.width(128.dp).height(184.dp),refreshRevision+reloadRevision)
             Column(Modifier.weight(1f)) {
                 Text(state?.getOrNull()?.title ?: card.title, style = MaterialTheme.typography.headlineMedium)
                 Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
@@ -884,7 +887,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }
             }
             TextButton(onClick = { filterOpen = true }, enabled = state?.isSuccess == true && !downloading) { Text("Filter / sort") }
-            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh") }
+            TextButton(onClick = { refreshRevision++ }, enabled = !refreshing && !downloading) { Text("Refresh") }
         }
         if(refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(refreshError.isNotBlank())Text(refreshError,color=MaterialTheme.colorScheme.error)
