@@ -1,0 +1,48 @@
+name: Assemble verified Nooir recipient source materials
+on:
+  push:
+    branches: [audit/extension-compatibility-20261209]
+    paths:
+      - '.github/workflows/nooir-recipient-source-materials.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-materials:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '062040ea1de7c885caf7399057d4baa362c43b18'
+          path: application
+          persist-credentials: false
+      - name: Obtain immutable successful Windows evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16484038282/zip > "$RUNNER_TEMP/evidence.zip"
+          printf '%s  %s\n' a1f775aa2095a006daf65222065bff11aaa12dc80f4bce437146dc54e4c88dd0 "$RUNNER_TEMP/evidence.zip" | sha256sum -c -
+      - name: Reconstruct exact corresponding source and notice materials without binary rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/assemble_recipient_source.py "$RUNNER_TEMP/evidence.zip" upstream application recipient-source-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-recipient-source-and-notice-review-NOT-INSTALLABLE
+          path: recipient-source-review/
+          if-no-files-found: error
+          retention-days: 30
