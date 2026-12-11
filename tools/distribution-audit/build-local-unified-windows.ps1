@@ -1,9 +1,11 @@
 # Local-only source build of the unified managed Nooir Hub QA candidate.
-# Requires Windows x64, Java 21 JDK, Gradle 8.12.1, Git Bash, zip and Python 3.
+# Requires Windows x64, Java 21 JDK, Gradle 8.12.1, Git Bash and Python 3.
+# No prebuilt Android SDK compatibility JAR is used.
 # Never uploads or promotes an executable. Use a new folder, not your library.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$BuildRoot,
+  [Parameter(Mandatory=$true)][string]$PriorInventoryZip,
   [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
 )
 $ErrorActionPreference = 'Stop'
@@ -24,8 +26,11 @@ $javaVersion = (& "$env:JAVA_HOME/bin/java.exe" -version 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "21(?:\.|")') { throw 'JDK 21 required' }
 $gradleVersion = (& gradle --version | Out-String)
 if ($LASTEXITCODE -ne 0 -or $gradleVersion -notmatch '(?m)^Gradle 8\.12\.1\s*$') { throw 'Gradle 8.12.1 required' }
-Run { & $GitBash -c 'command -v zip && command -v curl && command -v base64' }
-$pin = '14debd35995030398fcee42d9e7071b094badadb'
+Run { & $GitBash -c 'command -v curl && command -v base64 && command -v sha256sum && command -v javac && command -v gradle' }
+$prior = (Resolve-Path -LiteralPath $PriorInventoryZip).Path
+if ((Get-FileHash -LiteralPath $prior -Algorithm SHA256).Hash.ToLowerInvariant() -cne '553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac') { throw 'Prior metadata inventory checksum mismatch' }
+$pin = '062040ea1de7c885caf7399057d4baa362c43b18'
+$recipePin = 'b2239f3f28fec913546a469723519c519ef43d2c'
 $upstreamPin = '40bc5da57820324ed0ae724cbbc020cc4673b594'
 New-Item -ItemType Directory -Path $root | Out-Null
 $source = Join-Path $root 'source'
@@ -37,13 +42,15 @@ try {
   Run { git clone --no-checkout https://github.com/toshio2011/mihon-nooir.git $source }
   Run { git -C $source checkout --detach $pin }
   Set-Location $source
+  Run { git worktree add --detach audit-recipe $recipePin }
+  Copy-Item -LiteralPath $prior -Destination 'prior-inventory.zip'
   Run { git clone --no-checkout https://github.com/Suwayomi/Suwayomi-Server.git upstream }
   Run { git -C upstream checkout --detach $upstreamPin }
   Run { python tools/backend-unified/apply_unified.py upstream }
   Run { git -C upstream diff --check }
+  Run { & $GitBash audit-recipe/tools/distribution-audit/generate_unified_stubs.sh }
   Push-Location upstream
   try {
-    Run { & $GitBash ../tools/backend-unified/regenerate_stubs.sh }
     Run { & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' }
   } finally { Pop-Location }
   $jars = @(Get-ChildItem -LiteralPath 'upstream/server/build' -Filter 'Suwayomi-Server-*.jar' -File)
@@ -98,7 +105,7 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
     [IO.File]::WriteAllText((Join-Path $root 'Start-Nooir-Hub-QA.ps1'),$launcher)
     Write-Host "Local-only image built; launch with PowerShell: $root\Start-Nooir-Hub-QA.ps1"
     Write-Host "Backend SHA-256: $hash"
-    Write-Host 'This image has not undergone owner acceptance or redistribution clearance. Never publish it.'
+    Write-Host 'Local wrapper not yet exercised on a physical Windows machine. Underlying source recipe passed native CI. Do not redistribute.'
   } finally {
     Run { git restore -- $paths }
   }
