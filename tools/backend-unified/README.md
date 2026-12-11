@@ -1,0 +1,5 @@
+# Unified Nooir Hub acceptance candidate
+
+Combines desktop review/execution transport and note bridge at `d63e850b366a4df5020f9edd1c9f374ada0f2a58` with backend execution source at `65d4d3136e0dba57d837ce55c712d34f2d251820`, including GraphQL payload correction. Reconstructs the earlier restore upload/notification fix and portable note bridge from pinned upstream; requires disjoint exact original blobs and identical Android stub replacement. The same-job JAR runs note/category/flag tests and the real signed extension fixture using actual native desktop update transport. No binary uploaded or production pin changed.
+
+Release gates: rollback/commit ambiguity, concurrent reader/download safety and URL admission, WebView (#207 not included), physical Android backup round trip, broader extension and tracker acceptance, final managed backend pin, distribution notices and installer. Native install button remains disabled; packaged preview job is excluded until consolidated runtime gates pass.

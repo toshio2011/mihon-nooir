@@ -1,0 +1,300 @@
+name: Nooir unified backend and desktop acceptance
+on:
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'desktop/**'
+      - '.github/workflows/nooir-unified-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  backend-source:
+    if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Apply exact source integration candidate
+        run: |
+          set -euo pipefail
+          python3 tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+      - name: Regenerate pinned Android compatibility stubs
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          bash ../tools/backend-unified/regenerate_stubs.sh
+      - name: Compile full backend candidate without uploading binaries
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          heap_mb=$(awk '/MemTotal:/ { m=int($2/1024*0.65); if (m>8192) m=8192; print m }' /proc/meminfo)
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [[ "$limit" =~ ^[0-9]+$ ]]; then
+              limited_mb=$((limit / 1024 / 1024 * 65 / 100))
+              if (( limited_mb < heap_mb )); then heap_mb=$limited_mb; fi
+            fi
+          fi
+          test "$heap_mb" -ge 4096
+          for attempt in 1 2 3; do
+            if (
+          ./gradlew --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar :server:test \
+            --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+            ) 2>&1 | tee "$RUNNER_TEMP/nooir-backend-build.log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code (429|502|503)|HTTP (429|502|503)' "$RUNNER_TEMP/nooir-backend-build.log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 30))"
+          done
+          jar=$(find server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          test "$(printf '%s\n' "$jar" | wc -l)" -eq 1
+          test -s "$jar"
+          jar tf "$jar" > "$RUNNER_TEMP/nooir-backend-entries.txt"
+          grep -Fx dev/nooir/backend/security/VerifiedInstallIdentity.class "$RUNNER_TEMP/nooir-backend-entries.txt"
+          grep -Fx com/android/apksig/ApkVerifier.class "$RUNNER_TEMP/nooir-backend-entries.txt"
+          sha256sum "$jar"
+      - name: Exercise retained identity against rebuilt backend classes
+        run: |
+          set -euo pipefail
+          jar=$(find upstream/server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          mkdir -p "$RUNNER_TEMP/nooir-provenance-classes"
+          javac --release 21 -cp "$jar" -d "$RUNNER_TEMP/nooir-provenance-classes" tools/backend-install-provenance/VerifiedInstallIdentitySmoke.java
+          java -cp "$RUNNER_TEMP/nooir-provenance-classes:$jar" dev.nooir.backend.security.VerifiedInstallIdentitySmoke
+      - name: Test actual rebuilt server with signed and unsigned loopback APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=$(find upstream/server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar' -print)
+          test -s "$jar"
+          mkdir -p "$RUNNER_TEMP/nooir-runtime"
+          cp "$jar" "$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
+          export NOOIR_PATCHED_SERVER_JAR="$RUNNER_TEMP/nooir-runtime/Suwayomi-Server-v2.4.2366.jar"
+          export NOOIR_PATCHED_SERVER_SHA="$(sha256sum "$NOOIR_PATCHED_SERVER_JAR" | cut -d' ' -f1)"
+          # GitHub-hosted Linux runner only: keep the real client HTTPS admission
+          # policy unchanged. Allow this disposable runner to bind port 443.
+          current=$(sysctl -n net.ipv4.ip_unprivileged_port_start)
+          if (( current > 443 )); then
+            sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          fi
+          trap 'if (( current > 443 )); then sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$current"; fi' EXIT
+          python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",443)); s.close()'
+          python3 tools/backend-execution-runtime/run_patched_fixture.py
+
+  packaged-windows-qa:
+    # Windows independently reconstructs the pinned backend, runs the note,
+    # backup and category regressions, verifies the cache and launches the
+    # package. It can collect evidence even during a Linux Maven outage.
+    # The Linux signed-extension runtime job remains a separate required
+    # acceptance result; a failed Linux job is NOT waived for delivery.
+    # This job uploads text/source review evidence only, never executables.
+    if: github.head_ref == 'integration/nooir-hub-desktop-20261210'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Reconstruct exact reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+      - name: Prepare upstream stub generator dependency
+        shell: pwsh
+        run: |
+          if (!(Get-Command zip -ErrorAction SilentlyContinue)) {
+            choco install zip --version=3.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Info-ZIP for upstream stub generation' }
+          }
+      - name: Regenerate pinned Android compatibility stubs
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          command -v zip
+          bash ../tools/backend-unified/regenerate_stubs.sh
+      - name: Build Windows backend candidate and run note regression
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
+      - name: Build isolated Windows portable image and exercise actual launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jars = @(Get-ChildItem -LiteralPath 'upstream/server/build' -Filter 'Suwayomi-Server-*.jar' -File)
+          if ($jars.Count -ne 1) { throw 'Expected one same-job backend JAR' }
+          $staging = Join-Path $env:RUNNER_TEMP 'nooir-unified-backend'
+          New-Item -ItemType Directory -Path $staging | Out-Null
+          $jar = Join-Path $staging 'Suwayomi-Server-v2.4.2366.jar'
+          Copy-Item -LiteralPath $jars[0].FullName -Destination $jar
+          $expected = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+          $entries = & jar tf $jar
+          if ($LASTEXITCODE -ne 0 -or $entries -notcontains 'dev/nooir/backend/security/VerifiedInstallIdentity.class' -or $entries -notcontains 'com/android/apksig/ApkVerifier.class') {
+            throw 'Rebuilt backend classes missing'
+          }
+          $old = '2257819dedbbec1b381a11bd9e1463ee150a829b763796e2b90ccf5a9d88abd1'
+          $paths = @('desktop/compose-preview/src/main/kotlin/ComposeBackend.kt','tests/ComposeBackendCacheSmoke.kt')
+          # Only the disposable QA source is repinned to same-job bytes.
+          # The official cache digest and committed sources remain unchanged.
+          foreach ($path in $paths) {
+            $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $path).Path)
+            if ([regex]::Matches($source,[regex]::Escape($old)).Count -ne 1) { throw "Unexpected QA digest anchor: $path" }
+            [IO.File]::WriteAllText((Resolve-Path -LiteralPath $path).Path,$source.Replace($old,$expected))
+          }
+          try {
+            gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Cache import regression failed' }
+            gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Compose image build failed' }
+            $image = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview'
+            $exe = Join-Path $image 'MihonNooir-Compose-Preview.exe'
+            if (!(Test-Path -LiteralPath $exe)) { throw 'Missing native launcher' }
+            Copy-Item -LiteralPath $env:JAVA_HOME -Destination "$image/backend-java" -Recurse
+            New-Item -ItemType Directory -Path "$image/backend-repair" -Force | Out-Null
+            Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
+            if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled checksum differs' }
+            if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing bundled Java' }
+            if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service listening' }
+            $qa = Join-Path $env:RUNNER_TEMP ('nooir-unified-packaged-' + [guid]::NewGuid().ToString())
+            $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            # Explicit isolation marker required before ComposeBackendSession construction.
+            [IO.File]::WriteAllText((Join-Path $qa '.nooir-isolated-backend-qa'), 'NOOIR_ISOLATED_BACKEND_QA_V1')
+            $marker = Join-Path $qa 'server-cache/legacy-cache.marker'
+            'existing cache must remain untouched' | Set-Content -LiteralPath $marker
+            $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+            $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+            $version = (Get-Content config/version.txt -Raw).Trim()
+            $title = "Nooir Hub · $version-preview · Compose experiment"
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -CancelManagedSetup
+            if (Test-Path -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup populated cache' }
+            # Reuse the proven local-source fixture from the earlier native acceptance.
+            # Only generate data under the freshly isolated QA root, after cancel.
+            Add-Type -AssemblyName System.Drawing
+            foreach ($chapter in 1..2) {
+              $folder = Join-Path $qa ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+              New-Item -ItemType Directory -Path $folder -Force | Out-Null
+              foreach ($page in 1..2) {
+                $bitmap = [System.Drawing.Bitmap]::new(64,96)
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                try {
+                  $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+                  $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+                } finally { $graphics.Dispose(); $bitmap.Dispose() }
+              }
+            }
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
+            & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $qa -RequireManagedBackend -VerifyManagedPersistence
+            if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Existing cache marker changed' }
+            if ((Get-FileHash -LiteralPath (Join-Path $cache 'Suwayomi-Server-v2.4.2366.jar') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Cache digest changed' }
+            $serverLog = Join-Path $qa 'managed-suwayomi/server-output.log'
+            if (!(Test-Path -LiteralPath $serverLog)) { throw 'Missing owned backend log' }
+            $normalExits = @(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count
+            $parentRequests = @(Select-String -LiteralPath $serverLog -SimpleMatch 'NOOIR: owned parent pipe closed; requesting normal JVM shutdown').Count
+            if ($normalExits -ne 2 -or $parentRequests -ne 2) { throw "Expected two graceful child exits, got $normalExits exits and $parentRequests requests" }
+            $seedProof = Join-Path $qa 'persistence-seed-proof.txt'
+            $restartProof = Join-Path $qa 'persistence-restart-proof.txt'
+            if (!(Test-Path -LiteralPath $seedProof) -or !(Test-Path -LiteralPath $restartProof)) { throw 'Missing verified persistence proof' }
+            $seedState = Get-Content -LiteralPath (Join-Path $qa 'packaged-persistence.json') -Raw | ConvertFrom-Json
+            $expectedSeed = "PASS: actual packaged managed backend seeded and read back manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1"
+            $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
+            if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
+            Write-Host "PASS: packaged standalone candidate fresh setup, cancellation, restart, persistence and separate cache; backend SHA256 $expected"
+            # Inventory the same bytes that just passed acceptance. Keep only
+            # source/provenance and notices, never the executable package.
+            $proof = Join-Path $env:GITHUB_WORKSPACE 'unified-distribution-evidence'
+            $application = (git rev-parse HEAD).Trim()
+            $upstream = (git -C upstream rev-parse HEAD).Trim()
+            if ($upstream -ne '40bc5da57820324ed0ae724cbbc020cc4673b594') { throw 'Backend source pin changed' }
+            python tools/distribution-audit/inventory_package.py $image $proof --application-commit $application --backend-commit $upstream
+            if ($LASTEXITCODE -ne 0) { throw 'Exact package inventory failed' }
+            [IO.File]::WriteAllText((Join-Path $proof 'application-commit.txt'),$application)
+            [IO.File]::WriteAllText((Join-Path $proof 'upstream-commit.txt'),$upstream)
+            [IO.File]::WriteAllText((Join-Path $proof 'backend-sha256.txt'),$expected)
+            # PowerShell 7.4+ preserves native stdout bytes under redirection;
+            # explicitly capture text via .NET for the portable patch records.
+            $appDiff = @(git diff --no-ext-diff -- $paths)
+            if ($LASTEXITCODE -ne 0 -or !$appDiff.Count) { throw 'Missing scratch app source patch' }
+            [IO.File]::WriteAllText((Join-Path $proof 'application-qa.patch'),(($appDiff -join "`n")+"`n"))
+            $serverDiff = @(git -C upstream diff --no-ext-diff --binary)
+            if ($LASTEXITCODE -ne 0 -or !$serverDiff.Count) { throw 'Missing backend source patch' }
+            [IO.File]::WriteAllText((Join-Path $proof 'backend-source.patch'),(($serverDiff -join "`n")+"`n"))
+            $newSources = @(git -C upstream ls-files --others --exclude-standard)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inventory new backend sources' }
+            foreach ($rel in $newSources) {
+              # This exact generated binary is not corresponding source.
+              # Record its SHA-256 below, never include it in the evidence ZIP.
+              if ($rel -ceq 'AndroidCompat/lib/android.jar') { continue }
+              # Exact source files introduced by the patch scripts, not build outputs.
+              if ($rel -notmatch '^server/src/(main|test)/(java|kotlin)/[A-Za-z0-9_./-]+\.(java|kt)$' -or $rel.Contains('..')) { throw "Unexpected untracked upstream path: $rel" }
+              $dest = Join-Path $proof ('new-backend-source/'+$rel)
+              New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
+              Copy-Item -LiteralPath (Join-Path 'upstream' $rel) -Destination $dest
+            }
+            Copy-Item -LiteralPath 'upstream/LICENSE' -Destination (Join-Path $proof 'UPSTREAM-MPL-2.0.txt')
+            Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $proof 'NOOIR-LICENSE.txt')
+            Copy-Item -LiteralPath 'upstream/AndroidCompat/getAndroid.sh' -Destination (Join-Path $proof 'android-stub-recipe.sh')
+            $stub = (Get-FileHash -LiteralPath 'upstream/AndroidCompat/lib/android.jar' -Algorithm SHA256).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText((Join-Path $proof 'android-stub-sha256.txt'),$stub)
+            Copy-Item -LiteralPath $seedProof,$restartProof -Destination $proof
+            gradle -p desktop/compose-preview dependencies --configuration runtimeClasspath --no-daemon 2>&1 | Out-File -FilePath (Join-Path $proof 'desktop-runtime-dependencies.txt') -Encoding utf8
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency report failed' }
+            Push-Location upstream
+            try {
+              & ./gradlew.bat :server:dependencies --configuration runtimeClasspath --no-daemon 2>&1 | Out-File -FilePath (Join-Path $proof 'backend-runtime-dependencies.txt') -Encoding utf8
+              if ($LASTEXITCODE -ne 0) { throw 'Backend dependency report failed' }
+            } finally { Pop-Location }
+            [IO.File]::WriteAllText((Join-Path $proof 'STATUS.txt'),'INVENTORIED_NOT_CLEARED. No executable package uploaded. Exact runtime/source obligations, nested/shaded dependencies, generated Android stubs and owner distribution review remain open.')
+            Write-Host 'PASS: exact accepted image inventoried; only text/source evidence retained'
+          } finally {
+            Remove-Item Env:MIHONNOOIR_PATCHED_BACKEND_QA -ErrorAction SilentlyContinue
+            git restore -- $paths
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: unified-windows-distribution-review-NOT-INSTALLABLE
+          path: unified-distribution-evidence/
+          if-no-files-found: error
+          retention-days: 30

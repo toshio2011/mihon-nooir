@@ -1,0 +1,40 @@
+name: Backend catalog continuity QA
+on:
+  pull_request:
+    paths:
+      - 'tools/backend-catalog-binding/**'
+      - '.github/workflows/backend-catalog-binding-qa.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    if: github.head_ref == 'feature/nooir-catalog-binding-20261210'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Reconstruct pinned upstream patch and compile policy against real model
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/nooir-upstream"
+          git init "$upstream"
+          git -C "$upstream" remote add origin https://github.com/Suwayomi/Suwayomi-Server.git
+          git -C "$upstream" fetch --depth 1 origin 40bc5da57820324ed0ae724cbbc020cc4673b594
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          python3 tools/backend-catalog-binding/apply_catalog_binding.py "$upstream"
+          if python3 tools/backend-catalog-binding/apply_catalog_binding.py "$upstream"; then
+            echo "Dirty source unexpectedly accepted" >&2
+            exit 1
+          fi
+          kotlinc -version
+          kotlinc "$upstream/server/src/main/kotlin/suwayomi/tachidesk/manga/model/dataclass/ExtensionInfo.kt" \
+            "$upstream/server/src/main/kotlin/suwayomi/tachidesk/manga/impl/extension/CatalogCandidatePolicy.kt" \
+            tools/backend-catalog-binding/CatalogCandidatePolicySmoke.kt \
+            -include-runtime -d "$RUNNER_TEMP/nooir-catalog-policy.jar"
+          java -jar "$RUNNER_TEMP/nooir-catalog-policy.jar"
+          git -C "$upstream" diff --check

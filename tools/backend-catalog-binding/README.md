@@ -1,0 +1,7 @@
+# Catalog continuity candidate (not production)
+
+Pinned Suwayomi v2.4.2366 currently selects the highest version across repositories for each package, overwrites installed repository/URLs, and uses putIfAbsent on a long-lived update map. This exact-source patch retains the installed repository, refuses ambiguous candidates for uninstalled packages, and rebuilds update targets on successful refresh. Existing local sources remain installed. Legacy rows may already have been rebound by the old code: a stored URL is not cryptographic provenance. Do not enable updates from this patch alone.
+
+This deliberately blocks ambiguous available packages pending a real repository chooser, rather than pretending that a collapsed winner is safe. It may hide duplicate catalog entries until that chooser is implemented. Repository metadata, key changes, redirects, exact artifact bytes, persistent verified signer provenance, mutation serialization, rollback, and full actual-backend acceptance remain separate gates. This patch has no dependency on the verifier candidate in PR #197 and touches no Android, release, signing, or distribution files. No third-party packages or backend executables are published.
+
+Reconstruct on a clean disposable upstream checkout with `python3 tools/backend-catalog-binding/apply_catalog_binding.py /path/to/upstream`. The policy smoke compiles against the real pinned ExtensionInfo model; it does not compile the full server or assert DB transaction behavior.

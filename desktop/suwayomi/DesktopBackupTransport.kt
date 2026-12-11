@@ -237,6 +237,147 @@ class DesktopBackupTransport(endpoint: String) {
             throw CatalogInstallFailure(stage, e, readback)
         }
     }
+    /** Evidence returned by a managed backend; this is not an execution token. */
+    data class VerifiedUpdateReview(
+        val pkgName: String,
+        val repository: String,
+        val installedVersionCode: Long,
+        val installedVersionName: String,
+        val installedSignerSha256: String,
+        val installedApkSha256: String,
+        val targetVersionCode: Long,
+        val targetVersionName: String,
+        val targetApkSha256: String,
+        val targetSignerSha256: String,
+    )
+
+    /** Explicit read-only artifact verification. Never calls the legacy updater.
+     * The original pinned server lacks this API: report unavailable, not verified.
+     */
+    fun reviewCatalogUpdate(approved: DesktopBackupExtensions.Extension,
+                            approvedStore: DesktopBackupExtensions.Store): VerifiedUpdateReview {
+        require(approved.installed && approved.hasUpdate == true && !approved.obsolete &&
+            approved.pkgName.length <= 128 &&
+            approved.pkgName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) &&
+            approved.versionCode != null && approved.versionCode >= 0 &&
+            !approved.versionName.isNullOrBlank() && approved.sources.isNotEmpty() &&
+            0L !in approved.sources && approved.indexUrl == approvedStore.indexUrl) {
+            "Select an installed extension with a current update"
+        }
+        val identity = DesktopBackupInspector.Store(approvedStore.name, approvedStore.indexUrl,
+            approvedStore.signingKey, approvedStore.legacy, approvedStore.extensionListUrl.orEmpty())
+        require(identity.reviewableHttps && approvedStore.signingKey.isNotBlank()) { "Repository requires review" }
+        fun checkCurrent() {
+            require(exactCatalogExtension(approved.pkgName) == approved &&
+                extensionStores().singleOrNull { it.indexUrl == approvedStore.indexUrl } == approvedStore) {
+                "Catalogue or repository changed; reload and review again"
+            }
+        }
+        checkCurrent()
+        val fields = "pkgName repository installedVersionCode installedVersionName installedSignerSha256 installedApkSha256 targetVersionCode targetVersionName targetApkSha256 targetSignerSha256"
+        val row = json("mutation NooirVerifyUpdateReview { reviewExtensionUpdate(input: { pkgName: " +
+            MiniJson.quote(approved.pkgName) + " }) { " + fields + " } }").obj("reviewExtensionUpdate")
+        fun sha(key: String): String = row.str(key).also {
+            require(it.matches(Regex("[0-9a-f]{64}"))) { "Invalid verified digest" }
+        }
+        fun code(key: String): Long = row.str(key).toLongOrNull()
+            ?.takeIf { it >= 0 && it <= Int.MAX_VALUE.toLong() } ?: error("Invalid verified version")
+        val result = VerifiedUpdateReview(row.str("pkgName"), row.str("repository"),
+            code("installedVersionCode"), row.str("installedVersionName"),
+            sha("installedSignerSha256"), sha("installedApkSha256"),
+            code("targetVersionCode"), row.str("targetVersionName"),
+            sha("targetApkSha256"), sha("targetSignerSha256"))
+        require(result.pkgName == approved.pkgName && result.repository == approvedStore.indexUrl &&
+            result.installedVersionCode == approved.versionCode && result.installedVersionName == approved.versionName &&
+            result.targetVersionCode > result.installedVersionCode &&
+            result.targetVersionName.isNotBlank() && result.targetVersionName.length <= 16 &&
+            result.targetSignerSha256 == result.installedSignerSha256) { "Backend review identity mismatch" }
+        checkCurrent()
+        return result
+    }
+
+    enum class VerifiedUpdateStage { REVIEW, MUTATION, READBACK }
+    enum class VerifiedUpdateReadback { NOT_CHECKED, OLD_VERSION, TARGET_VERSION, OTHER_STATE, UNAVAILABLE }
+    class VerifiedUpdateFailure(val stage: VerifiedUpdateStage,
+                                val readback: VerifiedUpdateReadback, cause: Exception):
+        IllegalStateException(if(stage == VerifiedUpdateStage.REVIEW)
+            "Update stopped before execution; reload and review again."
+        else "Update outcome requires inspection. Reload installed extensions; do not automatically retry.", cause)
+
+    /**
+     * Candidate transport, intentionally not connected to any UI install button.
+     * Caller must obtain explicit approval and own a validated managed backend.
+     * Never fallback to legacy update, uninstall/reinstall, or automatic retry.
+     */
+    internal fun executeVerifiedCatalogUpdate(
+        approved: DesktopBackupExtensions.Extension,
+        approvedStore: DesktopBackupExtensions.Store,
+        review: VerifiedUpdateReview,
+    ): DesktopBackupExtensions.Extension {
+        var stage = VerifiedUpdateStage.REVIEW
+        fun requireIdle() {
+            val jobs=json("query NooirLibraryUpdateStatus { libraryUpdateStatus { jobsInfo { isRunning } } }")
+                .obj("libraryUpdateStatus").obj("jobsInfo")
+            require(jobs["isRunning"]==false) { "Finish library updates first" }
+            val downloads=json("query NooirDownloadStatus { downloadStatus { state queue { state } } }").obj("downloadStatus")
+            require(downloads.str("state") in setOf("STARTED","STOPPED")) { "Unknown downloader state" }
+            val queue=downloads.list("queue")
+            require(queue.size<=10000 && queue.all{it.asObject().str("state") in setOf("FINISHED","ERROR")}) {
+                "Finish active downloads first"
+            }
+        }
+        fun isTarget(row:DesktopBackupExtensions.Extension?):Boolean =
+            row!=null && row.installed && !row.obsolete &&
+                row.pkgName==review.pkgName && row.indexUrl==review.repository &&
+                row.versionCode==review.targetVersionCode && row.versionName==review.targetVersionName &&
+                row.sources==approved.sources
+        try {
+            requireIdle()
+            require(reviewCatalogUpdate(approved,approvedStore)==review) { "Update review changed" }
+            requireIdle()
+            require(exactCatalogExtension(approved.pkgName)==approved &&
+                extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore) {
+                "Installed extension or repository changed"
+            }
+            val values=linkedMapOf(
+                "pkgName" to review.pkgName, "repository" to review.repository,
+                "installedVersionCode" to review.installedVersionCode.toString(),
+                "installedVersionName" to review.installedVersionName,
+                "installedSignerSha256" to review.installedSignerSha256, "installedApkSha256" to review.installedApkSha256,
+                "targetVersionCode" to review.targetVersionCode.toString(), "targetVersionName" to review.targetVersionName,
+                "targetApkSha256" to review.targetApkSha256, "targetSignerSha256" to review.targetSignerSha256)
+            val args=values.entries.joinToString(","){(key,value)->key+":"+MiniJson.quote(value)}
+            stage=VerifiedUpdateStage.MUTATION
+            val returned=json("mutation NooirExecuteVerifiedUpdate { executeReviewedExtensionUpdate(input: { "+args+
+                " }) { "+values.keys.joinToString(" ")+" } }").obj("executeReviewedExtensionUpdate")
+            require(values.all{(key,value)->returned[key]==value}) { "Update response identity mismatch" }
+            stage=VerifiedUpdateStage.READBACK
+            val current=exactCatalogExtension(approved.pkgName)
+            require(isTarget(current) && extensionStores().singleOrNull{it.indexUrl==approvedStore.indexUrl}==approvedStore) {
+                "Updated extension state not confirmed"
+            }
+            return requireNotNull(current)
+        } catch(e:java.util.concurrent.CancellationException){throw e}
+        catch(e:InterruptedException){
+            Thread.currentThread().interrupt()
+            throw VerifiedUpdateFailure(stage,if(stage==VerifiedUpdateStage.REVIEW)VerifiedUpdateReadback.NOT_CHECKED else VerifiedUpdateReadback.UNAVAILABLE,e)
+        } catch(e:Exception){
+            val readback=if(stage==VerifiedUpdateStage.REVIEW) VerifiedUpdateReadback.NOT_CHECKED else try {
+                val current=exactCatalogExtension(approved.pkgName)
+                when {
+                    current==approved -> VerifiedUpdateReadback.OLD_VERSION
+                    isTarget(current) -> VerifiedUpdateReadback.TARGET_VERSION
+                    else -> VerifiedUpdateReadback.OTHER_STATE
+                }
+            } catch(interrupted:InterruptedException) {
+                Thread.currentThread().interrupt()
+                VerifiedUpdateReadback.UNAVAILABLE
+            } catch(cancelled:java.util.concurrent.CancellationException){throw cancelled}
+            catch(failed:Exception){VerifiedUpdateReadback.UNAVAILABLE}
+            throw VerifiedUpdateFailure(stage,readback,e)
+        }
+    }
+
     /** Explicit reviewed removal of an installed third-party package only.
      * No manga, chapter, download or note deletion is requested.
      */

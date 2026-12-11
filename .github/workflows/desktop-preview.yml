@@ -50,6 +50,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build-jvm:
+    # Isolated review UI candidate runs full Compose compile/smoke on three OSes; no packaging.
+    if: github.head_ref != 'feature/nooir-native-update-review-20261210' && github.head_ref != 'feature/nooir-native-reviewed-execution-20261210' && github.head_ref != 'integration/nooir-hub-desktop-20261210'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
