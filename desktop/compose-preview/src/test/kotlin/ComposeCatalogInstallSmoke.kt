@@ -561,6 +561,13 @@ private fun verifyRealSignedFixture(jar:java.io.File) {
         // finishing and then wait for a STARTED event on an empty queue.
         val receipt=client.enqueueVerified(card.id,listOf(chapter.id))
         check(receipt.failed.isEmpty() && receipt.unconfirmed.isEmpty()) { "Actual fixture enqueue not confirmed" }
+        // The same client can continue reading while the independent backend
+        // downloader owns the queued work. A tiny fixture can finish quickly;
+        // this proves readable content during the download lifecycle, not timing overlap.
+        val duringDownload=client.onlinePage(opened,1)
+        val duringImage=javax.imageio.ImageIO.read(duringDownload.inputStream())
+        check(duringImage!=null && duringImage.getRGB(0,0)==java.awt.Color.BLUE.rgb)
+        duringImage.flush()
         val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(90)
         while(!client.manga(card.id).chapters.single().downloaded && System.nanoTime()<deadline) {
             check(client.downloadStatus().queue.none { it.chapterId==chapter.id && it.state=="ERROR" }) { "Fixture download failed" }

@@ -191,12 +191,15 @@ printf '%s\n' 'PASS: actual reader mode cycling, two-page fetch and continuous C
 sleep 2
 # Cross chapter with the same next-page key; verify the actual foreground spread,
 # not a speculative prefetch request. Then return to the previous chapter.
+# The earlier End/Home test already emitted the same marker. Require a NEW
+# foreground event before sending Right, or the key can race a page decode.
+end_before=$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)
 xdotool key End
 for i in {1..30}; do
-  if grep -Fxq 'QA_READER_VISIBLE 101 2 2' "$out/application.log"; then break; fi
+  if [[ "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$end_before" ]]; then break; fi
   sleep 1
 done
-grep -Fxq 'QA_READER_VISIBLE 101 2 2' "$out/application.log"
+test "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$end_before"
 xdotool key Right
 for i in {1..30}; do
   if grep -Fxq 'QA_READER_VISIBLE 102 0 0' "$out/application.log"; then break; fi
