@@ -1,0 +1,62 @@
+name: Assemble exact Windows delivery source materials
+on:
+  push:
+    branches: [audit/extension-compatibility-20261209]
+    paths:
+      - '.github/workflows/nooir-windows-recipient-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-materials:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '062040ea1de7c885caf7399057d4baa362c43b18'
+          path: application
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: h2database/h2database
+          ref: 'c8eb81be7a30786b7534377a7e475bdaa08aeeb8'
+          path: h2-source
+          persist-credentials: false
+      - name: Obtain immutable successful Windows evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16490085713/zip > "$RUNNER_TEMP/evidence.zip"
+          printf '%s  %s\n' 5c20920176757175c1f5d884051a535576145878848831191b24b5ac8b7b6b67 "$RUNNER_TEMP/evidence.zip" | sha256sum -c -
+      - name: Reconstruct exact corresponding source and notice materials without binary rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/assemble_windows_recipient_source.py "$RUNNER_TEMP/evidence.zip" upstream application recipient-source-review
+      - name: Preserve pinned H2 source and compare nested resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C h2-source rev-parse HEAD)" = c8eb81be7a30786b7534377a7e475bdaa08aeeb8
+          git -C h2-source archive --format=tar.gz --prefix=h2-2.4.240/ HEAD > recipient-source-review/h2-2.4.240-source.tar.gz
+          python tools/distribution-audit/compare_h2_resources.py "$RUNNER_TEMP/evidence.zip" h2-source recipient-source-review
+          (cd recipient-source-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-windows-exact-recipient-source-review-NOT-INSTALLABLE
+          path: recipient-source-review/
+          if-no-files-found: error
+          retention-days: 30
