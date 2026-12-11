@@ -326,6 +326,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var chapterSwitching by remember{mutableStateOf(false)}
     var chapterMessage by remember{mutableStateOf("")}
     var chapterEntry by remember{mutableStateOf(0)}
+    var preparedChapter by remember(client,card.id){mutableStateOf<SuwayomiOnlineChapter?>(null)}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
     var openRevision by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -357,9 +358,16 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
+    // Warm only the cached chapter listing, not fetchChapterPages (a backend mutation).
+    LaunchedEffect(client,card.id) {
+        val entries=request{client.manga(card.id).chapters}.getOrNull()
+        if(chapterList==null && entries!=null)chapterList=entries
+    }
     LaunchedEffect(client, card.id, chapter.id, openRevision) {
         manifestResult = null
-        val result = request { client.openOnlineChapter(card.id, chapter.id) }
+        val prepared=preparedChapter?.takeIf{it.chapterId==chapter.id && it.mangaId==card.id}
+        preparedChapter=null
+        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id) }
         result.getOrNull()?.let {
             val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->it.lastPageRead.coerceIn(0,it.pageCount-1)}
             page=readerSpreadStart(start,doublePage&&!continuous)
@@ -389,10 +397,17 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         val current=chapter
         scope.launch {
             try {
-                val entries=chapterList ?: request { client.manga(card.id).chapters }.getOrThrow().also{chapterList=it}
-                val next=adjacentOnlineChapter(entries,current.id,direction)
-                if(next==null)chapterMessage=if(direction>0)"No next chapter." else "No previous chapter."
+                val selection=resolveAdjacentOnlineChapter(chapterList,current.id,direction){
+                    request{client.manga(card.id).chapters}.getOrThrow()
+                }
+                chapterList=selection.first
+                val next=selection.second
+                if(next==null)chapterMessage=if(direction>0)"No next chapter in the current list." else "No previous chapter."
                 else {
+                    // Keep the old page on screen if the adjacent source fails.
+                    val ready=request{client.openOnlineChapter(card.id,next.id)}.getOrThrow()
+                    require(ready.chapterId==next.id && ready.mangaId==card.id)
+                    preparedChapter=ready
                     chapterEntry=direction
                     chapter=next
                 }
@@ -420,7 +435,9 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     fun turn(direction:Int){
         val m=manifest?:return
         if(!canNavigate)return
-        if(direction>0 && lastPage+1>=m.pageCount)moveChapter(1)
+        val atEnd=lastPage+1>=m.pageCount || (continuous && !scrollState.canScrollForward &&
+            scrollState.layoutInfo.visibleItemsInfo.lastOrNull()?.index==m.pageCount-1)
+        if(direction>0 && atEnd)moveChapter(1)
         else if(direction<0 && page==0)moveChapter(-1)
         else goTo(readerStep(page,m.pageCount,doublePage&&!continuous,direction))
     }
@@ -571,9 +588,9 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
             }
             if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { turn(-1) }, enabled = !saving && canNavigate) { Text(if(page==0)"Previous chapter" else "Previous") }
+                    TextButton(onClick = { turn(-1) }, enabled = !saving && canNavigate) { Text("Previous") }
                     Text("$positionLabel / ${manifest.pageCount}")
-                    TextButton(onClick = { turn(1) }, enabled = !saving && canNavigate) { Text(if(lastPage+1>=manifest.pageCount)"Next chapter" else "Next") }
+                    TextButton(onClick = { turn(1) }, enabled = !saving && canNavigate) { Text("Next") }
                 }
                 TextButton(onClick = { saveTarget=page;saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
                     enabled = !saving && canSave &&

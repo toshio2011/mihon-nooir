@@ -12,3 +12,18 @@ internal fun adjacentOnlineChapter(chapters:List<SuwayomiChapter>,currentId:Int,
     require(at>=0){"Current chapter not found"}
     return ordered.getOrNull(at+direction)
 }
+
+/** A cached list can be stale when new chapters arrive. Read the current list
+ * once at an apparent boundary or if the current chapter has disappeared. */
+internal suspend fun resolveAdjacentOnlineChapter(
+    cached:List<SuwayomiChapter>?, currentId:Int, direction:Int,
+    load:suspend ()->List<SuwayomiChapter>
+):Pair<List<SuwayomiChapter>,SuwayomiChapter?> {
+    require(direction == -1 || direction == 1)
+    if(cached!=null && cached.any{it.id==currentId}) {
+        val next=adjacentOnlineChapter(cached,currentId,direction)
+        if(next!=null)return cached to next
+    }
+    val fresh=load()
+    return fresh to adjacentOnlineChapter(fresh,currentId,direction)
+}
