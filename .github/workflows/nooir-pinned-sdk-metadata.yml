@@ -1,0 +1,35 @@
+name: Pinned SDK metadata evidence
+on:
+  push:
+    branches:
+      - audit/extension-compatibility-20261209
+    paths:
+      - '.github/workflows/nooir-pinned-sdk-metadata.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Retrieve exact pinned SDK licensing metadata only
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin=6cd31be5e4e25901aadf838120d71a79b46d9add
+          mkdir sdk-review
+          for path in NOTICE Android.bp; do
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 90 "https://android.googlesource.com/platform/prebuilts/sdk/+/$pin/$path?format=TEXT" -o "$RUNNER_TEMP/sdk-metadata.b64"
+            base64 --decode "$RUNNER_TEMP/sdk-metadata.b64" > "sdk-review/$path"
+            test -s "sdk-review/$path"
+          done
+          python3 -c 'from pathlib import Path; [(p.read_text(encoding="utf-8")) for p in Path("sdk-review").iterdir()]'
+          printf '%s\n' "$pin" > sdk-review/source-commit.txt
+          (cd sdk-review && sha256sum NOTICE Android.bp > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinned-sdk-license-metadata-NOT-CLEARANCE
+          path: sdk-review/
+          if-no-files-found: error
+          retention-days: 30
