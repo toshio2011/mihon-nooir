@@ -1,0 +1,47 @@
+name: Verify exact Java runtime source and binary provenance
+on:
+  push:
+    branches: [audit/extension-compatibility-20261209]
+    paths: ['.github/workflows/nooir-java-source-provenance.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: adoptium/temurin-build
+          ref: '8d9fd6fa96e5066571a13823b07c2934e5958d8b'
+          path: java-build-source
+          persist-credentials: false
+      - name: Retrieve exact runtime and matching published sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir java-review
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16484038282/zip > "$RUNNER_TEMP/evidence.zip"
+          printf '%s  %s\n' a1f775aa2095a006daf65222065bff11aaa12dc80f4bce437146dc54e4c88dd0 "$RUNNER_TEMP/evidence.zip" | sha256sum -c -
+          base='https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2'
+          source='OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz'
+          binary='OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip'
+          curl -fLsS --retry 3 "$base/$source" -o "java-review/$source"
+          curl -fLsS --retry 3 "$base/$binary" -o "$RUNNER_TEMP/jdk.zip"
+          printf '%s  %s\n' 427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c "java-review/$source" bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2 "$RUNNER_TEMP/jdk.zip" | sha256sum -c -
+          test "$(git -C java-build-source rev-parse HEAD)" = 8d9fd6fa96e5066571a13823b07c2934e5958d8b
+          git -C java-build-source archive --format=tar.gz --prefix=temurin-build/ HEAD > java-review/temurin-build-8d9fd6f.tar.gz
+          python tools/distribution-audit/verify_java_provenance.py "$RUNNER_TEMP/evidence.zip" "$RUNNER_TEMP/jdk.zip" java-review
+          (cd java-review && sha256sum * > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-java-runtime-source-materials-NOT-INSTALLABLE
+          path: java-review/
+          if-no-files-found: error
+          retention-days: 30
