@@ -1,0 +1,23 @@
+name: Nooir Windows owner feedback validation
+on:
+  push:
+    branches: [fix/nooir-windows-owner-acceptance-20261211]
+    paths: ['desktop/**', '.github/workflows/nooir-owner-desktop-feedback.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Compile and test desktop fixes
+        run: gradle -p desktop/compose-preview compileKotlin qaOwnerChapterNavigation qaSessionConversions qaCatalogInstall qaPosition qaSourceWebViewProtocol --no-daemon --stacktrace

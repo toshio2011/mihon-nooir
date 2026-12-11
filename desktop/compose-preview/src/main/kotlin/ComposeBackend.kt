@@ -76,6 +76,7 @@ internal class ComposeBackendSession : Closeable {
     private val closed = AtomicBoolean(false)
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
+        if(!patchedQa && bundledQaJar.isFile)return BackendState.Unavailable("This portable test package requires Start-Nooir-Hub-QA.ps1. Close Nooir Hub and run that launcher. No normal library or external service will be opened.")
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) {
             if (patchedQa && !manager.running) return BackendState.Unavailable("QA requires an unoccupied loopback port; no existing service will be used.")
             return if (runCatching { SuwayomiClient().library(0, 1) }.isSuccess) {

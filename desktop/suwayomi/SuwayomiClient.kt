@@ -150,8 +150,9 @@ data class SuwayomiFeedEntry(
 data class SuwayomiFeedPage(val entries: List<SuwayomiFeedEntry>, val totalCount: Int)
 
 data class SuwayomiDownload(val chapterId:Int,val mangaId:Int,val mangaTitle:String,val chapterName:String,
-    val state:String,val tries:Int,val position:Int)
+    val state:String,val tries:Int,val position:Int,val progress:Float?=null)
 data class SuwayomiDownloads(val state:String,val queue:List<SuwayomiDownload>)
+data class SuwayomiDownloadReceipt(val status:SuwayomiDownloads,val downloaded:Set<Int>,val unconfirmed:Set<Int>,val failed:Set<Int>)
 data class SuwayomiLibraryUpdate(val running:Boolean,val total:Int,val finished:Int,
     val skippedCategories:Int,val skippedManga:Int)
 
@@ -885,9 +886,12 @@ class SuwayomiClient(
         require(chapters.size <= 50_000) { "Too many chapters" }
         require(result.int("id") == id && chapters.map { it.id }.distinct().size == chapters.size)
         val firstUnread = result["firstUnreadChapter"]?.asObject()?.int("id")
-        require(firstUnread == null || chapters.any { it.id == firstUnread && it.read != true })
+        // A concurrent backend cache/update can expose an outdated first-unread ID.
+        // Keep the valid chapter list rather than failing the entire detail page.
+        val safeFirstUnread=firstUnread?.takeIf{id->chapters.any{it.id==id&&it.read!=true}}
+            ?: chapters.filter{it.read==false}.minByOrNull{it.sourceOrder}?.id
         return SuwayomiManga(result.int("id"), result.str("title"),
-            result["author"] as? String ?: "", chapters, firstUnread,
+            result["author"] as? String ?: "", chapters, safeFirstUnread,
             description = (result["description"] as? String)?.take(100_000),
             status = result["status"] as? String,
             genres = (result["genre"] as? List<*>)?.filterIsInstance<String>()?.take(200).orEmpty(),
@@ -969,14 +973,15 @@ class SuwayomiClient(
 
     /** Actual pinned downloader state; progress is not fabricated from local records. */
     fun downloadStatus():SuwayomiDownloads {
-        val root=graphql("query NooirDownloadStatus { downloadStatus { state queue { state tries position chapter { id mangaId name } manga { id title } } } }").obj("downloadStatus")
+        val root=graphql("query NooirDownloadStatus { downloadStatus { state queue { state tries position progress chapter { id mangaId name } manga { id title } } } }").obj("downloadStatus")
         val state=root.str("state")
         require(state in setOf("STARTED","STOPPED"))
         val rows=root.list("queue")
         require(rows.size<=10000)
         val entries=rows.map{
             val item=it.asObject();val c=item.obj("chapter");val m=item.obj("manga")
-            val row=SuwayomiDownload(c.int("id"),m.int("id"),m.str("title"),c.str("name"),item.str("state"),item.int("tries"),item.int("position"))
+            val row=SuwayomiDownload(c.int("id"),m.int("id"),m.str("title"),c.str("name"),item.str("state"),item.int("tries"),item.int("position"),
+                (item["progress"] as? Number)?.toFloat()?.takeIf{it.isFinite()&&it in 0f..1f})
             require(row.chapterId>0 && row.mangaId>0 && c.int("mangaId")==row.mangaId && row.tries>=0 && row.position>=0 &&
                 row.state in setOf("QUEUED","DOWNLOADING","FINISHED","ERROR"))
             row
@@ -1003,6 +1008,45 @@ class SuwayomiClient(
             chapterId+"] }) { downloadStatus { queue { chapter { id } } } } }")
             .obj("dequeueChapterDownloads").obj("downloadStatus").list("queue")
         require(result.none{it.asObject().obj("chapter").int("id")==chapterId}) { "Queue removal not confirmed" }
+    }
+
+    /** Enqueue only missing/retryable chapters belonging to this manga. A lost
+     * mutation response is reconciled by readback, never by automatic resubmission.
+     * Pinned backend starts newly queued work itself. */
+    fun enqueueVerified(mangaId:Int,ids:List<Int>):SuwayomiDownloadReceipt {
+        require(mangaId>0 && ids.isNotEmpty() && ids.size<=500 && ids.all{it>0} && ids.distinct().size==ids.size)
+        val before=manga(mangaId).chapters.associateBy{it.id}
+        require(ids.all{it in before}){"Chapter does not belong to this manga"}
+        val queue=downloadStatus().queue.associateBy{it.chapterId}
+        require(ids.all{queue[it]?.mangaId?.let{owner->owner==mangaId}!=false})
+        val fresh=ids.filter{before.getValue(it).downloaded==false && queue[it]?.state !in setOf("QUEUED","DOWNLOADING","FINISHED")}
+        if(fresh.isNotEmpty()){
+            // Backend can time out after enqueue or complete before the response.
+            // Read back exactly once; never blindly enqueue twice.
+            try{enqueue(fresh)}catch(e:InterruptedException){throw e}catch(_:Exception){}
+        }
+        // The pinned server may publish queue and chapter updates asynchronously.
+        // A brief read-only reconciliation is safe even after a lost mutation reply.
+        var receipt=verifyDownloads(mangaId,ids)
+        repeat(3){
+            if(receipt.unconfirmed.isEmpty())return receipt
+            Thread.sleep(500)
+            receipt=verifyDownloads(mangaId,ids)
+        }
+        return receipt
+    }
+
+    fun verifyDownloads(mangaId:Int,ids:List<Int>):SuwayomiDownloadReceipt {
+        require(mangaId>0 && ids.isNotEmpty() && ids.size<=500 && ids.all{it>0} && ids.distinct().size==ids.size)
+        val status=downloadStatus()
+        val chapters=manga(mangaId).chapters.associateBy{it.id}
+        require(ids.all{it in chapters}){"Chapter list changed"}
+        val rows=status.queue.filter{it.chapterId in ids}
+        require(rows.all{it.mangaId==mangaId})
+        val completed=ids.filter{chapters.getValue(it).downloaded}.toSet()
+        val failed=rows.filter{it.state=="ERROR" && it.chapterId !in completed}.map{it.chapterId}.toSet()
+        val active=rows.filter{it.state in setOf("QUEUED","DOWNLOADING","FINISHED")}.map{it.chapterId}.toSet()
+        return SuwayomiDownloadReceipt(status,completed,ids.toSet()-completed-failed-active,failed)
     }
 
     fun enqueue(ids: List<Int>) {
@@ -1140,6 +1184,24 @@ class SuwayomiClient(
             })
         }
         return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict)
+    }
+
+    /** Available only on the reviewed managed Nooir backend. A stale
+     * expected page is never retried automatically or sent to upstream updateChapter. */
+    fun advanceManagedPosition(chapter:SuwayomiOnlineChapter,expected:Int,page:Int):Pair<Boolean,Int>{
+        require(chapter.syncConflict==null && chapter.chapterId>0 && chapter.mangaId>0 &&
+            chapter.sourceOrder>=0 && chapter.pageCount in 1..5000 && expected in 0 until page && page in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirAdvancePosition { advanceNooirPosition(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+", page: "+page+" }) { applied chapter { id mangaId pageCount lastPageRead } } }")
+            .obj("advanceNooirPosition")
+        val current=result.obj("chapter")
+        require(current.int("id")==chapter.chapterId && current.int("mangaId")==chapter.mangaId &&
+            current.int("pageCount")==chapter.pageCount)
+        val confirmed=current.int("lastPageRead")
+        val applied=result["applied"] as? Boolean ?: error("Missing advance result")
+        require(confirmed in 0..chapter.pageCount && (!applied || confirmed==page))
+        return applied to confirmed
     }
 
     /** Explicit action; refuse known rewind. Concurrent remote writers are not atomic. */

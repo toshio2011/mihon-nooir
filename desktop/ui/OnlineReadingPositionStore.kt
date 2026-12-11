@@ -43,6 +43,14 @@ internal class OnlineReadingPositionStore(root: Path = DesktopDataHome.root()) {
             read(file(endpoint, chapter, manga, name), chapter.pageCount)
         }
 
+    /** Automatic desktop resume never rewinds an existing local checkpoint. */
+    fun saveFurthest(endpoint: String, chapter: SuwayomiOnlineChapter, manga: String, name: String, page: Int) =
+        synchronized(lock) {
+            require(page in 0 until chapter.pageCount)
+            val existing = read(file(endpoint, chapter, manga, name), chapter.pageCount)
+            if (existing == null || page > existing) save(endpoint, chapter, manga, name, page)
+        }
+
     fun save(endpoint: String, chapter: SuwayomiOnlineChapter, manga: String, name: String, page: Int) =
         synchronized(lock) {
             require(page in 0 until chapter.pageCount)

@@ -187,8 +187,8 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     if (it.isFocused) println("QA_EXPORT_PREVIEW_FOCUSED")
                 } else Modifier) { Text("Preview converted book") }
             Spacer(Modifier.weight(1f))
-            if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")!="1") TextButton(enabled=!busy && valid && output!=null,onClick={
-                val target=output ?: return@TextButton
+            if(!qaCapture) Button(enabled=!busy && valid && output!=null,onClick={
+                val target=output ?: return@Button
                 val args=arrayOf("--mode","export","--manga-id",card.id.toString(),
                     "--chapters",chapters.joinToString(","){it.id.toString()},"--format",format.name,
                     "--device",device.id,"--output",target.absolutePath,"--options-token",options.token(),
@@ -197,9 +197,9 @@ internal fun ComposeExport(client:SuwayomiClient, card: SuwayomiMangaCard, chapt
                     sessionConversions.submit(target,card.title){runComposeExport(args,target)}
                     close()
                 }catch(e:Exception){result=e.message ?: "Unable to queue export"}
-            }){Text("Queue & close")}
+            }){Text("Export in background")}
             TextButton(onClick = close, enabled = !busy) { Text("Close") }
-            Button(enabled = !busy && !sessionConversions.active && valid && output != null,
+            if(qaCapture) Button(enabled = !busy && !sessionConversions.active && valid && output != null,
                 modifier = if (qaCapture) Modifier.focusRequester(qaExportFocus).onFocusChanged {
                     if (it.isFocused) println("QA_EXPORT_ACTION_FOCUSED")
                 } else Modifier, onClick = {

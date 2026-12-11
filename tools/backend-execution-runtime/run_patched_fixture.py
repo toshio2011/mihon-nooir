@@ -18,16 +18,19 @@ def replace_once(s, old, new):
 
 def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux"
-    for path, sha in [(PY, "bfb27b3adc75c44c213719f95e650fbe0b08c2bf"),
-                      (KT, "aec7e4fdfb88547f9e909fcef3cb25860bd0c1e2")]:
+    assert sys.argv[1:] in ([], ["--check-only"])
+    check_only = sys.argv[1:] == ["--check-only"]
+    for path, sha in [(PY, "eb6c3496f1a7e2ddbe3c63b18cb4170f0ce96e0e"),
+                      (KT, "b8b75476b4a2cdcf36eba6f32ad0274b9b44433f")]:
         actual = subprocess.check_output(["git", "hash-object", str(path)], cwd=ROOT, text=True).strip()
         if actual != sha:
             raise ValueError("Unexpected fixture source " + str(path))
-    server = pathlib.Path(os.environ["NOOIR_PATCHED_SERVER_JAR"]).resolve(strict=True)
-    digest = os.environ["NOOIR_PATCHED_SERVER_SHA"]
-    assert re.fullmatch("[0-9a-f]{64}", digest)
-    with server.open("rb") as stream:
-        assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    if not check_only:
+        server = pathlib.Path(os.environ["NOOIR_PATCHED_SERVER_JAR"]).resolve(strict=True)
+        digest = os.environ["NOOIR_PATCHED_SERVER_SHA"]
+        assert re.fullmatch("[0-9a-f]{64}", digest)
+        with server.open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
     py = PY.read_text(encoding="utf-8")
     py = replace_once(py, 'os.name == "nt", "Windows CI only"', 'os.name == "posix", "Linux patched fixture only"')
     for exe in ("java", "keytool", "aapt2", "javac", "jar"):
@@ -261,8 +264,28 @@ def main():
         check(restartedApi.sources(0,100).sources.any { it.id == sourceId })
         check(restartedApi.mangaInLibrary(destination.id) && restartedApi.mangaNote(card.id)==fixtureNote)
         check(restartedApi.manga(card.id).chapters.single().let { it.downloaded && it.read==true && it.bookmarked==true })
-        println("PASS: patched backend restart retains provenance, source, library, note, download and chapter flags")''')
+        println("PASS: patched backend restart retains provenance, source, library, note, download and chapter flags")
+        val atomicChapter = restartedApi.openOnlineChapter(card.id,chapter.id)
+        check(atomicChapter.pageCount==2 && atomicChapter.syncConflict==null)
+        // Reset explicitly inside the disposable fixture, then emulate a stale
+        // desktop writer by attempting the same expected value twice.
+        val resetQuery="mutation { updateChapter(input:{id:"+chapter.id+",patch:{lastPageRead:0}}){chapter{id lastPageRead}} }"
+        val reset = java.net.http.HttpRequest.newBuilder(java.net.URI.create(restarted+"/api/graphql"))
+            .header("Content-Type","application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                """{"query":"""+dev.nooir.desktop.suwayomi.MiniJson.quote(resetQuery)+"}"))
+            .build()
+        val resetReply=java.net.http.HttpClient.newHttpClient().send(reset,java.net.http.HttpResponse.BodyHandlers.ofString())
+        check(resetReply.statusCode()==200 && !(dev.nooir.desktop.suwayomi.MiniJson.parse(resetReply.body()) as Map<*,*>).containsKey("errors"))
+        check(restartedApi.advanceManagedPosition(atomicChapter,0,1)==(true to 1))
+        check(restartedApi.advanceManagedPosition(atomicChapter,0,1)==(false to 1))
+        check(restartedApi.openOnlineChapter(card.id,chapter.id).lastPageRead==1)
+        check(restartedApi.manga(card.id).chapters.single().let{it.read==true && it.bookmarked==true && it.downloaded})
+        println("PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags")''')
     compile(py, str(PY), "exec")
+    if check_only:
+        print("PASS: exact fixture pins, adaptation anchors and generated Python syntax; no backend build or source mutation")
+        return
     PY.write_text(py, encoding="utf-8", newline="\n")
     KT.write_text(kt, encoding="utf-8", newline="\n")
     try:

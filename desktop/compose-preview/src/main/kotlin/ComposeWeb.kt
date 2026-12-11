@@ -306,7 +306,7 @@ internal fun ComposeWeb(close: () -> Unit) {
                     },enabled=!cancelRequested){Text("Cancel export")}
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick=close,enabled=!busy){Text("Close")}
-                    TextButton(enabled=!busy && title.isNotBlank() && entries.any{it.included} &&
+                    Button(enabled=!busy && title.isNotBlank() && entries.any{it.included} &&
                         File(output).isAbsolute && File(output).extension.equals("epub",true),onClick={
                         val target=File(output);val plan=entries.toList()
                         val opts=ComposeWebOptions(title,author,synopsis,language,cover,localCover,collage,format,style,imageProfile,images,css,selector,remove,extraCovers())
@@ -315,8 +315,8 @@ internal fun ComposeWeb(close: () -> Unit) {
                             sessionConversions.submit(target,title){runComposeWebExport(plan,target,opts,DesktopWebExportSession())}
                             close()
                         }catch(e:Exception){status=(e.message ?: "Unable to queue EPUB").take(240)}
-                    }){Text("Queue & close")}
-                    Button(enabled=!busy && !sessionConversions.active && title.isNotBlank() && entries.any{it.included} &&
+                    }){Text("Export EPUB in background")}
+                    TextButton(enabled=!busy && !sessionConversions.active && title.isNotBlank() && entries.any{it.included} &&
                         File(output).isAbsolute && File(output).extension.equals("epub",true),onClick={
                         val target=File(output);val plan=entries.toList()
                         val opts=ComposeWebOptions(title,author,synopsis,language,cover,localCover,collage,format,style,imageProfile,images,css,selector,remove,extraCovers())
@@ -334,7 +334,7 @@ internal fun ComposeWeb(close: () -> Unit) {
                                 else throw e
                             }
                         }
-                    }){Text("Export EPUB")}
+                    }){Text("Export here")}
                 }
             }
         }

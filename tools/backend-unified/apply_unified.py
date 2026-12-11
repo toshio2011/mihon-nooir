@@ -53,7 +53,59 @@ def main():
     combine(root,"tools/backend-portable-notes/apply_portable_notes.py",
         [proto+"models/BackupManga.kt",proto+"handlers/BackupMangaHandler.kt"],
         ["server/src/test/kotlin/suwayomi/tachidesk/manga/impl/backup/proto/handlers/PortableNotesRoundTripTest.kt"])
+    # New Nooir-only CAS mutation, preserving upstream updateChapter semantics.
+    chapter="server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/ChapterMutation.kt"
+    assert git(root,"hash-object",chapter)==git(root,"rev-parse",PIN+":"+chapter)
+    path=root/chapter
+    content=path.read_text(encoding="utf-8")
+    anchor="    data class UpdateChapterPatch("
+    assert content.count(anchor)==1
+    addition="""    data class AdvanceNooirPositionInput(
+        val chapterId: Int,
+        val mangaId: Int,
+        val sourceOrder: Int,
+        val pageCount: Int,
+        val expectedPage: Int,
+        val page: Int,
+    )
+
+    data class AdvanceNooirPositionPayload(
+        val applied: Boolean,
+        val chapter: ChapterType,
+    )
+
+    // Conditional database write; never replace newer progress or alter flags.
+    // This is local server progress, not a remote Koreader sync operation.
+    @RequireAuth
+    fun advanceNooirPosition(input: AdvanceNooirPositionInput): AdvanceNooirPositionPayload {
+        require(input.chapterId > 0 && input.mangaId > 0 && input.sourceOrder >= 0)
+        require(input.pageCount in 1..5000 && input.expectedPage in 0 until input.page &&
+            input.page in 0 until input.pageCount)
+        return transaction {
+            val updated = ChapterTable.update({
+                (ChapterTable.id eq input.chapterId) and
+                    (ChapterTable.manga eq input.mangaId) and
+                    (ChapterTable.sourceOrder eq input.sourceOrder) and
+                    (ChapterTable.pageCount eq input.pageCount) and
+                    (ChapterTable.lastPageRead eq input.expectedPage) and
+                    (ChapterTable.isSyncing eq false)
+            }) {
+                it[ChapterTable.lastPageRead] = input.page
+                it[ChapterTable.lastReadAt] = Instant.now().epochSecond
+            }
+            val current = ChapterTable.selectAll().where {
+                (ChapterTable.id eq input.chapterId) and
+                    (ChapterTable.manga eq input.mangaId) and
+                    (ChapterTable.sourceOrder eq input.sourceOrder) and
+                    (ChapterTable.pageCount eq input.pageCount)
+            }.single()
+            AdvanceNooirPositionPayload(updated == 1, ChapterType(current))
+        }
+    }
+
+"""
+    path.write_text(content.replace(anchor,addition+anchor),encoding="utf-8",newline="\n")
     git(root,"diff","--check")
-    print("PASS: independently pinned extension security, restore repair and note bridge reconstructed together")
+    print("PASS: independently pinned extension security, restore repair, note bridge and conditional progress reconstructed together")
 if __name__=="__main__":
     main()

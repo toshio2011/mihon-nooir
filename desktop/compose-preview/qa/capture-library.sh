@@ -79,6 +79,11 @@ for i in {1..30}; do
   sleep 1
 done
 grep -Fxq 'PAGE_OK 1' "$out/fixture.log"
+for i in {1..30}; do
+  if grep -Fxq 'QA_READER_VISIBLE 101 1 1' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'QA_READER_VISIBLE 101 1 1' "$out/application.log"
 sleep 3
 import -window "$window" "$out/compose-reader-page2.png"
 test -s "$out/compose-reader-page2.png"
@@ -184,6 +189,35 @@ test "$(grep -Fxc 'QA_READER_MODE Single page' "$out/application.log" || true)" 
 test "$(grep -Fxc 'READER_OK 101' "$out/fixture.log" || true)" = "$reader_before"
 printf '%s\n' 'PASS: actual reader mode cycling, two-page fetch and continuous Ctrl-wheel zoom' >> "$out/window.txt"
 sleep 2
+# Cross chapter with the same next-page key; verify the actual foreground spread,
+# not a speculative prefetch request. Then return to the previous chapter.
+# The earlier End/Home test already emitted the same marker. Require a NEW
+# foreground event before sending Right, or the key can race a page decode.
+end_before=$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)
+xdotool key End
+for i in {1..30}; do
+  if [[ "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$end_before" ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$end_before"
+xdotool key Right
+for i in {1..30}; do
+  if grep -Fxq 'QA_READER_VISIBLE 102 0 0' "$out/application.log"; then break; fi
+  sleep 1
+done
+grep -Fxq 'READER_OK 102' "$out/fixture.log"
+grep -Fxq 'QA_READER_VISIBLE 102 0 0' "$out/application.log"
+sleep 2
+import -window "$window" "$out/compose-reader-next-chapter.png"
+test -s "$out/compose-reader-next-chapter.png"
+previous_count=$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)
+xdotool key Left
+for i in {1..30}; do
+  if [[ "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$previous_count" ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc 'QA_READER_VISIBLE 101 2 2' "$out/application.log" || true)" -gt "$previous_count"
+printf '%s\n' 'PASS: actual next/previous keys cross chapters with foreground page verification' >> "$out/window.txt"
 xdotool key Escape
 sleep 3
 import -window "$window" "$out/compose-return-details.png"

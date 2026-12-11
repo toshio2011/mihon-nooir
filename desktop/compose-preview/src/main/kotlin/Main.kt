@@ -3,6 +3,7 @@ package dev.nooir.desktop.compose
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clipToBounds
@@ -57,6 +58,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.awt.image.BufferedImage
 import dev.nooir.desktop.storage.DesktopDataHome
+import dev.nooir.desktop.ui.OnlineReadingPositionStore
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -66,13 +68,19 @@ import javax.imageio.ImageIO
 
 // One reader owns the immersive state. Restore the original window placement
 // on exit or if navigation disposes the reader.
+private val LocalOwnedReadingBackend=staticCompositionLocalOf { false }
+
 private class ReaderFullscreen(private val window:WindowState){
     var active by mutableStateOf(false)
         private set
     private var previous=WindowPlacement.Floating
+    private var previousSize=window.size
+    private var previousPosition=window.position
     fun enter(){
         if(active)return
         previous=window.placement
+        previousSize=window.size
+        previousPosition=window.position
         active=true
         window.placement=WindowPlacement.Fullscreen
         if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_ENTER")
@@ -80,6 +88,7 @@ private class ReaderFullscreen(private val window:WindowState){
     fun exit(){
         if(!active)return
         window.placement=previous
+        if(previous==WindowPlacement.Floating){window.size=previousSize;window.position=previousPosition}
         active=false
         if(System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")println("QA_READER_FULLSCREEN_EXIT")
     }
@@ -120,9 +129,9 @@ private fun decodeCover(bytes: ByteArray): ImageBitmap? {
 }
 
 @Composable
-private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Modifier) {
+private fun Cover(client: SuwayomiClient, card: SuwayomiMangaCard, modifier: Modifier, revision:Int=0) {
     var bitmap by remember(client, card.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(client, card.id) {
+    LaunchedEffect(client, card.id,revision) {
         bitmap = coverSlots.withPermit {
             request { client.thumbnail(card.id)?.let(::decodeCover) }.getOrNull()
         }
@@ -172,6 +181,9 @@ internal fun readerSpreadEnd(page:Int, count:Int, doublePage:Boolean):Int =
 internal fun readerStep(page:Int,count:Int,doublePage:Boolean,delta:Int):Int =
     if(delta>0) readerSpreadStart(minOf(readerSpreadEnd(page,count,doublePage)+1,count-1),doublePage)
     else readerSpreadStart((page-1).coerceAtLeast(0),doublePage)
+
+private data class ReaderImageKey(val manifest:SuwayomiOnlineChapter,val start:Int,val end:Int,val rtl:Boolean)
+private data class ReaderPreparedImage(val key:ReaderImageKey,val image:ImageBitmap)
 
 private fun decodeReaderSpread(client:SuwayomiClient,manifest:SuwayomiOnlineChapter,start:Int,end:Int,rtl:Boolean):ImageBitmap {
     if(start==end)return decodeReaderPage(client.onlinePage(manifest,start))
@@ -315,7 +327,20 @@ private fun ContinuousMangaPage(client:SuwayomiClient,manifest:SuwayomiOnlineCha
 }
 
 @Composable
-private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: SuwayomiChapter, back: () -> Unit) {
+private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapter: SuwayomiChapter, back: () -> Unit) {
+    var chapter by remember(card.id,initialChapter.id){mutableStateOf(initialChapter)}
+    var chapterList by remember(card.id){mutableStateOf<List<SuwayomiChapter>?>(null)}
+    var chapterSwitching by remember{mutableStateOf(false)}
+    var chapterMessage by remember{mutableStateOf("")}
+    var chapterEntry by remember{mutableStateOf(0)}
+    var preparedChapter by remember(client,card.id){mutableStateOf<SuwayomiOnlineChapter?>(null)}
+    var preparedImage by remember(client,card.id){mutableStateOf<ReaderPreparedImage?>(null)}
+    var wheelTransitionAt by remember(card.id){mutableStateOf<Long?>(null)}
+    val ownedBackend=LocalOwnedReadingBackend.current
+    val atomicProgress=LocalManagedBackendQa.current
+    var progressBlocked by remember(card.id,chapter.id){mutableStateOf(false)}
+    val localPositions=remember{OnlineReadingPositionStore()}
+    var localStatus by remember(card.id,chapter.id){mutableStateOf("")}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
     var page by remember(card.id, chapter.id) { mutableStateOf(0) }
     var openRevision by remember(card.id, chapter.id) { mutableStateOf(0) }
@@ -334,11 +359,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
         return
     }
     val defaults=loadedPreferences.getOrDefault(ReaderPreferences())
-    var fitMode by remember(card.id,chapter.id){mutableStateOf(defaults.fit)}
-    var rightToLeft by remember(card.id,chapter.id){mutableStateOf(defaults.rtl)}
-    var doublePage by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Double page")}
-    var continuous by remember(card.id,chapter.id){mutableStateOf(defaults.mode=="Continuous")}
-    var continuousZoom by remember(card.id,chapter.id){mutableStateOf(defaults.continuousZoom)}
+    var fitMode by remember(card.id){mutableStateOf(defaults.fit)}
+    var rightToLeft by remember(card.id){mutableStateOf(defaults.rtl)}
+    var doublePage by remember(card.id){mutableStateOf(defaults.mode=="Double page")}
+    var continuous by remember(card.id){mutableStateOf(defaults.mode=="Continuous")}
+    var continuousZoom by remember(card.id){mutableStateOf(defaults.continuousZoom)}
     var preferencesStatus by remember{mutableStateOf(if(loadedPreferences.isFailure)"Saved reader preferences invalid; using defaults. Original retained." else "")}
     var savingPreferences by remember{mutableStateOf(false)}
     var saveTarget by remember(card.id,chapter.id){mutableStateOf(0)}
@@ -347,10 +372,26 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     DisposableEffect(fullscreen){onDispose{fullscreen.exit()}}
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
+    // Warm only the cached chapter listing, not fetchChapterPages (a backend mutation).
+    LaunchedEffect(client,card.id) {
+        val entries=request{client.manga(card.id).chapters}.getOrNull()
+        if(chapterList==null && entries!=null)chapterList=entries
+    }
     LaunchedEffect(client, card.id, chapter.id, openRevision) {
         manifestResult = null
-        val result = request { client.openOnlineChapter(card.id, chapter.id) }
-        result.getOrNull()?.let { page = readerSpreadStart(it.lastPageRead.coerceIn(0, it.pageCount - 1),doublePage); savedPage = it.lastPageRead }
+        val prepared=preparedChapter?.takeIf{it.chapterId==chapter.id && it.mangaId==card.id}
+        preparedChapter=null
+        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id) }
+        result.getOrNull()?.let {
+            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0)
+                request{localPositions.load("managed-loopback",it,card.title,chapter.name)}.getOrElse{
+                    localStatus="Local resume unavailable; server position retained.";null
+                } else null
+            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeOnlinePage(it.lastPageRead,local,it.pageCount)}
+            page=readerSpreadStart(start,doublePage&&!continuous)
+            savedPage=it.lastPageRead
+            chapterEntry=0
+        }
         manifestResult = result
     }
     val result = manifestResult
@@ -368,6 +409,40 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
         if(continuous)scope.launch{scrollState.scrollToItem(target)}
         else page=target
     }
+    fun moveChapter(direction:Int){
+        if(chapterSwitching || saving || saveOpen || operations.active)return
+        chapterSwitching=true;chapterMessage=""
+        val current=chapter
+        scope.launch {
+            try {
+                val selection=resolveAdjacentOnlineChapter(chapterList,current.id,direction){
+                    request{client.manga(card.id).chapters}.getOrThrow()
+                }
+                chapterList=selection.first
+                val next=selection.second
+                if(next==null)chapterMessage=if(direction>0)"No next chapter in the current list." else "No previous chapter."
+                else {
+                    // Keep the old page on screen if the adjacent source fails.
+                    val ready=request{client.openOnlineChapter(card.id,next.id)}.getOrThrow()
+                    require(ready.chapterId==next.id && ready.mangaId==card.id)
+                    // Prepare the first/last spread while the current page is still visible.
+                    // Do not speculatively call fetchChapterPages on an unopened chapter.
+                    if(!continuous){
+                        val first=readerSpreadStart(if(direction>0)0 else ready.pageCount-1,doublePage)
+                        val end=readerSpreadEnd(first,ready.pageCount,doublePage)
+                        val key=ReaderImageKey(ready,first,end,rightToLeft)
+                        val image=pageSlots.withPermit { request{decodeReaderSpread(client,ready,first,end,rightToLeft)} }.getOrThrow()
+                        preparedImage=ReaderPreparedImage(key,image)
+                    }else preparedImage=null
+                    preparedChapter=ready
+                    chapterEntry=direction
+                    chapter=next
+                }
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){chapterMessage="Could not load adjacent chapter. Retry or return to chapters."}
+            finally{chapterSwitching=false}
+        }
+    }
     fun selectReadingMode(mode:String){
         continuous=mode=="Continuous"
         doublePage=mode=="Double page"
@@ -383,8 +458,53 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
     val positionLabel=if(page==lastPage) "${page+1}" else "${page+1}–${lastPage+1}"
     var pageReady by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
     var pageDecoded by remember(manifest,page,pageRevision,doublePage,rightToLeft,continuous){mutableStateOf(false)}
-    val canNavigate=continuous||pageReady
+    val canNavigate=(continuous||pageReady)&&!chapterSwitching
+    fun turn(direction:Int){
+        val m=manifest?:return
+        if(!canNavigate)return
+        val atEnd=lastPage+1>=m.pageCount || (continuous && !scrollState.canScrollForward &&
+            scrollState.layoutInfo.visibleItemsInfo.lastOrNull()?.index==m.pageCount-1)
+        if(direction>0 && atEnd)moveChapter(1)
+        else if(direction<0 && page==0)moveChapter(-1)
+        else goTo(readerStep(page,m.pageCount,doublePage&&!continuous,direction))
+    }
     val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
+    val localPage=if(continuous)page else lastPage
+    LaunchedEffect(ownedBackend,manifest,localPage,canSave){
+        val current=manifest ?: return@LaunchedEffect
+        if(ownedBackend && canSave && current.syncConflict==null){
+            val name=chapter.name
+            val result=request{localPositions.saveFurthest("managed-loopback",current,card.title,name,localPage)}
+            localStatus=if(result.isSuccess)"Position saved on this desktop." else "Local resume could not be saved."
+            // Only the isolated, verified backend advertises the atomic mutation.
+            // A stale result or uncertain reply stops automatic server writes
+            // for this chapter; local resume remains available.
+            val expected=savedPage
+            if(atomicProgress && !progressBlocked && expected!=null && localPage>expected){
+                val reply=request{client.advanceManagedPosition(current,expected,localPage)}
+                val confirmed=reply.getOrNull()
+                if(confirmed?.first==true){
+                    savedPage=confirmed.second
+                    localStatus="Position saved to managed reading service."
+                }else{
+                    progressBlocked=true
+                    localStatus="Server progress changed or was not confirmed; local resume retained."
+                }
+            }
+        }
+    }
+    val wheelTurn by rememberUpdatedState<(Float)->Boolean>({delta->
+        val current=manifest
+        val direction=continuousWheelDirection(delta,scrollState.canScrollBackward,scrollState.canScrollForward,
+            current!=null && scrollState.layoutInfo.visibleItemsInfo.isNotEmpty() && scrollState.layoutInfo.totalItemsCount==current.pageCount,
+            saving || saveOpen || chapterSwitching || operations.active)
+        val now=System.nanoTime()
+        if(direction!=0 && (wheelTransitionAt==null || now-wheelTransitionAt!!>=750_000_000L)){
+            wheelTransitionAt=now
+            moveChapter(direction)
+            true
+        }else false
+    })
     LaunchedEffect(card.id,chapter.id,saveOpen,saving,fullscreen.active) {
         if(!saveOpen && !saving) readerFocus.requestFocus()
     }
@@ -407,20 +527,23 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             saveTarget=page;saveOpen=true;true
         } else if(manifest!=null && canNavigate && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed){
             val target=when(event.key){
-                Key.DirectionRight->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1)
-                Key.DirectionLeft->readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1)
-                Key.PageDown->readerStep(page,manifest.pageCount,doublePage,1)
-                Key.PageUp->readerStep(page,manifest.pageCount,doublePage,-1)
-                Key.DirectionDown->if(continuous)readerStep(page,manifest.pageCount,false,1) else null
-                Key.DirectionUp->if(continuous)readerStep(page,manifest.pageCount,false,-1) else null
-                Key.MoveHome->0
-                Key.MoveEnd->readerSpreadStart(manifest.pageCount-1,doublePage)
-                Key.Spacebar->readerStep(page,manifest.pageCount,doublePage,if(event.isShiftPressed)-1 else 1)
+                Key.DirectionRight->if(rightToLeft)-1 else 1
+                Key.DirectionLeft->if(rightToLeft)1 else -1
+                Key.PageDown->1
+                Key.PageUp->-1
+                Key.DirectionDown->if(continuous)1 else null
+                Key.DirectionUp->if(continuous)-1 else null
+                Key.Spacebar->if(event.isShiftPressed)-1 else 1
                 else->null
             }
-            if(target!=null){goTo(target);true}else false
+            if(target!=null){turn(target);true}
+            else if(event.key==Key.MoveHome){goTo(0);true}
+            else if(event.key==Key.MoveEnd){goTo(readerSpreadStart(manifest.pageCount-1,doublePage&&!continuous));true}
+            else false
         } else false
     }.focusable().padding(if(fullscreen.active)0.dp else 16.dp)) {
+        if(chapterSwitching)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(chapterMessage.isNotBlank())Text(chapterMessage,style=MaterialTheme.typography.bodySmall)
         if(showControls) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {fullscreen.exit();back()}, enabled = !saving) { Text("‹ Chapters") }
             Text(card.title + " · " + chapter.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -463,13 +586,29 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
             Text("Unable to open chapter. Check the installed source and server connection.", color = MaterialTheme.colorScheme.error)
             Button(onClick = { openRevision++ }) { Text("Retry chapter") }
         } else {
+            val imageKey=ReaderImageKey(manifest,page,lastPage,rightToLeft)
+            var prefetched by remember(client,manifest,doublePage,rightToLeft){mutableStateOf<ReaderPreparedImage?>(null)}
             var imageResult by remember(manifest, page, pageRevision,doublePage,rightToLeft,continuous) { mutableStateOf<Result<ImageBitmap>?>(null) }
             LaunchedEffect(client, manifest, page, pageRevision,doublePage,rightToLeft,continuous) {
                 if(continuous)return@LaunchedEffect
                 val index = page
-                imageResult = pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
+                val ready=if(pageRevision==0) (preparedImage?.takeIf{it.key==imageKey} ?: prefetched?.takeIf{it.key==imageKey}) else null
+                preparedImage=null
+                prefetched=null
+                imageResult = if(ready!=null)Result.success(ready.image) else pageSlots.withPermit { request { decodeReaderSpread(client,manifest,index,lastPage,rightToLeft) } }
                 pageReady=true
                 pageDecoded=imageResult?.isSuccess==true
+                if(pageDecoded && System.getenv("NOOIR_COMPOSE_QA_CAPTURE")=="1")
+                    println("QA_READER_VISIBLE ${manifest.chapterId} $index $lastPage")
+            }
+            LaunchedEffect(client,imageKey,pageDecoded,continuous,chapterSwitching){
+                if(!continuous && pageDecoded && !chapterSwitching && lastPage+1<manifest.pageCount){
+                    val next=readerStep(page,manifest.pageCount,doublePage,1)
+                    val end=readerSpreadEnd(next,manifest.pageCount,doublePage)
+                    // At most one extra spread, behind the foreground decoder semaphore.
+                    val image=pageSlots.withPermit { request{decodeReaderSpread(client,manifest,next,end,rightToLeft)} }.getOrNull()
+                    if(image!=null)prefetched=ReaderPreparedImage(ReaderImageKey(manifest,next,end,rightToLeft),image)
+                }
             }
             if (manifest.syncConflict != null) Text("Reading-position conflict reported by server. No position is being written.")
             val rendered = imageResult
@@ -478,7 +617,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(manifest){
                         awaitPointerEventScope{
                             while(true){
-                                val event=awaitPointerEvent()
+                                val event=awaitPointerEvent(PointerEventPass.Initial)
+                                if(event.type==PointerEventType.Scroll && !event.keyboardModifiers.isCtrlPressed){
+                                    val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
+                                    if(wheelTurn(delta))event.changes.forEach{it.consume()}
+                                }
                                 if(event.type==PointerEventType.Scroll&&event.keyboardModifiers.isCtrlPressed){
                                     val delta=event.changes.firstOrNull()?.scrollDelta?.y?:0f
                                     if(delta!=0f){
@@ -519,25 +662,24 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, chapter: Suw
                     Surface(Modifier.align(Alignment.BottomCenter).padding(4.dp),
                         shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface.copy(alpha=.82f)){
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)1 else -1))},enabled=!saving&&canNavigate&&
-                                (if(rightToLeft)lastPage+1<manifest.pageCount else page>0)){Text("‹")}
+                            TextButton(onClick={turn(if(rightToLeft)1 else -1)},enabled=!saving&&canNavigate){Text("‹")}
                             Text("$positionLabel / ${manifest.pageCount}",style=MaterialTheme.typography.labelSmall)
-                            TextButton(onClick={goTo(readerStep(page,manifest.pageCount,doublePage,if(rightToLeft)-1 else 1))},enabled=!saving&&canNavigate&&
-                                (if(rightToLeft)page>0 else lastPage+1<manifest.pageCount)){Text("›")}
+                            TextButton(onClick={turn(if(rightToLeft)-1 else 1)},enabled=!saving&&canNavigate){Text("›")}
                         }
                     }
                 }
             }
             if(showControls) Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,-1)) }, enabled = !saving && page > 0 && canNavigate) { Text("Previous") }
+                    TextButton(onClick = { turn(-1) }, enabled = !saving && canNavigate) { Text("Previous") }
                     Text("$positionLabel / ${manifest.pageCount}")
-                    TextButton(onClick = { goTo(readerStep(page,manifest.pageCount,doublePage,1)) }, enabled = !saving && lastPage + 1 < manifest.pageCount && canNavigate) { Text("Next") }
+                    TextButton(onClick = { turn(1) }, enabled = !saving && canNavigate) { Text("Next") }
                 }
                 TextButton(onClick = { saveTarget=page;saveOpen = true }, modifier = Modifier.align(Alignment.CenterEnd),
                     enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
+            if(showControls && localStatus.isNotBlank())Text(localStatus,style=MaterialTheme.typography.labelSmall)
             if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
@@ -630,7 +772,9 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     var filterOpen by remember(card.id) { mutableStateOf(false) }
     var flagAction by remember(card.id) { mutableStateOf<String?>(null) }
     var actionsOpen by remember(card.id) { mutableStateOf(false) }
-    var downloadConfirm by remember(card.id) { mutableStateOf<List<Int>>(emptyList()) }
+    val downloads=LocalSessionDownloads.current
+    var refreshError by remember(card.id){mutableStateOf("")}
+    var refreshing by remember(card.id){mutableStateOf(false)}
     var downloadStatus by remember(card.id) { mutableStateOf("") }
     var downloading by remember(card.id) { mutableStateOf(false) }
     var membership by remember(card.id) { mutableStateOf<Boolean?>(null) }
@@ -652,12 +796,33 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
     val operations = LocalOperations.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, card.id, refreshRevision, reloadRevision) {
-        state = null
-        state = request {
-            if (refreshRevision > consumedRefresh) client.refreshManga(card.id)
-            client.manga(card.id)
-        }
-        consumedRefresh = refreshRevision
+        refreshing=true;refreshError=""
+        try{
+            if(refreshRevision>consumedRefresh){
+                val fetched=request{client.refreshManga(card.id)}
+                consumedRefresh=refreshRevision
+                if(fetched.isFailure)refreshError="Source refresh failed. Showing cached chapters if available."
+            }
+            var loaded=request{client.manga(card.id)}
+            if(refreshAllowed && refreshRevision==0 && reloadRevision==0 && loaded.getOrNull()?.chapters?.isEmpty()==true){
+                val fetched=request{client.refreshManga(card.id)}
+                if(fetched.isSuccess)loaded=request{client.manga(card.id)}
+                else refreshError="Source did not return chapters. Try Refresh."
+            }
+            if(loaded.isSuccess || state?.isSuccess!=true)state=loaded
+            else refreshError="Could not reload chapters. Previous list retained."
+        }finally{refreshing=false}
+    }
+    // The backend may remove completed entries immediately. Reload the
+    // manga when its queue membership/state changes, never infer completion.
+    val queueIdentity=downloads.status?.queue?.filter{it.mangaId==card.id}?.map{it.chapterId to it.state}
+    val downloadRevision=downloads.revisionFor(card.id)
+    LaunchedEffect(card.id,downloadRevision){if(downloadRevision>0)reloadRevision++}
+    var previousQueueIdentity by remember(card.id){mutableStateOf<List<Pair<Int,String>>?>(null)}
+    LaunchedEffect(card.id,queueIdentity){
+        val previous=previousQueueIdentity
+        previousQueueIdentity=queueIdentity
+        if(previous!=null && queueIdentity!=null && previous!=queueIdentity)reloadRevision++
     }
     LaunchedEffect(client, card.id, membershipRevision, reloadRevision) {
         membership = null
@@ -796,7 +961,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }, dismissButton = { TextButton(onClick = { categoriesOpen = false }) { Text("Cancel") } })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Cover(client, card, Modifier.width(128.dp).height(184.dp))
+            Cover(client, card, Modifier.width(128.dp).height(184.dp),refreshRevision+reloadRevision)
             Column(Modifier.weight(1f)) {
                 Text(state?.getOrNull()?.title ?: card.title, style = MaterialTheme.typography.headlineMedium)
                 Text(state?.getOrNull()?.author ?: card.author.orEmpty(), style = MaterialTheme.typography.bodyMedium)
@@ -825,11 +990,13 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 }
             }
             TextButton(onClick = { filterOpen = true }, enabled = state?.isSuccess == true && !downloading) { Text("Filter / sort") }
-            TextButton(onClick = { refreshRevision++ }, enabled = state != null && !downloading) { Text("Refresh") }
+            TextButton(onClick = { refreshRevision++ }, enabled = !refreshing && !downloading) { Text("Refresh") }
         }
+        if(refreshing)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(refreshError.isNotBlank())Text(refreshError,color=MaterialTheme.colorScheme.error)
         val result = state
         if (result == null) CircularProgressIndicator()
-        else if (result.isFailure) Text("Unable to load chapters. Return to the library and retry.", color = MaterialTheme.colorScheme.error)
+        else if (result.isFailure) {Text("Unable to load chapters. Check source and reading service logs.", color = MaterialTheme.colorScheme.error);TextButton(onClick={reloadRevision++}){Text("Retry cached chapters")}}
         else {
             val chapters = result.getOrThrow().chapters
             val visible = remember(chapters,readFilter,downloadFilter,bookmarkFilter,chapterSort,descending) {
@@ -869,7 +1036,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                 if (selectionMode) {
                     Text("${selectedIds.size} selected")
                     TextButton(onClick={selectedIds=visible.take(500).map{it.id}.toSet()},enabled=!downloading){Text(if(visible.size>500) "Select first 500" else "Select all")}
-                    TextButton(onClick={downloadConfirm=visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id}},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download")}
+                    TextButton(onClick={downloads.enqueue(card.id,visible.filter{it.id in selectedIds && !it.downloaded}.map{it.id});selectedIds=emptySet();selectionMode=false},enabled=!downloading && visible.any{it.id in selectedIds && !it.downloaded}){Text("Download in background")}
                     TextButton(onClick = { exportOpen = true }, enabled = selectedIds.isNotEmpty() && !downloading) { Text("Export") }
                 }
             }
@@ -897,25 +1064,16 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                     }
                 }){Text("Apply")}},dismissButton={TextButton(onClick={flagAction=null}){Text("Cancel")}})
             if(downloadStatus.isNotBlank()) Text(downloadStatus,style=MaterialTheme.typography.bodySmall)
-            if(downloadConfirm.isNotEmpty()) AlertDialog(onDismissRequest={downloadConfirm=emptyList()},title={Text("Download chapters?")},
-                text={Text("Queue "+downloadConfirm.size+" chapters in the local reading service? Download completion is separate from queue acceptance.")},
-                confirmButton={Button(onClick={
-                    val ids=downloadConfirm.toList();downloadConfirm=emptyList();downloading=true
-                    scope.launchProtected(operations){
-                        try {
-                            withContext(Dispatchers.IO){client.enqueue(ids)}
-                            downloadStatus="Queued "+ids.size+" chapters. Reload chapter status after downloads finish."
-                            reloadRevision++
-                        }catch(e:CancellationException){throw e}
-                        catch(e:Exception){downloadStatus="Download request not confirmed. Check the reading service before retrying."}
-                        finally{downloading=false}
-                    }
-                }){Text("Queue downloads")}},dismissButton={TextButton(onClick={downloadConfirm=emptyList()}){Text("Cancel")}})
+            if(downloads.message.isNotBlank())Text(downloads.message,style=MaterialTheme.typography.bodySmall)
+            if(downloads.status?.state=="STOPPED" && downloads.status?.queue?.any{it.mangaId==card.id&&it.state=="QUEUED"}==true)
+                OutlinedButton(onClick={downloads.resume()}){Text("Resume downloads")}
+            if(downloads.error.isNotBlank())Text(downloads.error,color=MaterialTheme.colorScheme.error)
             if (visible.isEmpty()) Text("No chapters match this filter.")
             LazyColumn(Modifier.weight(1f)) {
                 items(visible, key = { it.id }) { chapter ->
+                    val queued=downloads.row(chapter.id)
                     ListItem(headlineContent = { Text(chapter.name) },
-                        supportingContent = { Text(listOfNotNull(if (chapter.downloaded) "Downloaded" else "Online",
+                        supportingContent = { Text(listOfNotNull(if (chapter.downloaded) "Downloaded" else if(chapter.id in downloads.pending)"Requesting download…" else queued?.let(downloads::label)?:"Online",
                             chapter.read?.let { if (it) "Read" else "Unread" }, if(chapter.bookmarked==true) "Bookmarked" else null, chapter.lastPageRead?.takeIf { it > 0 }?.let { "Saved page " + (it + 1) }).joinToString(" · ")) },
                         leadingContent = if (selectionMode) {
                             { Checkbox(checked = chapter.id in selectedIds, onCheckedChange = { checked ->
@@ -924,7 +1082,7 @@ private fun Details(client: SuwayomiClient, card: SuwayomiMangaCard, backLabel: 
                             }, enabled = !downloading && (chapter.id in selectedIds || selectedIds.size < 500)) }
                         } else null,
                         trailingContent = { Row {
-                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloadConfirm=listOf(chapter.id)},enabled=!downloading){Text("Download")}
+                            if(!selectionMode && !chapter.downloaded) TextButton(onClick={downloads.enqueue(card.id,listOf(chapter.id))},enabled=!downloading&&chapter.id !in downloads.pending&&(queued==null||queued.state=="ERROR")){Text(if(queued?.state=="ERROR")"Retry" else "Download")}
                             TextButton(onClick = { opened = chapter }, enabled = !selectionMode && !downloading) { Text("Read") }
                         } })
                     HorizontalDivider()
@@ -1239,6 +1397,80 @@ private fun SourceBrowser(client: SuwayomiClient, source: SuwayomiSource, back: 
     }
 }
 
+
+@Composable
+private fun GlobalMangaSearch(client:SuwayomiClient,back:()->Unit){
+    var query by remember{mutableStateOf("")}
+    var submitted by remember{mutableStateOf("")}
+    var revision by remember{mutableIntStateOf(0)}
+    var loading by remember{mutableStateOf(false)}
+    var error by remember{mutableStateOf("")}
+    var total by remember{mutableIntStateOf(0)}
+    var completed by remember{mutableIntStateOf(0)}
+    var selected by remember{mutableStateOf<SuwayomiMangaCard?>(null)}
+    var results by remember{mutableStateOf<List<Pair<SuwayomiSource,Result<SuwayomiBrowsePage>>>>(emptyList())}
+    var sourceBrowser by remember{mutableStateOf<SuwayomiSource?>(null)}
+    LaunchedEffect(client,submitted,revision){
+        if(submitted.isBlank())return@LaunchedEffect
+        loading=true;error="";total=0;completed=0;results=emptyList()
+        try{
+            val sources=request{
+                val all=mutableListOf<SuwayomiSource>()
+                var offset=0
+                do{
+                    val page=client.sources(offset,100)
+                    all.addAll(page.sources)
+                    offset+=page.sources.size
+                    if(page.sources.isEmpty() || offset>=page.totalCount)break
+                    require(offset<2000){"Too many sources for one search"}
+                }while(true)
+                all.distinctBy{it.id}
+            }.getOrThrow()
+            total=sources.size
+            val slots=Semaphore(3)
+            kotlinx.coroutines.coroutineScope{
+                sources.forEach{source->launch{
+                    val outcome=slots.withPermit{request{client.browse(source.id,SuwayomiBrowseMode.SEARCH,1,submitted)}}
+                    results=results+(source to outcome)
+                    completed++
+                }}
+            }
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){error="Could not load installed sources. Reload and retry."}
+        finally{loading=false}
+    }
+    selected?.let{Details(client,it,backLabel="‹ Global search",refreshAllowed=true){selected=null};return}
+    sourceBrowser?.let{SourceBrowser(client,it){sourceBrowser=null};return}
+    Column(Modifier.fillMaxSize().padding(24.dp)){
+        TextButton(onClick=back){Text("‹ Sources")}
+        Text("Global manga search",style=MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            OutlinedTextField(query,{query=it.take(200)},label={Text("Search all installed sources")},singleLine=true,modifier=Modifier.weight(1f))
+            Button(enabled=query.isNotBlank()&&query.none{it.code<32},onClick={submitted=query.trim();revision++}){Text("Search")}
+            if(loading)TextButton(onClick={submitted="";revision++;loading=false}){Text("Cancel")}
+        }
+        if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Searched "+completed+" / "+total+" sources")}
+        if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        LazyColumn(Modifier.weight(1f)){
+            results.forEach{(source,result)->
+                item(key="source:"+source.id){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(source.displayName,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        TextButton(onClick={sourceBrowser=source}){Text("Browse source")}
+                    }
+                    if(result.isFailure)Text("Search failed for this source.",color=MaterialTheme.colorScheme.error)
+                    else if(result.getOrNull()?.mangas.isNullOrEmpty())Text("No results")
+                }
+                items(result.getOrNull()?.mangas.orEmpty().distinctBy{it.id},key={"manga:"+source.id+":"+it.id}){card->
+                    ListItem(headlineContent={Text(card.title)},leadingContent={Cover(client,card,Modifier.width(48.dp).height(68.dp))},
+                        supportingContent={Text(if(card.inLibrary)"In library" else source.displayName)},
+                        trailingContent={TextButton(onClick={selected=card}){Text("Open")}})
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Sources(client: SuwayomiClient) {
     var result by remember { mutableStateOf<Result<SuwayomiSourcePage>?>(null) }
@@ -1246,6 +1478,8 @@ private fun Sources(client: SuwayomiClient) {
     var offset by remember { mutableStateOf(0) }
     var selected by remember { mutableStateOf<SuwayomiSource?>(null) }
     var extensionsOpen by remember { mutableStateOf(false) }
+    var globalOpen by remember{mutableStateOf(false)}
+    if(globalOpen){GlobalMangaSearch(client){globalOpen=false};return}
     if (extensionsOpen) {
         ComposeExtensions { extensionsOpen = false; revision++ }
         return
@@ -1260,6 +1494,7 @@ private fun Sources(client: SuwayomiClient) {
         Text("Browse", style = MaterialTheme.typography.headlineMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Installed sources", Modifier.weight(1f))
+            TextButton(onClick={globalOpen=true}){Text("Global search")}
             TextButton(onClick = { extensionsOpen = true }) { Text("Extensions") }
             TextButton(onClick = { revision++ }) { Text("Reload") }
         }
@@ -1945,7 +2180,14 @@ fun main() = application {
         }
     }, title = "Nooir Hub · "+desktopPreviewLabel()+" · Compose experiment",
         icon = painterResource("nooir-hub.svg"),
-        state = windowState) {
+        state = windowState,
+        onPreviewKeyEvent = { event ->
+            if(readerFullscreen.active && event.type==KeyEventType.KeyUp &&
+                !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+                (event.key==Key.Escape || event.key==Key.F11) && !operations.active){
+                readerFullscreen.exit();true
+            }else false
+        }) {
         var section by remember { mutableStateOf("Library") }
         var activityOpen by remember { mutableStateOf(false) }
         var batchOpen by remember { mutableStateOf(false) }
@@ -1973,6 +2215,7 @@ fun main() = application {
             }
         }
         val client = remember { SuwayomiClient() }
+        val sessionDownloads=remember(client){SessionDownloads(lifecycle,client)}
         var backendState by remember { mutableStateOf<BackendState>(BackendState.Checking) }
         var setupRevision by remember { mutableStateOf(0) }
         LaunchedEffect(setupRevision) {
@@ -1981,7 +2224,9 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalReaderFullscreen provides readerFullscreen,
+        LaunchedEffect(backendState){if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()}
+        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
+            LocalOwnedReadingBackend provides ((backendState as? BackendState.Ready)?.owned == true),
             LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {
             if (closeBlocked) AlertDialog(onDismissRequest = { closeBlocked = false },
@@ -2063,12 +2308,13 @@ fun main() = application {
                                 if (transferOpen) ComposeReaderTransferHub { transferOpen = false }
                                 var downloadsOpen by remember { mutableStateOf(false) }
                                 ListItem(headlineContent={Text("Download queue")},
-                                    supportingContent={Text("Actual chapter downloads from the reading service")},
+                                    supportingContent={Text(sessionDownloads.status?.queue?.let{q->"${q.count{it.state in setOf("QUEUED","DOWNLOADING")}} active · ${q.count{it.state=="ERROR"}} failed"}?:"Chapter downloads continue while you read")},
                                     trailingContent={TextButton(onClick={downloadsOpen=true}){Text("Open")}})
                                 if(downloadsOpen) ComposeDownloads(client){downloadsOpen=false}
+                                ListItem(headlineContent={Text("Reading service logs")},supportingContent={Text("Local diagnostic folder")},trailingContent={TextButton(onClick={runCatching{java.awt.Desktop.getDesktop().open(DesktopDataHome.root().resolve("managed-suwayomi").toFile())}}){Text("Open folder")}})
                                 val connection = backendState as? BackendState.Ready
                                 ListItem(headlineContent = { Text("Reading service") },
-                                    supportingContent = { Text(if (connection?.owned == true) "Managed by Nooir Hub" else "Connected to existing local service") },
+                                    supportingContent = { Text(if (connection?.owned == true && backend.isPatchedQa) "Nooir-managed test backend · do not update Suwayomi separately" else if(connection?.owned==true) "Managed official backend · verified extension update unavailable" else "Connected to existing local service · verified extension update unavailable") },
                                     trailingContent = { TextButton(onClick = { if (!operations.active) setupRevision++ }, enabled = !operations.active && !sessionConversions.active) { Text("Reconnect") } })
                                 if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
                                     System.getProperty("os.arch") in listOf("amd64", "x86_64")) {
@@ -2078,7 +2324,7 @@ fun main() = application {
                                         trailingContent = { TextButton(onClick = { updateOpen = true }) { Text("Open") } })
                                     if (updateOpen) ComposeUpdateDialog(desktopPreviewLabel().removeSuffix("-preview")) { updateOpen = false }
                                 }
-                                Text("Experimental desktop interface. Conversion jobs and chapter downloads are separate.")
+                                Text("Downloads and background conversions continue while you browse or read.")
                             }
                         }
                     }
