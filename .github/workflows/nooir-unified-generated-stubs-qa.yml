@@ -205,10 +205,54 @@ jobs:
             git restore -- $paths
           }
 
+      - name: Exercise signed extensions against the identical packaged backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proof = Join-Path $env:GITHUB_WORKSPACE 'unified-distribution-evidence'
+          $expected = (Get-Content -LiteralPath (Join-Path $proof 'backend-sha256.txt') -Raw).Trim()
+          $jar = Join-Path $env:RUNNER_TEMP 'nooir-unified-backend/Suwayomi-Server-v2.4.2366.jar'
+          $bundled = 'desktop/compose-preview/build/compose/binaries/main/app/MihonNooir-Compose-Preview/backend-repair/Suwayomi-Server-v2.4.2366.jar'
+          foreach ($file in $jar,$bundled) {
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Same-package backend identity mismatch' }
+          }
+          foreach ($port in 443,4567) {
+            if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Unexpected listener on $port" }
+          }
+          $env:NOOIR_PATCHED_SERVER_JAR = $jar
+          $env:NOOIR_PATCHED_SERVER_SHA = $expected
+          $log = Join-Path $env:RUNNER_TEMP 'nooir-same-package-signed-fixture.log'
+          try {
+            python audit-recipe/tools/distribution-audit/run_generated_signed_windows.py 2>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw 'Same-package signed fixture failed' }
+            $required = @(
+              'PASS: actual signed installation records exact APK, signer and installed JAR identity',
+              'PASS: actual post-conversion update rejection preserves old JAR, provenance, source and library',
+              'PASS: actual reviewed signed v1-to-v2 update and stale replay refusal; source, library, notes and downloads preserved',
+              'PASS: patched backend restart retains provenance, source, library, note, download and chapter flags'
+            )
+            foreach ($line in $required) {
+              if (!(Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "Missing signed fixture acceptance: $line" }
+            }
+            foreach ($file in $jar,$bundled) {
+              if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) { throw 'Backend bytes changed during signed acceptance' }
+            }
+            $record = [ordered]@{
+              sha256 = $expected
+              application = (git rev-parse HEAD).Trim()
+              generator = (git -C audit-recipe rev-parse HEAD).Trim()
+              checks = $required
+              result = 'PASSED_SAME_BACKEND_BYTES'
+            }
+            $record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $proof 'same-package-signed-acceptance.json') -Encoding utf8
+            Write-Host "PASS: packaged launcher and signed fixture accepted identical backend $expected"
+          } finally {
+            Remove-Item Env:NOOIR_PATCHED_SERVER_JAR,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: unified-generated-windows-runtime-source-review-NOT-INSTALLABLE
+          name: unified-generated-windows-same-package-review-NOT-INSTALLABLE
           path: unified-distribution-evidence/
           if-no-files-found: error
           retention-days: 30
