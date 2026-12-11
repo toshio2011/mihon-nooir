@@ -1,0 +1,80 @@
+name: Unified source-generated Android compatibility QA
+on:
+  push:
+    branches: [audit/extension-compatibility-20261209]
+    paths:
+      - '.github/workflows/nooir-unified-generated-stubs-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  generated-backend:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '062040ea1de7c885caf7399057d4baa362c43b18'
+          path: integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Fetch exact prior class-name inventory (metadata only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > prior-inventory.zip
+          printf '%s  %s\n' 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac prior-inventory.zip | sha256sum -c -
+      - name: Apply unified source without SDK binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python integration/tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+          bash tools/distribution-audit/generate_unified_stubs.sh
+      - name: Build actual backend using source-generated compatibility classes
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+          if ($LASTEXITCODE -ne 0) { throw 'Generated backend regression failed' }
+          $jars = @(Get-ChildItem server/build -Filter 'Suwayomi-Server-*.jar' -File)
+          if ($jars.Count -ne 1) { throw 'Expected one server' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $jars[0].FullName | Format-List | Out-File ../evidence/backend-sha256.txt
+      - name: Collect bounded source evidence (no classes or JARs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C upstream diff --binary > evidence/unified-source.patch
+          cp experiment/api.txt evidence/
+          cp experiment/build.gradle evidence/generator-build.gradle
+          cp tools/distribution-audit/generate_unified_stubs.sh evidence/
+          echo 'Generated source build QA only; actual unified runtime and distribution review still required.' > evidence/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: unified-source-generated-stub-evidence-NOT-INSTALLABLE
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
