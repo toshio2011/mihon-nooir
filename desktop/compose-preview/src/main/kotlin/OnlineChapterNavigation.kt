@@ -45,3 +45,7 @@ internal fun continuousWheelDirection(delta:Float,canBack:Boolean,canForward:Boo
 /** Only a forward action from the actual end with decoded final content can finish. */
 internal fun chapterCompletionEligible(direction:Int,atEnd:Boolean,laidOut:Boolean,finalDecoded:Boolean):Boolean =
     direction==1 && atEnd && laidOut && finalDecoded
+
+/** A configured remote service can intentionally rewind. Server wins over stale desktop cache. */
+internal fun resumeManagedOnlinePage(server:Int,local:Int?,count:Int,remoteConfigured:Boolean):Int =
+    resumeOnlinePage(server,if(remoteConfigured)null else local,count)

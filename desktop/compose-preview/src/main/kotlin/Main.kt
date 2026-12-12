@@ -385,13 +385,19 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         manifestResult = null
         val prepared=preparedChapter?.takeIf{it.chapterId==chapter.id && it.mangaId==card.id}
         preparedChapter=null
-        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id) }
+        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id,atomicProgress) }
         result.getOrNull()?.let {
-            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0)
+            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0 && !it.managedRemoteSyncConfigured)
                 request{localPositions.load("managed-loopback",it,card.title,chapter.name)}.getOrElse{
                     localStatus="Local resume unavailable; server position retained.";null
                 } else null
-            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeOnlinePage(it.lastPageRead,local,it.pageCount)}
+            // Configured remote sync makes server position authoritative on
+            // normal reopen, including intentional remote rewind. Never let
+            // an old monotonic desktop checkpoint undo it.
+            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeManagedOnlinePage(it.lastPageRead,local,it.pageCount,it.managedRemoteSyncConfigured)}
+            if(ownedBackend && it.managedRemoteSyncConfigured && it.syncConflict==null && chapterEntry==0){
+                request{localPositions.save("managed-loopback",it,card.title,chapter.name,start)}
+            }
             page=readerSpreadStart(start,doublePage&&!continuous)
             savedPage=it.lastPageRead
             chapterEntry=0
@@ -445,7 +451,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                 if(next==null)chapterMessage=listOf(chapterMessage,if(direction>0)"No next chapter in the current list." else "No previous chapter.").filter{it.isNotBlank()}.joinToString(" ")
                 else {
                     // Keep the old page on screen if the adjacent source fails.
-                    val ready=request{client.openOnlineChapter(card.id,next.id)}.getOrThrow()
+                    val ready=request{client.openOnlineChapter(card.id,next.id,atomicProgress)}.getOrThrow()
                     require(ready.chapterId==next.id && ready.mangaId==card.id)
                     // Prepare the first/last spread while the current page is still visible.
                     // Do not speculatively call fetchChapterPages on an unopened chapter.

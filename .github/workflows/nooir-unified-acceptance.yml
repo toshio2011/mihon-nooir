@@ -64,7 +64,7 @@ jobs:
           ./gradlew --no-daemon --max-workers=2 \
             "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
             -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar :server:test \
-            --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+            --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest'
             ) 2>&1 | tee "$RUNNER_TEMP/nooir-backend-build.log"; then
               break
             fi
@@ -160,7 +160,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest'
           if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
       - name: Build isolated Windows portable image and exercise actual launcher
         shell: pwsh

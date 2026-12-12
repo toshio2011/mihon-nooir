@@ -164,6 +164,7 @@ data class SuwayomiOnlineChapter internal constructor(
     val pageCount: Int,
     val lastPageRead: Int,
     val syncConflict: SuwayomiReadingConflict?,
+    val managedRemoteSyncConfigured: Boolean = false,
 )
 
 data class SuwayomiReadingConflict(val deviceName: String, val remotePage: Int)
@@ -1151,7 +1152,7 @@ class SuwayomiClient(
      * gets page locations, may consult enabled server-side reading sync.
      * No enqueue/download-CBZ mutation or client-side read/progress mutation.
      */
-    fun openOnlineChapter(mangaId: Int, chapterId: Int): SuwayomiOnlineChapter {
+    fun openOnlineChapter(mangaId: Int, chapterId: Int, managedProgress:Boolean=false): SuwayomiOnlineChapter {
         require(mangaId > 0 && chapterId > 0) { "Invalid chapter identity" }
         val query = """
             mutation NooirChapterPages {
@@ -1159,6 +1160,7 @@ class SuwayomiClient(
                 pages
                 chapter { id mangaId sourceOrder pageCount lastPageRead }
                 syncConflict { deviceName remotePage }
+                ${if(managedProgress)"nooirSyncConfigured" else ""}
               }
             }
         """.trimIndent()
@@ -1183,7 +1185,9 @@ class SuwayomiClient(
                 require(page in 0..count) { "Unexpected conflicting reading position" }
             })
         }
-        return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict)
+        val remoteConfigured=if(managedProgress) result["nooirSyncConfigured"] as? Boolean
+            ?: error("Verified backend did not report sync capability") else false
+        return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict,remoteConfigured)
     }
 
     /** Available only on the reviewed managed Nooir backend. A stale

@@ -142,7 +142,78 @@ def main():
     }
 
 """
-    path.write_text(content.replace(anchor,addition+anchor),encoding="utf-8",newline="\n")
+    content=content.replace(anchor,addition+anchor)
+    # Guard the existing remote pull routes, not just Nooir's new mutations.
+    def replace_exact(s,old,new):
+        assert s.count(old)==1,old
+        return s.replace(old,new)
+    content=replace_exact(content,
+        "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService",
+        "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService\nimport suwayomi.tachidesk.manga.impl.sync.NooirRemoteProgress")
+    content=replace_exact(content,
+        "        val syncConflict: SyncConflictInfoType?,\n    )\n\n    @RequireAuth\n    fun fetchChapterPages",
+        "        val syncConflict: SyncConflictInfoType?,\n        val nooirSyncConfigured: Boolean = false,\n    )\n\n    @RequireAuth\n    fun fetchChapterPages")
+    begin=content.index("            val syncResult = KoreaderSyncService.checkAndPullProgress(chapter.id)")
+    end=content.index("            val params =",begin)
+    content=content[:begin]+"""            val before = requireNotNull(NooirRemoteProgress.snapshot(chapter.id))
+            val syncResult = KoreaderSyncService.checkAndPullProgress(chapter.id)
+            var syncConflictInfo: SyncConflictInfoType? = null
+            if (syncResult != null && NooirRemoteProgress.valid(before, syncResult.pageRead, syncResult.timestamp)) {
+                val refused = syncResult.shouldUpdate &&
+                    !NooirRemoteProgress.apply(before, syncResult.pageRead, syncResult.timestamp)
+                if (syncResult.isConflict || refused) {
+                    syncConflictInfo = SyncConflictInfoType(syncResult.device, syncResult.pageRead)
+                }
+            }
+            val latest = requireNotNull(NooirRemoteProgress.snapshot(chapter.id))
+            require(latest.mangaId == chapter.mangaId && latest.order == chapter.index && latest.count == chapter.pageCount)
+            chapter = chapter.copy(lastPageRead = latest.page, lastReadAt = latest.timestamp)
+
+"""+content[end:]
+    content=replace_exact(content,"                syncConflict = syncConflictInfo,\n", "                syncConflict = syncConflictInfo,\n                nooirSyncConfigured = KoreaderSyncService.nooirSyncConfigured(),\n")
+    path.write_text(content,encoding="utf-8",newline="\n")
+    sync="server/src/main/kotlin/suwayomi/tachidesk/manga/impl/sync/KoreaderSyncService.kt"
+    assert git(root,"hash-object",sync)==git(root,"rev-parse",PIN+":"+sync)
+    p=root/sync
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"    private fun setCredentials(", """    // No credential values leave the service. Used only for resume authority.
+    fun nooirSyncConfigured(): Boolean {
+        val (_, username, userkey) = getCredentials()
+        return username.isNotBlank() && userkey.isNotBlank()
+    }
+
+    private fun setCredentials(""")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    mutation="server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/KoreaderSyncMutation.kt"
+    assert git(root,"hash-object",mutation)==git(root,"rev-parse",PIN+":"+mutation)
+    p=root/mutation
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,
+        "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService",
+        "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService\nimport suwayomi.tachidesk.manga.impl.sync.NooirRemoteProgress")
+    begin=content.index("            val syncResult = KoreaderSyncService.checkAndPullProgress(input.chapterId)")
+    end=content.index("            val chapter =",begin)
+    content=content[:begin]+"""            val before = NooirRemoteProgress.snapshot(input.chapterId)
+            val syncResult = if (before != null) KoreaderSyncService.checkAndPullProgress(input.chapterId) else null
+            var syncConflictInfo: SyncConflictInfoType? = null
+            if (before != null && syncResult != null &&
+                NooirRemoteProgress.valid(before, syncResult.pageRead, syncResult.timestamp)) {
+                val refused = syncResult.shouldUpdate &&
+                    !NooirRemoteProgress.apply(before, syncResult.pageRead, syncResult.timestamp)
+                if (syncResult.isConflict || refused) {
+                    syncConflictInfo = SyncConflictInfoType(syncResult.device, syncResult.pageRead)
+                }
+            }
+
+"""+content[end:]
+    p.write_text(content,encoding="utf-8",newline="\n")
+    for relative,name in [
+        ("server/src/main/kotlin/suwayomi/tachidesk/manga/impl/sync/NooirRemoteProgress.kt","NooirRemoteProgress.kt"),
+        ("server/src/test/kotlin/suwayomi/tachidesk/manga/impl/sync/NooirRemoteProgressTest.kt","NooirRemoteProgressTest.kt")]:
+        target=root/relative
+        assert not target.exists()
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
     git(root,"diff","--check")
     print("PASS: independently pinned extension security, restore repair, note bridge and conditional progress reconstructed together")
 if __name__=="__main__":

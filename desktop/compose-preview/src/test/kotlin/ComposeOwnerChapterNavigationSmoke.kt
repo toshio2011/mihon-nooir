@@ -48,6 +48,8 @@ fun main(){
     check(continuousWheelDirection(1f,false,false,false,false)==0)
     check(continuousWheelDirection(1f,true,false,true,true)==0)
     check(continuousWheelDirection(Float.NaN,true,false,true,false)==0)
+    check(resumeManagedOnlinePage(1,4,5,true)==1)
+    check(resumeManagedOnlinePage(1,4,5,false)==4)
     check(chapterCompletionEligible(1,true,true,true))
     check(!chapterCompletionEligible(-1,true,true,true))
     check(!chapterCompletionEligible(1,false,true,true))
