@@ -728,7 +728,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
             }
             if(showControls && atomicProgress && manifest.managedRemoteSyncConfigured){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Checkbox(checked=progressPublisher.enabled,onCheckedChange=progressPublisher::setEnabled)
+                    Checkbox(checked=progressPublisher.enabled,onCheckedChange=progressPublisher::changeOptIn)
                     Text("Sync completed chapters automatically (send-only; this session)",style=MaterialTheme.typography.labelSmall)
                 }
                 if(progressPublisher.status.isNotBlank())Text(progressPublisher.status,style=MaterialTheme.typography.labelSmall)

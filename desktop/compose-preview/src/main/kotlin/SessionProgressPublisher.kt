@@ -23,7 +23,7 @@ internal class SessionProgressPublisher(private val scope:CoroutineScope){
         available=value
         if(!value){enabled=false;status=""}
     }
-    fun setEnabled(value:Boolean){
+    fun changeOptIn(value:Boolean){
         enabled=value && available
         status=if(enabled)"Automatically publish completed chapters in send-only mode." else ""
     }

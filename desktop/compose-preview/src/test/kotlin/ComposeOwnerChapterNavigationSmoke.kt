@@ -128,7 +128,7 @@ private fun verifySessionProgressPublisher()=kotlinx.coroutines.runBlocking {
     var calls=0
     check(!session.submit(chapter,4){_,_->error("must not send by default")})
     session.setAvailable(true)
-    session.setEnabled(true)
+    session.changeOptIn(true)
     check(!session.submit(chapter,3){_,_->error("not final page")})
     check(!session.submit(chapter.copy(managedRemoteSyncConfigured=false),4){_,_->error("not configured")})
     check(session.submit(chapter,4){_,_->calls++;entered.countDown();check(release.await(10,java.util.concurrent.TimeUnit.SECONDS));"PUBLISHED"})
