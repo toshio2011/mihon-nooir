@@ -13,6 +13,7 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Real pinned KCEF acceptance, synthetic loopback page only. This QA-only
@@ -22,9 +23,26 @@ import java.util.concurrent.atomic.AtomicReference
 fun main(args: Array<String>) {
     require(args.size == 1 && System.getenv("GITHUB_ACTIONS") == "true")
     val jar = File(args.single()).canonicalFile
-    check(SuwayomiProcessManager.sha256(jar) == SuwayomiProcessManager.OFFICIAL_JAR_SHA256)
+    val patched = System.getenv("NOOIR_PATCHED_SERVER_SHA")
+    val token=System.getenv("NOOIR_NATIVE_WEBVIEW_TOKEN")
+    val fixture=System.getenv("NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN")
+    val guarded=patched!=null
+    val digest=patched?:SuwayomiProcessManager.OFFICIAL_JAR_SHA256
+    check(digest.matches(Regex("[0-9a-f]{64}")) && SuwayomiProcessManager.sha256(jar)==digest)
+    check(!guarded || (token?.matches(Regex("[0-9a-f]{64}"))==true && fixture=="http://127.0.0.1:18080"))
     val root = Files.createTempDirectory("nooir-kcef-qa-")
-    val page = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val page = HttpServer.create(InetSocketAddress("127.0.0.1", if(guarded)18080 else 0), 0)
+    val denied=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+    val deniedHits=AtomicInteger()
+    val redirectHits=AtomicInteger()
+    val allowedProbe=CountDownLatch(1)
+    val probesFinished=CountDownLatch(1)
+    denied.createContext("/"){ex->
+        deniedHits.incrementAndGet()
+        ex.responseHeaders.add("Access-Control-Allow-Origin","*")
+        ex.sendResponseHeaders(200,-1);ex.close()
+    }
+    val deniedUrl="http://127.0.0.1:"+denied.address.port+"/blocked"
     val cookieReceived = CountDownLatch(1)
     val mouseReceived = CountDownLatch(1)
     val keyReceived = CountDownLatch(1)
@@ -40,6 +58,14 @@ fun main(args: Array<String>) {
             if ("nooir_qa=synthetic" in cookie) cookieReceived.countDown()
             if (path == "/mouse") mouseReceived.countDown()
             if (path == "/key") keyReceived.countDown()
+            if (path == "/allowed") allowedProbe.countDown()
+            if (path == "/probes-finished") probesFinished.countDown()
+            if (path == "/redirect"){
+                redirectHits.incrementAndGet()
+                exchange.responseHeaders.add("Location",deniedUrl)
+                exchange.sendResponseHeaders(302,-1)
+                return@createContext
+            }
             val body = if (path == "/") {
                 exchange.responseHeaders.add("Set-Cookie", "nooir_qa=synthetic; Path=/; SameSite=Lax")
                 """<!doctype html><html><head><title>Nooir KCEF fixture</title></head>
@@ -48,7 +74,9 @@ fun main(args: Array<String>) {
                 <input id="input" autofocus style="position:absolute;top:150px;left:20px"/>
                 <script>document.addEventListener('mousedown',()=>fetch('/mouse'));
                 document.addEventListener('keydown',()=>fetch('/key'));
-                fetch('/cookie');</script></body></html>"""
+                fetch('/cookie');
+                ${if(guarded)"""Promise.allSettled([fetch('/allowed'),fetch('$deniedUrl'),fetch('/redirect')]).then(()=>fetch('/probes-finished'));""" else ""}
+                </script></body></html>"""
             } else "ok"
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", if(path=="/") "text/html; charset=utf-8" else "text/plain")
@@ -57,7 +85,8 @@ fun main(args: Array<String>) {
         } finally { exchange.close() }
     }
     page.start()
-    val manager = SuwayomiProcessManager(root = root)
+    denied.start()
+    val manager = SuwayomiProcessManager(root = root,expectedJarSha256=digest)
     var socket: WebSocket? = null
     fun waitFor(latch: CountDownLatch, label:String, seconds:Long=45) {
         val deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(seconds)
@@ -69,9 +98,40 @@ fun main(args: Array<String>) {
     }
     try {
         val endpoint=manager.start(jar,startupTimeoutSeconds=150)
-        socket=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
-            .newWebSocketBuilder().connectTimeout(Duration.ofSeconds(30))
-            .buildAsync(SourceWebViewProtocol.endpoint(endpoint),object:WebSocket.Listener {
+        val http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
+        val uri=SourceWebViewProtocol.endpoint(endpoint)
+        fun builder(credential:String?,origin:String?=null):WebSocket.Builder =
+            http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(30)).apply{
+                if(credential!=null)header("X-Nooir-WebView-Token",credential)
+                if(origin!=null)header("Origin",origin)
+            }
+        fun refused(credential:String?,origin:String?=null){
+            val ended=CountDownLatch(1)
+            val rejected=AtomicInteger()
+            val messages=AtomicInteger()
+            val ws=builder(credential,origin).buildAsync(uri,object:WebSocket.Listener{
+                override fun onOpen(ws:WebSocket){ws.request(1)}
+                override fun onText(ws:WebSocket,data:CharSequence,last:Boolean):CompletionStage<*>?{
+                    messages.incrementAndGet();ws.request(1);return null
+                }
+                override fun onClose(ws:WebSocket,statusCode:Int,reason:String):CompletionStage<*>?{
+                    rejected.set(statusCode);ended.countDown();return null
+                }
+                override fun onError(ws:WebSocket,error:Throwable){ended.countDown()}
+            }).get(30,TimeUnit.SECONDS)
+            try{
+                check(ended.await(15,TimeUnit.SECONDS) && rejected.get()==1008 && messages.get()==0){
+                    "Untrusted/competing session was not refused cleanly"
+                }
+            }finally{ws.abort()}
+        }
+        if(guarded){
+            refused(null)
+            refused("0".repeat(64))
+            refused(token,"https://example.org")
+        }
+        socket=builder(if(guarded)token else null)
+            .buildAsync(uri,object:WebSocket.Listener {
                 val pending=StringBuilder()
                 override fun onOpen(ws:WebSocket){ws.request(1);ws.sendText(SourceWebViewProtocol.ping(),true)}
                 override fun onText(ws:WebSocket,data:CharSequence,last:Boolean):CompletionStage<*>? {
@@ -106,11 +166,19 @@ fun main(args: Array<String>) {
             }).get(180,TimeUnit.SECONDS)
         val ws=requireNotNull(socket)
         waitFor(pong,"protocol handshake",180)
+        if(guarded)refused(token)
         ws.sendText(JSONObject().put("type","loadUrl").put("url",pageUrl+"/")
             .put("width",800).put("height",600).toString(),true).get(15,TimeUnit.SECONDS)
         waitFor(loaded,"HTTP 200 page load",90)
         waitFor(frame,"rendered fixture pixels",90)
         waitFor(cookieReceived,"browser same-origin cookie")
+        if(guarded){
+            waitFor(allowedProbe,"allowed same-origin resource")
+            waitFor(probesFinished,"blocked direct and redirect probes settled")
+            check(redirectHits.get()==1){"Redirect fixture was not exercised"}
+            check(deniedHits.get()==0){"Off-origin resource reached the denied listener"}
+            println("PASS: real guarded KCEF owner retained; unauthenticated, wrong-token and browser-origin clients refused; off-origin resource and redirect blocked")
+        }
         ws.sendText(SourceWebViewProtocol.mouse("mousedown",35,165),true).get(15,TimeUnit.SECONDS)
         ws.sendText(SourceWebViewProtocol.mouse("mouseup",35,165),true).get(15,TimeUnit.SECONDS)
         waitFor(mouseReceived,"mouse event")
@@ -118,10 +186,19 @@ fun main(args: Array<String>) {
         ws.sendText(SourceWebViewProtocol.key("keyup","a"),true).get(15,TimeUnit.SECONDS)
         waitFor(keyReceived,"keyboard event")
         println("PASS: actual pinned KCEF handshake, synthetic page load, decoded rendered pixels, browser cookie, mouse and keyboard events")
+        if(guarded){
+            // The real owner must be disconnected after a forbidden resize.
+            ws.sendText("""{"type":"resize","width":100000,"height":100000}""",true).get(10,TimeUnit.SECONDS)
+            val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10)
+            while(error.get()==null && System.nanoTime()<deadline)Thread.sleep(50)
+            check(error.get()?.message=="Browser connection closed: 1008"){"Oversized resize did not close owner"}
+            println("PASS: real guarded KCEF rejected oversized viewport")
+        }
     } finally {
         socket?.abort()
         manager.close()
         page.stop(0)
+        denied.stop(0)
         val log=root.resolve("server-output.log")
         if(Files.isRegularFile(log)) {
             println("Backend diagnostic tail (synthetic fixture only):")

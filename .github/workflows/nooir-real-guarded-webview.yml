@@ -1,0 +1,63 @@
+name: Actual guarded native WebView acceptance
+on:
+  push:
+    branches: [fix/nooir-native-webview-guard-20261212]
+    paths:
+      - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
+      - '.github/workflows/nooir-real-guarded-webview.yml'
+permissions:
+  contents: read
+jobs:
+  actual-guarded-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Prepare native browser display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1
+      - name: Reconstruct and compile the guarded backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+          cd upstream
+          bash ../tools/backend-unified/regenerate_stubs.sh
+          chmod +x gradlew
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar 2>&1 | tee "$RUNNER_TEMP/nooir-webview-build.log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code (429|502|503)|HTTP (429|502|503)' "$RUNNER_TEMP/nooir-webview-build.log"; then exit 1; fi
+            sleep "$((attempt * 30))"
+          done
+      - name: Exercise the real rebuilt browser engine with two loopback listeners
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t jars < <(find upstream/server/build -maxdepth 1 -type f -name 'Suwayomi-Server-*.jar')
+          test "${#jars[@]}" = 1
+          jar="$RUNNER_TEMP/Suwayomi-Server-v2.4.2366.jar"
+          cp "${jars[0]}" "$jar"
+          export NOOIR_PATCHED_SERVER_SHA="$(sha256sum "$jar" | cut -d' ' -f1)"
+          export NOOIR_NATIVE_WEBVIEW_TOKEN="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
+          echo "::add-mask::$NOOIR_NATIVE_WEBVIEW_TOKEN"
+          export NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN=http://127.0.0.1:18080
+          xvfb-run -a -s '-screen 0 1280x960x24' gradle -p desktop/compose-preview qaRealSourceWebView "-PqaBackendJar=$jar" --no-daemon --stacktrace
