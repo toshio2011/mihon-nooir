@@ -341,6 +341,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var wheelTransitionAt by remember(card.id){mutableStateOf<Long?>(null)}
     val ownedBackend=LocalOwnedReadingBackend.current
     val atomicProgress=LocalManagedBackendQa.current
+    val progressPublisher=LocalSessionProgressPublisher.current
     var progressBlocked by remember(card.id,chapter.id){mutableStateOf(false)}
     var publishConfirm by remember(card.id,chapter.id){mutableStateOf(false)}
     var publishing by remember{mutableStateOf(false)}
@@ -438,6 +439,7 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                                 savedPage=oldManifest.pageCount-1
                                 chapterList=chapterList?.map{if(it.id==current.id)it.copy(read=true) else it}
                                 chapterMessage="Chapter marked read."
+                                progressPublisher.submit(oldManifest,oldManifest.pageCount-1,client::publishManagedProgress)
                             }else{
                                 progressBlocked=true
                                 chapterMessage="Read completion not confirmed. Continue reading or check chapter status."
@@ -725,7 +727,12 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
             if(showControls && atomicProgress && manifest.managedRemoteSyncConfigured){
-                TextButton(onClick={publishConfirm=true},enabled=!publishing && !saving && !progressBlocked &&
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=progressPublisher.enabled,onCheckedChange=progressPublisher::setEnabled)
+                    Text("Sync completed chapters automatically (send-only; this session)",style=MaterialTheme.typography.labelSmall)
+                }
+                if(progressPublisher.status.isNotBlank())Text(progressPublisher.status,style=MaterialTheme.typography.labelSmall)
+                TextButton(onClick={publishConfirm=true},enabled=!publishing && !progressPublisher.active && !saving && !progressBlocked &&
                     manifest.syncConflict==null && savedPage?.let{it in 0 until manifest.pageCount}==true){
                     Text(if(publishing)"Syncing confirmed position…" else "Sync saved progress")
                 }
@@ -2249,11 +2256,12 @@ fun main() = application {
     var closeBlocked by remember { mutableStateOf(false) }
     val lifecycle = rememberCoroutineScope()
     val sessionConversions = remember { SessionConversions(lifecycle) }
+    val progressPublisher=remember { SessionProgressPublisher(lifecycle) }
     var closing by remember { mutableStateOf(false) }
     val windowState=rememberWindowState(width=1040.dp,height=720.dp)
     val readerFullscreen=remember(windowState){ReaderFullscreen(windowState)}
     Window(onCloseRequest = {
-        if (operations.active || sessionConversions.active) {
+        if (operations.active || sessionConversions.active || progressPublisher.active) {
             closeBlocked = true
         } else if (!closing) {
             closing = true
@@ -2308,8 +2316,11 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        LaunchedEffect(backendState){if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()}
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
+        LaunchedEffect(backendState){
+            if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()
+            progressPublisher.setAvailable(backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned==true)
+        }
+        CompositionLocalProvider(LocalSessionProgressPublisher provides progressPublisher,LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
             LocalOwnedReadingBackend provides ((backendState as? BackendState.Ready)?.owned == true),
             LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {
