@@ -342,6 +342,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     val ownedBackend=LocalOwnedReadingBackend.current
     val atomicProgress=LocalManagedBackendQa.current
     var progressBlocked by remember(card.id,chapter.id){mutableStateOf(false)}
+    var publishConfirm by remember(card.id,chapter.id){mutableStateOf(false)}
+    var publishing by remember{mutableStateOf(false)}
     val progressGate=remember(card.id,chapter.id){Mutex()}
     val localPositions=remember{OnlineReadingPositionStore()}
     var localStatus by remember(card.id,chapter.id){mutableStateOf("")}
@@ -722,6 +724,39 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
+            if(showControls && atomicProgress && manifest.managedRemoteSyncConfigured){
+                TextButton(onClick={publishConfirm=true},enabled=!publishing && !saving && !progressBlocked &&
+                    manifest.syncConflict==null && savedPage?.let{it in 0 until manifest.pageCount}==true){
+                    Text(if(publishing)"Syncing confirmed position…" else "Sync saved progress")
+                }
+            }
+            if(publishConfirm)AlertDialog(onDismissRequest={publishConfirm=false},
+                title={Text("Publish saved reading progress?")},
+                text={Text("Send the confirmed reading position to the configured KOReader sync service. This is available only in send-only mode. Other devices may overwrite the remote position later.")},
+                confirmButton={Button(onClick={
+                    publishConfirm=false
+                    val expected=savedPage
+                    if(expected!=null && !publishing){
+                        publishing=true
+                        val targetChapter=manifest
+                        scope.launch{
+                            try{
+                                val result=request{client.publishManagedProgress(targetChapter,expected)}.getOrNull()
+                                if(chapter.id==targetChapter.chapterId)localStatus=when(result){
+                                    "PUBLISHED"->"Saved progress published."
+                                    "POLICY_BLOCKED"->"Sync requires send-only (keep local in both directions)."
+                                    "NOT_CONFIGURED"->"No sync account configured."
+                                    "HASH_UNAVAILABLE"->"Chapter sync hash unavailable. Download may be required."
+                                    "LOCAL_CHANGED"->"Saved position changed before sending. Review before syncing."
+                                    "LOCAL_CHANGED_AFTER_SEND"->"Remote accepted the earlier position; local position changed. Review before syncing again."
+                                    "BUSY"->"Another sync is in progress."
+                                    else->"Remote sync not confirmed. Check before retrying."
+                                }
+                            }finally{publishing=false}
+                        }
+                    }
+                }){Text("Publish")}},
+                dismissButton={TextButton(onClick={publishConfirm=false}){Text("Cancel")}})
             if(showControls && localStatus.isNotBlank())Text(localStatus,style=MaterialTheme.typography.labelSmall)
             if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },

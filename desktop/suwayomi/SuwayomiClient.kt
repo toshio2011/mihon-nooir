@@ -1227,6 +1227,18 @@ class SuwayomiClient(
         return applied
     }
 
+    /** Deliberate publish of the confirmed server position. No silent retries. */
+    fun publishManagedProgress(chapter:SuwayomiOnlineChapter,expected:Int):String {
+        require(chapter.managedRemoteSyncConfigured && chapter.syncConflict==null &&
+            chapter.chapterId>0 && chapter.mangaId>0 && chapter.sourceOrder>=0 &&
+            chapter.pageCount in 1..5000 && expected in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirPublishProgress { publishNooirProgress(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+" }) { status } }").obj("publishNooirProgress").str("status")
+        require(result in setOf("PUBLISHED","LOCAL_CHANGED","LOCAL_CHANGED_AFTER_SEND","BUSY","POLICY_BLOCKED","NOT_CONFIGURED","HASH_UNAVAILABLE","UNCONFIRMED"))
+        return result
+    }
+
     /** Explicit action; refuse known rewind. Concurrent remote writers are not atomic. */
     fun saveOnlinePosition(chapter: SuwayomiOnlineChapter, page: Int): Int {
         require(chapter.syncConflict == null) { "Resolve server reading conflict first" }

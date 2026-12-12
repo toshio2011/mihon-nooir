@@ -16,6 +16,13 @@ import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.test.ApplicationTest
 import suwayomi.tachidesk.test.clearTables
 import java.util.Date
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
+import suwayomi.tachidesk.graphql.types.KoreaderSyncConflictStrategy
+import suwayomi.tachidesk.server.serverConfig
 
 class NooirRemoteProgressTest : ApplicationTest() {
     @AfterEach fun tearDown() { clearTables(ChapterTable, MangaTable) }
@@ -59,5 +66,64 @@ class NooirRemoteProgressTest : ApplicationTest() {
             ChapterTable.update({ ChapterTable.id eq id }) { it[isSyncing] = true }
         }
         assertFalse(NooirRemoteProgress.apply(accepted, 4, 21L))
+    }
+
+    @Test fun explicitSendOnlyPublishReportsActualHttpOutcome() = runBlocking {
+        val errors = mutableListOf<Pair<Date, String>>()
+        val flags = BackupFlags(includeManga = true, includeCategories = false, includeChapters = true,
+            includeTracking = false, includeHistory = false, includeClientData = false, includeServerSettings = false)
+        BackupMangaHandler.restore(BackupManga(source = 42, url = "/nooir-publish", title = "Publish fixture",
+            chapters = listOf(BackupChapter(url = "/one", name = "One", sourceOrder = 1))),
+            emptyMap(), emptyMap(), errors, flags)
+        assertTrue(errors.isEmpty(), errors.joinToString())
+        val id = transaction {
+            val id = ChapterTable.selectAll().single()[ChapterTable.id].value
+            ChapterTable.update({ ChapterTable.id eq id }) {
+                it[pageCount] = 8; it[lastPageRead] = 3; it[lastReadAt] = 10L
+                it[koreaderHash] = "0123456789abcdef0123456789abcdef"
+            }
+            id
+        }
+        val requests = AtomicInteger()
+        val body = AtomicReference("")
+        val status = AtomicInteger(200)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/users/auth") { ex ->
+            ex.sendResponseHeaders(200, -1); ex.close()
+        }
+        server.createContext("/syncs/progress") { ex ->
+            requests.incrementAndGet()
+            body.set(ex.requestBody.readBytes().toString(Charsets.UTF_8))
+            ex.sendResponseHeaders(status.get(), -1); ex.close()
+        }
+        val originalForward = serverConfig.koreaderSyncStrategyForward.value
+        val originalBackward = serverConfig.koreaderSyncStrategyBackward.value
+        server.start()
+        try {
+            val local = requireNotNull(NooirRemoteProgress.snapshot(id))
+            serverConfig.koreaderSyncStrategyForward.value = KoreaderSyncConflictStrategy.PROMPT
+            serverConfig.koreaderSyncStrategyBackward.value = KoreaderSyncConflictStrategy.PROMPT
+            assertTrue(KoreaderSyncService.connect("http://127.0.0.1:${server.address.port}", "fixture", "synthetic").status.isLoggedIn)
+            assertEquals("POLICY_BLOCKED", KoreaderSyncService.publishNooirProgress(local))
+            assertEquals(0, requests.get())
+            serverConfig.koreaderSyncStrategyForward.value = KoreaderSyncConflictStrategy.KEEP_LOCAL
+            serverConfig.koreaderSyncStrategyBackward.value = KoreaderSyncConflictStrategy.KEEP_LOCAL
+            assertEquals("LOCAL_CHANGED", KoreaderSyncService.publishNooirProgress(local.copy(page = 2)))
+            assertEquals(0, requests.get())
+            assertEquals("PUBLISHED", KoreaderSyncService.publishNooirProgress(local))
+            assertEquals(1, requests.get())
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(body.get()) as kotlinx.serialization.json.JsonObject
+            assertEquals(kotlinx.serialization.json.JsonPrimitive("4"), payload["progress"])
+            assertEquals(kotlinx.serialization.json.JsonPrimitive(0.5), payload["percentage"])
+            status.set(503)
+            assertEquals("UNCONFIRMED", KoreaderSyncService.publishNooirProgress(local))
+            assertEquals(2, requests.get())
+            assertEquals(local, NooirRemoteProgress.snapshot(id))
+        } finally {
+            KoreaderSyncService.logout()
+            serverConfig.koreaderSyncStrategyForward.value = originalForward
+            serverConfig.koreaderSyncStrategyBackward.value = originalBackward
+            server.stop(0)
+        }
     }
 }

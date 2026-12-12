@@ -183,6 +183,64 @@ def main():
     }
 
     private fun setCredentials(""")
+    content=replace_exact(content,"    private fun setCredentials(", """    private val nooirPublishGate = kotlinx.coroutines.sync.Mutex()
+
+    private fun nooirSendOnly(): Boolean =
+        serverConfig.koreaderSyncStrategyForward.value == KoreaderSyncConflictStrategy.KEEP_LOCAL &&
+            serverConfig.koreaderSyncStrategyBackward.value == KoreaderSyncConflictStrategy.KEEP_LOCAL
+
+    // Explicit publish only. KOReader's remote API has no CAS/version field;
+    // permit this operation only in the deliberately configured SEND mode.
+    internal suspend fun publishNooirProgress(expected: NooirRemoteProgress.Snapshot): String {
+        if (!nooirPublishGate.tryLock()) return "BUSY"
+        try {
+            if (!nooirSendOnly()) return "POLICY_BLOCKED"
+            val credentials = getCredentials()
+            val (serverAddress, username, userkey) = credentials
+            if (username.isBlank() || userkey.isBlank()) return "NOT_CONFIGURED"
+            val uri = runCatching { java.net.URI(serverAddress) }.getOrNull() ?: return "POLICY_BLOCKED"
+            if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+                (uri.scheme != "https" && !(uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost", "::1", "[::1]")))) {
+                return "POLICY_BLOCKED"
+            }
+            if (!NooirRemoteProgress.valid(expected, expected.page, expected.timestamp) ||
+                NooirRemoteProgress.snapshot(expected.id) != expected) return "LOCAL_CHANGED"
+            val chapterHash = getOrGenerateChapterHash(expected.id) ?: return "HASH_UNAVAILABLE"
+            val deviceId = getOrGenerateDeviceId()
+            if (!nooirSendOnly() || getCredentials() != credentials ||
+                NooirRemoteProgress.snapshot(expected.id) != expected) return "LOCAL_CHANGED"
+            val payload = KoreaderProgressPayload(
+                document = chapterHash,
+                progress = (expected.page + 1).toString(),
+                percentage = (expected.page + 1).toFloat() / expected.count.toFloat(),
+                device = "Suwayomi-Server (${Platform.current.os.name})",
+                device_id = deviceId,
+            )
+            val request = buildRequest("${serverAddress.removeSuffix("/")}/syncs/progress") {
+                put(json.encodeToString(KoreaderProgressPayload.serializer(), payload)
+                    .toRequestBody("application/json".toMediaType()))
+                addHeader("x-auth-user", username)
+                addHeader("x-auth-key", userkey)
+            }
+            // Do not follow redirects with credentials or blindly retry an
+            // ambiguous PUT. A successful remote reply does not mean that
+            // other devices cannot subsequently publish a different position.
+            val client = network.client.newBuilder().followRedirects(false).followSslRedirects(false)
+                .retryOnConnectionFailure(false).callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+            val ok = client.newCall(request).await().use { it.isSuccessful }
+            if (!ok) return "UNCONFIRMED"
+            return if (NooirRemoteProgress.snapshot(expected.id) == expected &&
+                getCredentials() == credentials) "PUBLISHED" else "LOCAL_CHANGED_AFTER_SEND"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return "UNCONFIRMED"
+        } finally {
+            nooirPublishGate.unlock()
+        }
+    }
+
+    private fun setCredentials(""")
     p.write_text(content,encoding="utf-8",newline="\n")
     mutation="server/src/main/kotlin/suwayomi/tachidesk/graphql/mutations/KoreaderSyncMutation.kt"
     assert git(root,"hash-object",mutation)==git(root,"rev-parse",PIN+":"+mutation)
@@ -191,6 +249,28 @@ def main():
     content=replace_exact(content,
         "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService",
         "import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService\nimport suwayomi.tachidesk.manga.impl.sync.NooirRemoteProgress")
+    content=replace_exact(content,"    data class PushKoSyncProgressInput(", """    data class PublishNooirProgressInput(
+        val chapterId: Int,
+        val mangaId: Int,
+        val sourceOrder: Int,
+        val pageCount: Int,
+        val expectedPage: Int,
+    )
+
+    data class PublishNooirProgressPayload(val status: String)
+
+    @RequireAuth
+    fun publishNooirProgress(input: PublishNooirProgressInput): CompletableFuture<PublishNooirProgressPayload> =
+        future {
+            val expected = NooirRemoteProgress.snapshot(input.chapterId)
+            val status = if (expected == null || expected.mangaId != input.mangaId ||
+                expected.order != input.sourceOrder || expected.count != input.pageCount ||
+                expected.page != input.expectedPage) "LOCAL_CHANGED"
+            else KoreaderSyncService.publishNooirProgress(expected)
+            PublishNooirProgressPayload(status)
+        }
+
+    data class PushKoSyncProgressInput(""")
     begin=content.index("            val syncResult = KoreaderSyncService.checkAndPullProgress(input.chapterId)")
     end=content.index("            val chapter =",begin)
     content=content[:begin]+"""            val before = NooirRemoteProgress.snapshot(input.chapterId)
