@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
+          ref: '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -44,9 +44,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
-          gh api repos/toshio2011/mihon-nooir/actions/runs/48755762293 > combined-run.json
-          python -c 'import json; x=json.load(open("combined-run.json")); assert x["head_sha"]=="fbd036a2d27cf5c8688152231fbc3cf75e9802f9" and x["conclusion"]=="success", "Combined source and launcher acceptance is not green"'
+          test "$(git rev-parse HEAD)" = '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
+          gh api repos/toshio2011/mihon-nooir/actions/runs/48920430628 > combined-run.json
+          python -c 'import json; x=json.load(open("combined-run.json")); assert x["head_sha"]=="7a5683e09112ea7d5d0aca7d8eb0843022493cc1" and x["conclusion"]=="success", "Combined source and launcher acceptance is not green"'
           rm combined-run.json
       - name: Fetch exact prior class-name inventory (metadata only)
         shell: bash
@@ -69,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest'
           if ($LASTEXITCODE -ne 0) { throw 'Generated backend regression failed' }
           $jars = @(Get-ChildItem server/build -Filter 'Suwayomi-Server-*.jar' -File)
           if ($jars.Count -ne 1) { throw 'Expected one server' }
@@ -233,7 +233,7 @@ jobs:
           }
           $env:NOOIR_PATCHED_SERVER_JAR = $jar
           $env:NOOIR_PATCHED_SERVER_SHA = $expected
-          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = 'fbd036a2d27cf5c8688152231fbc3cf75e9802f9'
+          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
           $log = Join-Path $env:RUNNER_TEMP 'nooir-same-package-signed-fixture.log'
           try {
             python audit-recipe/tools/distribution-audit/run_generated_signed_windows.py 2>&1 | Tee-Object -FilePath $log
@@ -244,6 +244,7 @@ jobs:
               'PASS: actual reviewed signed v1-to-v2 update and stale replay refusal; source, library, notes and downloads preserved',
               'PASS: patched backend restart retains provenance, source, library, note, download and chapter flags',
               'PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags',
+              'PASS: atomic chapter completion rejects stale and duplicate writes, preserves bookmark and download',
               'PASS: real active backend download overlaps app-owned XTC conversion and independent reader; verified completion without queue screen'
             )
             foreach ($line in $required) {

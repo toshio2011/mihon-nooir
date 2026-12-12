@@ -9,7 +9,7 @@ root = pathlib.Path.cwd()
 runner = root / "tools/backend-execution-runtime/run_patched_fixture.py"
 assert sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
 expected = os.environ.get("NOOIR_EXPECTED_APPLICATION_COMMIT", "062040ea1de7c885caf7399057d4baa362c43b18")
-assert expected in {"062040ea1de7c885caf7399057d4baa362c43b18", "fbd036a2d27cf5c8688152231fbc3cf75e9802f9"}
+assert expected in {"062040ea1de7c885caf7399057d4baa362c43b18", "fbd036a2d27cf5c8688152231fbc3cf75e9802f9", "7a5683e09112ea7d5d0aca7d8eb0843022493cc1"}
 assert subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip() == expected
 original = runner.read_bytes()
 source = original.decode("utf-8").replace("\r\n", "\n")
