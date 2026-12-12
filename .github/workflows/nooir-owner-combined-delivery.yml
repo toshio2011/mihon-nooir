@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
+          ref: '6284639cf45395006c2b0250ce922aad8ceb95d3'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -44,10 +44,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
-          gh api repos/toshio2011/mihon-nooir/actions/runs/48920430628 > combined-run.json
-          python -c 'import json; x=json.load(open("combined-run.json")); assert x["head_sha"]=="7a5683e09112ea7d5d0aca7d8eb0843022493cc1" and x["conclusion"]=="success", "Combined source and launcher acceptance is not green"'
-          rm combined-run.json
+          test "$(git rev-parse HEAD)" = '6284639cf45395006c2b0250ce922aad8ceb95d3'
+          # Exact accepted application tree differs from delivery head only in
+          # the two enumerated CI workflow files; verify this with GitHub's
+          # authenticated compare endpoint, not a branch name or stale badge.
+          gh api repos/toshio2011/mihon-nooir/compare/6a229260a911810953ec870b7746bc6a75fc36ef...6284639cf45395006c2b0250ce922aad8ceb95d3 > accepted-diff.json
+          python -c 'import json; x=json.load(open("accepted-diff.json")); assert x["status"]=="ahead" and x["ahead_by"]==1 and {f["filename"] for f in x["files"]}=={".github/workflows/desktop-compose-experiment.yml",".github/workflows/desktop-preview.yml"}'
+          for run in 48975673200 48975673310 48975814532 48975814505 48975814514; do
+            gh api "repos/toshio2011/mihon-nooir/actions/runs/$run" > accepted-run.json
+            python -c 'import json,sys; x=json.load(open("accepted-run.json")); assert x["head_sha"]==sys.argv[1] and x["conclusion"]=="success"' "$(if [[ "$run" == 48975673200 || "$run" == 48975673310 ]]; then echo 6a229260a911810953ec870b7746bc6a75fc36ef; else echo 6284639cf45395006c2b0250ce922aad8ceb95d3; fi)"
+          done
+          rm accepted-diff.json accepted-run.json
       - name: Fetch exact prior class-name inventory (metadata only)
         shell: bash
         env:
@@ -233,7 +240,7 @@ jobs:
           }
           $env:NOOIR_PATCHED_SERVER_JAR = $jar
           $env:NOOIR_PATCHED_SERVER_SHA = $expected
-          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = '7a5683e09112ea7d5d0aca7d8eb0843022493cc1'
+          $env:NOOIR_EXPECTED_APPLICATION_COMMIT = '6284639cf45395006c2b0250ce922aad8ceb95d3'
           $log = Join-Path $env:RUNNER_TEMP 'nooir-same-package-signed-fixture.log'
           try {
             python audit-recipe/tools/distribution-audit/run_generated_signed_windows.py 2>&1 | Tee-Object -FilePath $log
@@ -242,6 +249,7 @@ jobs:
               'PASS: actual signed installation records exact APK, signer and installed JAR identity',
               'PASS: actual post-conversion update rejection preserves old JAR, provenance, source and library',
               'PASS: actual reviewed signed v1-to-v2 update and stale replay refusal; source, library, notes and downloads preserved',
+              'PASS: owned backend exited normally through private stdin pipe',
               'PASS: patched backend restart retains provenance, source, library, note, download and chapter flags',
               'PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags',
               'PASS: atomic chapter completion rejects stale and duplicate writes, preserves bookmark and download',
