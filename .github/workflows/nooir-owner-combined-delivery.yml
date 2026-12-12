@@ -325,4 +325,5 @@ jobs:
           name: nooir-owner-combined-staging-review-NOT-INSTALLABLE
           path: unified-distribution-evidence/
           if-no-files-found: error
+          # Preserve review evidence only; no executable upload.
           retention-days: 30

@@ -31,6 +31,17 @@ replace("""    py = replace_once(py, 'run("cmd.exe", "/d", "/c", "gradle",', 'ru
 replace('run(java_home / "bin/javac", "--release", "8"', 'run(java_home / "bin/javac.exe", "--release", "8"')
 replace('run(java_home / "bin/jar", "cf", changed_jar', 'run(java_home / "bin/jar.exe", "cf", changed_jar')
 replace('run(tools / "aapt2", "link", "-o", changed_unsigned', 'run(tools / "aapt2.exe", "link", "-o", changed_unsigned')
+# The pinned fixture checks this exact marker in its owned backend log.
+# Echo it only after that assertion has succeeded, so the packaging log
+# can independently require the evidence. No assertion is removed.
+if expected == "6284639cf45395006c2b0250ce922aad8ceb95d3":
+    replace('''        check(java.nio.file.Files.readString(root.resolve("server-output.log"))
+            .contains("PASS: owned backend exited normally through private stdin pipe"))
+        val releaseDeadline=''',
+        '''        check(java.nio.file.Files.readString(root.resolve("server-output.log"))
+            .contains("PASS: owned backend exited normally through private stdin pipe"))
+        println("PASS: owned backend exited normally through private stdin pipe")
+        val releaseDeadline=''')
 compile(source, str(runner), "exec")
 try:
     runner.write_text(source, encoding="utf-8", newline="\n")
