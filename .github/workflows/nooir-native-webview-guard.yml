@@ -1,0 +1,54 @@
+name: Nooir native WebView guard source QA
+on:
+  push:
+    branches: [fix/nooir-native-webview-guard-20261212]
+    paths: ['tools/backend-unified/**', '.github/workflows/nooir-native-webview-guard.yml']
+permissions:
+  contents: read
+jobs:
+  native-policy:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Apply exact upstream patch
+        shell: bash
+        run: |
+          python tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+      - name: Prepare stub generator
+        shell: pwsh
+        run: |
+          if (!(Get-Command zip -ErrorAction SilentlyContinue)) {
+            choco install zip --version=3.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'zip preparation failed' }
+          }
+      - name: Regenerate pinned test compatibility stubs
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          bash ../tools/backend-unified/regenerate_stubs.sh
+      - name: Compile server and run narrow policy regression
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:test --tests '*NooirNativeWebViewPolicyTest'
+          if ($LASTEXITCODE -ne 0) { throw 'Native policy compile/test failed' }
