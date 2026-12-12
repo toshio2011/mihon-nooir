@@ -91,7 +91,10 @@ def main():
     kt = KT.read_text(encoding="utf-8")
     kt = replace_once(kt, '    val manager = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root)',
         '''    val expectedDigest = requireNotNull(System.getenv("NOOIR_PATCHED_SERVER_SHA"))
-    fun newManager() = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root, expectedJarSha256 = expectedDigest)
+    // Exercise the same owned shutdown mechanism as the packaged launcher,
+    // rather than Process.destroy() (abrupt termination on Windows).
+    fun newManager() = dev.nooir.desktop.suwayomi.SuwayomiProcessManager(root = root,
+        expectedJarSha256 = expectedDigest, gracefulOwnedShutdown = true)
     var manager = newManager()''')
     kt = replace_once(kt, '        val registered = transport.installCatalogExtension(item,store)',
         '''        val served = java.nio.file.Path.of(requireNotNull(System.getenv("NOOIR_FIXTURE_SIGNED")))
@@ -251,6 +254,8 @@ def main():
     kt = replace_once(kt, '        } finally { java.nio.file.Files.writeString(index,originalIndex) }',
         '''        } finally { java.nio.file.Files.writeString(index,originalIndex) }
         manager.close()
+        check(java.nio.file.Files.readString(root.resolve("server-output.log"))
+            .contains("PASS: owned backend exited normally through private stdin pipe"))
         val releaseDeadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20)
         while(dev.nooir.desktop.suwayomi.SuwayomiProcessManager.portOccupied(4567) &&
             System.nanoTime()<releaseDeadline) Thread.sleep(250)
@@ -260,7 +265,11 @@ def main():
         checkProvenance(2,requireNotNull(System.getenv("NOOIR_FIXTURE_APK2_SHA")))
         val restartedApi=SuwayomiClient(restarted)
         val restartedTransport=DesktopBackupTransport(restarted)
-        check(restartedTransport.exactCatalogExtension(pkg)?.versionCode == 2L)
+        val restartedExtension=restartedTransport.exactCatalogExtension(pkg)
+        check(restartedExtension?.versionCode == 2L && restartedExtension.installed) {
+            "Persisted extension identity mismatch after graceful restart: version=" +
+                restartedExtension?.versionCode + ", installed=" + restartedExtension?.installed
+        }
         check(restartedApi.sources(0,100).sources.any { it.id == sourceId })
         check(restartedApi.mangaInLibrary(destination.id) && restartedApi.mangaNote(card.id)==fixtureNote)
         check(restartedApi.manga(card.id).chapters.single().let { it.downloaded && it.read==true && it.bookmarked==true })
@@ -281,7 +290,14 @@ def main():
         check(restartedApi.advanceManagedPosition(atomicChapter,0,1)==(false to 1))
         check(restartedApi.openOnlineChapter(card.id,chapter.id).lastPageRead==1)
         check(restartedApi.manga(card.id).chapters.single().let{it.read==true && it.bookmarked==true && it.downloaded})
-        println("PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags")''')
+        println("PASS: atomic managed progress compare-and-set rejects stale writer and preserves flags")
+        restartedApi.updateChapterFlags(card.id,listOf(chapter.id),read=false)
+        check(!restartedApi.finishManagedChapter(atomicChapter,0))
+        check(restartedApi.manga(card.id).chapters.single().let{it.read==false && it.bookmarked==true && it.downloaded})
+        check(restartedApi.finishManagedChapter(atomicChapter,1))
+        check(!restartedApi.finishManagedChapter(atomicChapter,1))
+        check(restartedApi.manga(card.id).chapters.single().let{it.read==true && it.bookmarked==true && it.downloaded && it.lastPageRead==1})
+        println("PASS: atomic chapter completion rejects stale and duplicate writes, preserves bookmark and download")''')
     compile(py, str(PY), "exec")
     if check_only:
         print("PASS: exact fixture pins, adaptation anchors and generated Python syntax; no backend build or source mutation")

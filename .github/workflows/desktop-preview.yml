@@ -64,7 +64,17 @@ jobs:
           set -euo pipefail
           # Combined QA is intentionally based on the reviewed Android+Windows candidate.
           # Retain the independent historical public-release source check.
-          if [[ "${GITHUB_HEAD_REF:-}" == "fix/nooir-windows-owner-acceptance-20261211" ]]; then
+          if [[ "${GITHUB_HEAD_REF:-}" == "fix/nooir-auto-publish-20261212" ]]; then
+            candidate=fbd036a2d27cf5c8688152231fbc3cf75e9802f9
+            git merge-base --is-ancestor "$candidate" HEAD
+            test "$(cat config/version.txt)" = '1.0.22'
+            test "$(cat desktop/windows-version.txt)" = '1.0.22'
+            git diff --exit-code "$candidate" HEAD -- overlay config .github/workflows/build-apk.yml .github/workflows/release-apk.yml
+            changed=$(git diff --name-only "$candidate" HEAD)
+            unexpected=$(printf '%s\n' "$changed" | grep -v -E '^(\.github/workflows/desktop-compose-experiment\.yml|\.github/workflows/desktop-preview\.yml|\.github/workflows/nooir-owner-desktop-feedback\.yml|\.github/workflows/nooir-unified-acceptance\.yml|desktop/compose-preview/build\.gradle\.kts|desktop/compose-preview/src/main/kotlin/Main\.kt|desktop/compose-preview/src/main/kotlin/OnlineChapterNavigation\.kt|desktop/compose-preview/src/main/kotlin/SessionProgressPublisher\.kt|desktop/compose-preview/src/test/kotlin/ComposeOwnerChapterNavigationSmoke\.kt|desktop/suwayomi/SuwayomiClient\.kt|tools/backend-execution-runtime/run_patched_fixture\.py|tools/backend-unified/NooirRemoteProgress\.kt|tools/backend-unified/NooirRemoteProgressTest\.kt|tools/backend-unified/apply_unified\.py|$)' || true)
+            test -z "$unexpected" || { printf 'STOP: unexpected consolidated follow-on changes:\n%s\n' "$unexpected" >&2; exit 1; }
+            echo 'PASS: exact owner baseline plus enumerated desktop/backend sync changes; Android unchanged'
+          elif [[ "${GITHUB_HEAD_REF:-}" == "fix/nooir-windows-owner-acceptance-20261211" ]]; then
             candidate=062040ea1de7c885caf7399057d4baa362c43b18
             git merge-base --is-ancestor "$candidate" HEAD
             test "$(cat config/version.txt)" = '1.0.22'

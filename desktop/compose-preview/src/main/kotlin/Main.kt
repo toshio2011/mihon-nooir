@@ -53,6 +53,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -338,7 +341,11 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     var wheelTransitionAt by remember(card.id){mutableStateOf<Long?>(null)}
     val ownedBackend=LocalOwnedReadingBackend.current
     val atomicProgress=LocalManagedBackendQa.current
+    val progressPublisher=LocalSessionProgressPublisher.current
     var progressBlocked by remember(card.id,chapter.id){mutableStateOf(false)}
+    var publishConfirm by remember(card.id,chapter.id){mutableStateOf(false)}
+    var publishing by remember{mutableStateOf(false)}
+    val progressGate=remember(card.id,chapter.id){Mutex()}
     val localPositions=remember{OnlineReadingPositionStore()}
     var localStatus by remember(card.id,chapter.id){mutableStateOf("")}
     var manifestResult by remember(card.id, chapter.id) { mutableStateOf<Result<SuwayomiOnlineChapter>?>(null) }
@@ -381,13 +388,19 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         manifestResult = null
         val prepared=preparedChapter?.takeIf{it.chapterId==chapter.id && it.mangaId==card.id}
         preparedChapter=null
-        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id) }
+        val result = if(prepared!=null) Result.success(prepared) else request { client.openOnlineChapter(card.id, chapter.id,atomicProgress) }
         result.getOrNull()?.let {
-            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0)
+            val local=if(ownedBackend && it.syncConflict==null && chapterEntry==0 && !it.managedRemoteSyncConfigured)
                 request{localPositions.load("managed-loopback",it,card.title,chapter.name)}.getOrElse{
                     localStatus="Local resume unavailable; server position retained.";null
                 } else null
-            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeOnlinePage(it.lastPageRead,local,it.pageCount)}
+            // Configured remote sync makes server position authoritative on
+            // normal reopen, including intentional remote rewind. Never let
+            // an old monotonic desktop checkpoint undo it.
+            val start=when(chapterEntry){-1->it.pageCount-1;1->0;else->resumeManagedOnlinePage(it.lastPageRead,local,it.pageCount,it.managedRemoteSyncConfigured)}
+            if(ownedBackend && it.managedRemoteSyncConfigured && it.syncConflict==null && chapterEntry==0){
+                request{localPositions.save("managed-loopback",it,card.title,chapter.name,start)}
+            }
             page=readerSpreadStart(start,doublePage&&!continuous)
             savedPage=it.lastPageRead
             chapterEntry=0
@@ -409,21 +422,40 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         if(continuous)scope.launch{scrollState.scrollToItem(target)}
         else page=target
     }
-    fun moveChapter(direction:Int){
+    fun moveChapter(direction:Int,finish:Boolean=false){
         if(chapterSwitching || saving || saveOpen || operations.active)return
         chapterSwitching=true;chapterMessage=""
         val current=chapter
         scope.launch {
             try {
+                // Preserve navigation even when the read-status update cannot be confirmed.
+                if(finish && direction==1 && atomicProgress && ownedBackend && manifest?.syncConflict==null){
+                    val oldManifest=manifest
+                    if(oldManifest!=null)progressGate.withLock{
+                        val expected=savedPage
+                        if(!progressBlocked && expected!=null && expected in 0 until oldManifest.pageCount && current.read!=true){
+                            val done=request{client.finishManagedChapter(oldManifest,expected)}.getOrNull()==true
+                            if(done){
+                                savedPage=oldManifest.pageCount-1
+                                chapterList=chapterList?.map{if(it.id==current.id)it.copy(read=true) else it}
+                                chapterMessage="Chapter marked read."
+                                progressPublisher.submit(oldManifest,oldManifest.pageCount-1,client::publishManagedProgress)
+                            }else{
+                                progressBlocked=true
+                                chapterMessage="Read completion not confirmed. Continue reading or check chapter status."
+                            }
+                        }
+                    }
+                }
                 val selection=resolveAdjacentOnlineChapter(chapterList,current.id,direction){
                     request{client.manga(card.id).chapters}.getOrThrow()
                 }
                 chapterList=selection.first
                 val next=selection.second
-                if(next==null)chapterMessage=if(direction>0)"No next chapter in the current list." else "No previous chapter."
+                if(next==null)chapterMessage=listOf(chapterMessage,if(direction>0)"No next chapter in the current list." else "No previous chapter.").filter{it.isNotBlank()}.joinToString(" ")
                 else {
                     // Keep the old page on screen if the adjacent source fails.
-                    val ready=request{client.openOnlineChapter(card.id,next.id)}.getOrThrow()
+                    val ready=request{client.openOnlineChapter(card.id,next.id,atomicProgress)}.getOrThrow()
                     require(ready.chapterId==next.id && ready.mangaId==card.id)
                     // Prepare the first/last spread while the current page is still visible.
                     // Do not speculatively call fetchChapterPages on an unopened chapter.
@@ -462,11 +494,23 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
     fun turn(direction:Int){
         val m=manifest?:return
         if(!canNavigate)return
-        val atEnd=lastPage+1>=m.pageCount || (continuous && !scrollState.canScrollForward &&
-            scrollState.layoutInfo.visibleItemsInfo.lastOrNull()?.index==m.pageCount-1)
-        if(direction>0 && atEnd)moveChapter(1)
+        if(continuous){
+            val layout=scrollState.layoutInfo
+            if(layout.totalItemsCount!=m.pageCount || layout.visibleItemsInfo.isEmpty())return
+            val edge=if(direction>0)!scrollState.canScrollForward else !scrollState.canScrollBackward
+            if(edge){
+                val finish=chapterCompletionEligible(direction,true,true,decodedPages[m.pageCount-1]==true)
+                moveChapter(direction,finish)
+            }else scope.launch{
+                val viewport=(layout.viewportEndOffset-layout.viewportStartOffset).coerceAtLeast(1)
+                scrollState.scrollBy(direction*viewport*0.9f)
+            }
+            return
+        }
+        val atEnd=lastPage+1>=m.pageCount
+        if(direction>0 && atEnd)moveChapter(1,chapterCompletionEligible(direction,atEnd,true,pageDecoded))
         else if(direction<0 && page==0)moveChapter(-1)
-        else goTo(readerStep(page,m.pageCount,doublePage&&!continuous,direction))
+        else goTo(readerStep(page,m.pageCount,doublePage,direction))
     }
     val canSave=(if(continuous)decodedPages[page]==true else pageDecoded)
     val localPage=if(continuous)page else lastPage
@@ -479,16 +523,18 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
             // Only the isolated, verified backend advertises the atomic mutation.
             // A stale result or uncertain reply stops automatic server writes
             // for this chapter; local resume remains available.
-            val expected=savedPage
-            if(atomicProgress && !progressBlocked && expected!=null && localPage>expected){
-                val reply=request{client.advanceManagedPosition(current,expected,localPage)}
-                val confirmed=reply.getOrNull()
-                if(confirmed?.first==true){
-                    savedPage=confirmed.second
-                    localStatus="Position saved to managed reading service."
-                }else{
-                    progressBlocked=true
-                    localStatus="Server progress changed or was not confirmed; local resume retained."
+            if(atomicProgress)progressGate.withLock{
+                val expected=savedPage
+                if(!progressBlocked && expected!=null && localPage>expected){
+                    val reply=request{client.advanceManagedPosition(current,expected,localPage)}
+                    val confirmed=reply.getOrNull()
+                    if(confirmed?.first==true){
+                        savedPage=confirmed.second
+                        localStatus="Position saved to managed reading service."
+                    }else{
+                        progressBlocked=true
+                        localStatus="Server progress changed or was not confirmed; local resume retained."
+                    }
                 }
             }
         }
@@ -501,7 +547,8 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
         val now=System.nanoTime()
         if(direction!=0 && (wheelTransitionAt==null || now-wheelTransitionAt!!>=750_000_000L)){
             wheelTransitionAt=now
-            moveChapter(direction)
+            val finish=current!=null && chapterCompletionEligible(direction,!scrollState.canScrollForward,true,decodedPages[current.pageCount-1]==true)
+            moveChapter(direction,finish)
             true
         }else false
     })
@@ -679,17 +726,61 @@ private fun Reader(client: SuwayomiClient, card: SuwayomiMangaCard, initialChapt
                     enabled = !saving && canSave &&
                     manifest.syncConflict == null && page > (savedPage ?: Int.MAX_VALUE)) { Text("Save position") }
             }
+            if(showControls && atomicProgress && manifest.managedRemoteSyncConfigured){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=progressPublisher.enabled,onCheckedChange=progressPublisher::changeOptIn)
+                    Text("Sync completed chapters automatically (send-only; this session)",style=MaterialTheme.typography.labelSmall)
+                }
+                if(progressPublisher.status.isNotBlank())Text(progressPublisher.status,style=MaterialTheme.typography.labelSmall)
+                TextButton(onClick={publishConfirm=true},enabled=!publishing && !progressPublisher.active && !saving && !progressBlocked &&
+                    manifest.syncConflict==null && savedPage?.let{it in 0 until manifest.pageCount}==true){
+                    Text(if(publishing)"Syncing confirmed position…" else "Sync saved progress")
+                }
+            }
+            if(publishConfirm)AlertDialog(onDismissRequest={publishConfirm=false},
+                title={Text("Publish saved reading progress?")},
+                text={Text("Send the confirmed reading position to the configured KOReader sync service. This is available only in send-only mode. Other devices may overwrite the remote position later.")},
+                confirmButton={Button(onClick={
+                    publishConfirm=false
+                    val expected=savedPage
+                    if(expected!=null && !publishing){
+                        publishing=true
+                        val targetChapter=manifest
+                        scope.launch{
+                            try{
+                                val result=request{client.publishManagedProgress(targetChapter,expected)}.getOrNull()
+                                if(chapter.id==targetChapter.chapterId)localStatus=when(result){
+                                    "PUBLISHED"->"Saved progress published."
+                                    "POLICY_BLOCKED"->"Sync requires send-only (keep local in both directions)."
+                                    "NOT_CONFIGURED"->"No sync account configured."
+                                    "HASH_UNAVAILABLE"->"Chapter sync hash unavailable. Download may be required."
+                                    "LOCAL_CHANGED"->"Saved position changed before sending. Review before syncing."
+                                    "LOCAL_CHANGED_AFTER_SEND"->"Remote accepted the earlier position; local position changed. Review before syncing again."
+                                    "BUSY"->"Another sync is in progress."
+                                    else->"Remote sync not confirmed. Check before retrying."
+                                }
+                            }finally{publishing=false}
+                        }
+                    }
+                }){Text("Publish")}},
+                dismissButton={TextButton(onClick={publishConfirm=false}){Text("Cancel")}})
             if(showControls && localStatus.isNotBlank())Text(localStatus,style=MaterialTheme.typography.labelSmall)
             if(showControls || saveStatus.isNotBlank()) Text(saveStatus.ifBlank { "←/→ · PgUp/PgDn · Space · Home/End · Ctrl+S save · F11 fullscreen · H controls · Esc back" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (saveOpen) AlertDialog(onDismissRequest = { saveOpen = false },
                 title = { Text("Save reading position?") },
-                text = { Text("Save page " + (saveTarget + 1) + " to your local reading service? A known later position will not be overwritten. Concurrent writers may still race.") },
+                text = { Text("Save page " + (saveTarget + 1) + " to your local reading service? " + if(atomicProgress)"The verified service refuses stale writes." else "A known later position will not be overwritten. Concurrent writers may still race.") },
                 confirmButton = { Button(onClick = {
                     val target = saveTarget
                     saveOpen = false; saving = true; saveStatus = "Checking position…"
                     scope.launchProtected(operations) {
                         try {
-                            val saved = withContext(Dispatchers.IO) { client.saveOnlinePosition(manifest, target) }
+                            val saved = if(atomicProgress)progressGate.withLock{
+                                val expected=requireNotNull(savedPage)
+                                require(!progressBlocked && target>expected)
+                                val reply=withContext(Dispatchers.IO){client.advanceManagedPosition(manifest,expected,target)}
+                                require(reply.first){"Server progress changed"}
+                                reply.second
+                            } else withContext(Dispatchers.IO) { client.saveOnlinePosition(manifest, target) }
                             savedPage = saved
                             saveStatus = "Saved page " + (saved + 1)
                             if (System.getenv("NOOIR_COMPOSE_QA_CAPTURE") == "1") println("QA_POSITION_SAVED")
@@ -2165,11 +2256,12 @@ fun main() = application {
     var closeBlocked by remember { mutableStateOf(false) }
     val lifecycle = rememberCoroutineScope()
     val sessionConversions = remember { SessionConversions(lifecycle) }
+    val progressPublisher=remember { SessionProgressPublisher(lifecycle) }
     var closing by remember { mutableStateOf(false) }
     val windowState=rememberWindowState(width=1040.dp,height=720.dp)
     val readerFullscreen=remember(windowState){ReaderFullscreen(windowState)}
     Window(onCloseRequest = {
-        if (operations.active || sessionConversions.active) {
+        if (operations.active || sessionConversions.active || progressPublisher.active) {
             closeBlocked = true
         } else if (!closing) {
             closing = true
@@ -2224,8 +2316,11 @@ fun main() = application {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { BackendState.Unavailable("Local reading service could not start. Check the existing server and retry.") }
         }
-        LaunchedEffect(backendState){if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()}
-        CompositionLocalProvider(LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
+        LaunchedEffect(backendState){
+            if(backendState is BackendState.Ready)sessionDownloads.start() else sessionDownloads.stop()
+            progressPublisher.setAvailable(backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned==true)
+        }
+        CompositionLocalProvider(LocalSessionProgressPublisher provides progressPublisher,LocalOperations provides operations, LocalSessionConversions provides sessionConversions, LocalSessionDownloads provides sessionDownloads, LocalReaderFullscreen provides readerFullscreen,
             LocalOwnedReadingBackend provides ((backendState as? BackendState.Ready)?.owned == true),
             LocalManagedBackendQa provides (backend.isPatchedQa && (backendState as? BackendState.Ready)?.owned == true)) {
         MaterialTheme(colorScheme = nooirAppearance(appearance)) {

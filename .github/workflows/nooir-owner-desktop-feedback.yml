@@ -1,7 +1,7 @@
 name: Nooir Windows owner feedback validation
 on:
   push:
-    branches: [fix/nooir-windows-owner-acceptance-20261211]
+    branches: [fix/nooir-windows-owner-acceptance-20261211, fix/nooir-managed-chapter-completion-20261212, fix/nooir-auto-publish-20261212]
     paths: ['desktop/**', '.github/workflows/nooir-owner-desktop-feedback.yml']
   workflow_dispatch:
 permissions:

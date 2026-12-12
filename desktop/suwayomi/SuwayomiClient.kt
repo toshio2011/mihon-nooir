@@ -164,6 +164,7 @@ data class SuwayomiOnlineChapter internal constructor(
     val pageCount: Int,
     val lastPageRead: Int,
     val syncConflict: SuwayomiReadingConflict?,
+    val managedRemoteSyncConfigured: Boolean = false,
 )
 
 data class SuwayomiReadingConflict(val deviceName: String, val remotePage: Int)
@@ -1151,7 +1152,7 @@ class SuwayomiClient(
      * gets page locations, may consult enabled server-side reading sync.
      * No enqueue/download-CBZ mutation or client-side read/progress mutation.
      */
-    fun openOnlineChapter(mangaId: Int, chapterId: Int): SuwayomiOnlineChapter {
+    fun openOnlineChapter(mangaId: Int, chapterId: Int, managedProgress:Boolean=false): SuwayomiOnlineChapter {
         require(mangaId > 0 && chapterId > 0) { "Invalid chapter identity" }
         val query = """
             mutation NooirChapterPages {
@@ -1159,6 +1160,7 @@ class SuwayomiClient(
                 pages
                 chapter { id mangaId sourceOrder pageCount lastPageRead }
                 syncConflict { deviceName remotePage }
+                ${if(managedProgress)"nooirSyncConfigured" else ""}
               }
             }
         """.trimIndent()
@@ -1183,7 +1185,9 @@ class SuwayomiClient(
                 require(page in 0..count) { "Unexpected conflicting reading position" }
             })
         }
-        return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict)
+        val remoteConfigured=if(managedProgress) result["nooirSyncConfigured"] as? Boolean
+            ?: error("Verified backend did not report sync capability") else false
+        return SuwayomiOnlineChapter(chapterId, mangaId, order, count, lastPage, conflict,remoteConfigured)
     }
 
     /** Available only on the reviewed managed Nooir backend. A stale
@@ -1202,6 +1206,37 @@ class SuwayomiClient(
         val applied=result["applied"] as? Boolean ?: error("Missing advance result")
         require(confirmed in 0..chapter.pageCount && (!applied || confirmed==page))
         return applied to confirmed
+    }
+
+    /** Mark read only after a deliberate final-page turn on the verified backend.
+     * A stale or uncertain mutation is never automatically retried. */
+    fun finishManagedChapter(chapter:SuwayomiOnlineChapter,expected:Int):Boolean {
+        require(chapter.syncConflict==null && chapter.chapterId>0 && chapter.mangaId>0 &&
+            chapter.sourceOrder>=0 && chapter.pageCount in 1..5000 && expected in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirFinishChapter { finishNooirChapter(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+" }) { applied chapter { id mangaId pageCount lastPageRead isRead } } }")
+            .obj("finishNooirChapter")
+        val current=result.obj("chapter")
+        require(current.int("id")==chapter.chapterId && current.int("mangaId")==chapter.mangaId &&
+            current.int("pageCount")==chapter.pageCount)
+        val applied=result["applied"] as? Boolean ?: error("Missing completion result")
+        val read=current["isRead"] as? Boolean ?: error("Missing chapter read status")
+        val confirmed=current.int("lastPageRead")
+        require(confirmed in 0..chapter.pageCount && (!applied || (read && confirmed==chapter.pageCount-1)))
+        return applied
+    }
+
+    /** Deliberate publish of the confirmed server position. No silent retries. */
+    fun publishManagedProgress(chapter:SuwayomiOnlineChapter,expected:Int):String {
+        require(chapter.managedRemoteSyncConfigured && chapter.syncConflict==null &&
+            chapter.chapterId>0 && chapter.mangaId>0 && chapter.sourceOrder>=0 &&
+            chapter.pageCount in 1..5000 && expected in 0 until chapter.pageCount)
+        val result=graphql("mutation NooirPublishProgress { publishNooirProgress(input: { chapterId: "+chapter.chapterId+
+            ", mangaId: "+chapter.mangaId+", sourceOrder: "+chapter.sourceOrder+", pageCount: "+chapter.pageCount+
+            ", expectedPage: "+expected+" }) { status } }").obj("publishNooirProgress").str("status")
+        require(result in setOf("PUBLISHED","LOCAL_CHANGED","LOCAL_CHANGED_AFTER_SEND","BUSY","POLICY_BLOCKED","NOT_CONFIGURED","HASH_UNAVAILABLE","UNCONFIRMED"))
+        return result
     }
 
     /** Explicit action; refuse known rewind. Concurrent remote writers are not atomic. */

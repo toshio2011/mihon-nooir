@@ -48,6 +48,14 @@ fun main(){
     check(continuousWheelDirection(1f,false,false,false,false)==0)
     check(continuousWheelDirection(1f,true,false,true,true)==0)
     check(continuousWheelDirection(Float.NaN,true,false,true,false)==0)
+    check(resumeManagedOnlinePage(1,4,5,true)==1)
+    check(resumeManagedOnlinePage(1,4,5,false)==4)
+    check(chapterCompletionEligible(1,true,true,true))
+    verifySessionProgressPublisher()
+    check(!chapterCompletionEligible(-1,true,true,true))
+    check(!chapterCompletionEligible(1,false,true,true))
+    check(!chapterCompletionEligible(1,true,false,true))
+    check(!chapterCompletionEligible(1,true,true,false))
     val root=Files.createTempDirectory("nooir-local-resume-")
     try {
         val manifest=SuwayomiOnlineChapter(12,1,2,5,0,null)
@@ -109,4 +117,31 @@ private fun verifyDownloadReceipts(){
         check(runCatching{api.enqueueVerified(1,listOf(999))}.isFailure&&writes.get()==3)
         println("PASS: paused queue, duplicate suppression, lost response reconciliation, retry and foreign chapter refusal")
     }finally{server.stop(0)}
+}
+
+
+private fun verifySessionProgressPublisher()=kotlinx.coroutines.runBlocking {
+    val session=SessionProgressPublisher(this)
+    val chapter=dev.nooir.desktop.suwayomi.SuwayomiOnlineChapter(1,2,3,5,4,null,true)
+    val entered=java.util.concurrent.CountDownLatch(1)
+    val release=java.util.concurrent.CountDownLatch(1)
+    var calls=0
+    check(!session.submit(chapter,4){_,_->error("must not send by default")})
+    session.setAvailable(true)
+    session.changeOptIn(true)
+    check(!session.submit(chapter,3){_,_->error("not final page")})
+    check(!session.submit(chapter.copy(managedRemoteSyncConfigured=false),4){_,_->error("not configured")})
+    check(session.submit(chapter,4){_,_->calls++;entered.countDown();check(release.await(10,java.util.concurrent.TimeUnit.SECONDS));"PUBLISHED"})
+    try {
+        kotlinx.coroutines.withTimeout(10000){while(entered.count!=0L)kotlinx.coroutines.delay(10)}
+        check(session.active)
+        check(!session.submit(chapter,4){_,_->error("no overlapping publish")})
+    }finally{release.countDown()}
+    kotlinx.coroutines.withTimeout(10000){while(session.active)kotlinx.coroutines.delay(10)}
+    check(calls==1 && session.status.contains("published"))
+    check(session.submit(chapter,4){_,_->calls++;"POLICY_BLOCKED"})
+    kotlinx.coroutines.withTimeout(10000){while(session.active)kotlinx.coroutines.delay(10)}
+    check(!session.enabled && calls==2)
+    session.setAvailable(false)
+    check(!session.submit(chapter,4){_,_->error("disconnected")})
 }
