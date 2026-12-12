@@ -1,0 +1,80 @@
+name: Consolidated Windows source and notice review
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run:
+        description: 'Successful exact consolidated staging run ID'
+        required: true
+        type: string
+      evidence_artifact:
+        description: 'Evidence-only artifact ID from that run'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review-materials:
+    if: github.ref == 'refs/heads/audit/nooir-owner-combined-delivery-20261211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '6284639cf45395006c2b0250ce922aad8ceb95d3'
+          path: application
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: h2database/h2database
+          ref: 'c8eb81be7a30786b7534377a7e475bdaa08aeeb8'
+          path: h2-source
+          persist-credentials: false
+      - name: Verify successful staging and authenticated evidence identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+          EVIDENCE_ID: ${{ inputs.evidence_artifact }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$STAGING_RUN" =~ ^[0-9]+$ && "$EVIDENCE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/toshio2011/mihon-nooir/actions/runs/$STAGING_RUN" > run.json
+          gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$EVIDENCE_ID" > artifact.json
+          python - <<'PY'
+          import json, os, re
+          r=json.load(open("run.json")); a=json.load(open("artifact.json"))
+          assert r["conclusion"]=="success" and r["head_branch"]=="audit/nooir-owner-combined-delivery-20261211"
+          assert r["name"]=="Nooir Hub exact owner combined Windows staging"
+          assert a["name"]=="nooir-owner-combined-staging-review-NOT-INSTALLABLE" and not a["expired"]
+          assert a["workflow_run"]["id"]==r["id"]==int(os.environ["STAGING_RUN"])
+          assert a["id"]==int(os.environ["EVIDENCE_ID"])
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}",a["digest"])
+          open("evidence.sha","w").write(a["digest"].split(":")[1])
+          PY
+          gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$EVIDENCE_ID/zip" > "$RUNNER_TEMP/evidence.zip"
+          printf '%s  %s\n' "$(cat evidence.sha)" "$RUNNER_TEMP/evidence.zip" | sha256sum -c -
+      - name: Assemble source-only review without rebuilding executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/assemble_consolidated_recipient_source.py "$RUNNER_TEMP/evidence.zip" upstream application recipient-source-review "$(cat evidence.sha)"
+          git -C h2-source archive --format=tar.gz --prefix=h2-2.4.240/ HEAD > recipient-source-review/h2-2.4.240-source.tar.gz
+          python tools/distribution-audit/compare_h2_resources.py "$RUNNER_TEMP/evidence.zip" h2-source recipient-source-review
+          python tools/distribution-audit/index_dependency_review.py recipient-source-review
+          (cd recipient-source-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-consolidated-recipient-source-review-NOT-INSTALLABLE
+          path: recipient-source-review/
+          if-no-files-found: error
+          retention-days: 30
