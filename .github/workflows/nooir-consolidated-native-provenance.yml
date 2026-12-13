@@ -1,0 +1,41 @@
+name: Verify consolidated Java and native publisher provenance
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-native-provenance.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact current and previously verified publisher evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir review-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > review-input/current.zip
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 review-input/current.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16485469068/zip > review-input/java.zip
+          printf '%s  %s\n' 87092b72d7a2b4d3fce753c52e205d3f2af9f98f26b36e62ee01eab0d9a31bcd review-input/java.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16192306773/zip > review-input/prior-package.zip
+          printf '%s  %s\n' d405b61115f58bbeed9860ed05ac825576eda50cf59358ad66f04de85280f793 review-input/prior-package.zip | sha256sum -c -
+      - name: Reconcile publisher hashes and isolate native gaps without binary rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/reconcile_current_native_provenance.py review-input native-review
+          (cd native-review && sha256sum -- *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-consolidated-native-provenance-NOT-CLEARED
+          path: native-review/
+          if-no-files-found: error
+          retention-days: 30
