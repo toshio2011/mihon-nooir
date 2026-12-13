@@ -1,0 +1,55 @@
+name: Exact consolidated Maven parent declaration review
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-maven-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  metadata-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact source-review evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/runs/49059192396 > run.json
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059 > artifact.json
+          python - <<'PY'
+          import json
+          r=json.load(open("run.json"));a=json.load(open("artifact.json"))
+          assert r["conclusion"]=="success" and r["head_sha"]=="77fee71e5f0051a757aa3b65fb2c9aedc7329311"
+          assert a["workflow_run"]["id"]==r["id"] and not a["expired"]
+          assert a["digest"]=="sha256:b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91"
+          PY
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > "$RUNNER_TEMP/source.zip"
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 "$RUNNER_TEMP/source.zip" | sha256sum -c -
+          python - <<'PY'
+          import pathlib, re, zipfile
+          with zipfile.ZipFile(__import__("os").environ["RUNNER_TEMP"]+"/source.zip") as z:
+              assert len(z.namelist())==len(set(z.namelist()))
+              root=pathlib.Path("source-input");root.mkdir()
+              (root/"notices").mkdir()
+              for i in z.infolist():
+                  if i.filename=="inventory.json" or re.fullmatch(r"notices/[a-f0-9]{64}\.txt",i.filename):
+                      assert i.file_size<=8*1024*1024
+                      (root/i.filename).write_bytes(z.read(i))
+          PY
+      - name: Resolve exact parent POMs, preserving unresolved cases
+        run: |
+          python tools/distribution-audit/resolve_maven_parent_review.py --self-test
+          python tools/distribution-audit/resolve_maven_parent_review.py source-input maven-review
+          (cd maven-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-consolidated-maven-parent-review-NOT-CLEARED
+          path: maven-review/
+          if-no-files-found: error
+          retention-days: 30
