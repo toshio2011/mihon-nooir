@@ -1,5 +1,8 @@
 name: Consolidated Windows source and notice review
 on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-source-review.yml']
   workflow_dispatch:
     inputs:
       staging_run:
@@ -42,8 +45,8 @@ jobs:
       - name: Verify successful staging and authenticated evidence identity
         env:
           GH_TOKEN: ${{ github.token }}
-          STAGING_RUN: ${{ inputs.staging_run }}
-          EVIDENCE_ID: ${{ inputs.evidence_artifact }}
+          STAGING_RUN: ${{ inputs.staging_run || '48984043734' }}
+          EVIDENCE_ID: ${{ inputs.evidence_artifact || '16620564370' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -55,10 +58,12 @@ jobs:
           r=json.load(open("run.json")); a=json.load(open("artifact.json"))
           assert r["conclusion"]=="success" and r["head_branch"]=="audit/nooir-owner-combined-delivery-20261211"
           assert r["name"]=="Nooir Hub exact owner combined Windows staging"
+          assert r["head_sha"]=="6f9262b68c3478cce6a4efdd7c7f0263feb4336c"
+          assert r["id"]==48984043734 and a["id"]==16620564370
           assert a["name"]=="nooir-owner-combined-staging-review-NOT-INSTALLABLE" and not a["expired"]
           assert a["workflow_run"]["id"]==r["id"]==int(os.environ["STAGING_RUN"])
           assert a["id"]==int(os.environ["EVIDENCE_ID"])
-          assert re.fullmatch(r"sha256:[a-f0-9]{64}",a["digest"])
+          assert a["digest"]=="sha256:d03006f6c94dd528e1914686be0b43d192814e48122383fd1f38cb838ac6229e"
           open("evidence.sha","w").write(a["digest"].split(":")[1])
           PY
           gh api "repos/toshio2011/mihon-nooir/actions/artifacts/$EVIDENCE_ID/zip" > "$RUNNER_TEMP/evidence.zip"
