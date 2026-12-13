@@ -1,0 +1,47 @@
+name: Reconcile remaining consolidated distribution evidence
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-remaining-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact retained review artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir review-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > review-input/current.zip
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 review-input/current.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16664677856/zip > review-input/maven.zip
+          printf '%s  %s\n' cafa91a371a13b64db59d9b48c6ffaf9c4d41aac1ea4585b958df7cf62fac550 review-input/maven.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16192306773/zip > review-input/prior-package.zip
+          printf '%s  %s\n' d405b61115f58bbeed9860ed05ac825576eda50cf59358ad66f04de85280f793 review-input/prior-package.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16135242772/zip > review-input/native-publisher.zip
+          printf '%s  %s\n' 4c84a75848c67c673fe0b1383c9127ed40c6779ddf97ee5b8293741e820e2da9 review-input/native-publisher.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16136932151/zip > review-input/native-pins.zip
+          printf '%s  %s\n' 5be14be5ebe8c1e72b115b3784c1fd7e89331492a4a51ba8ab5bc4cd1b75b59c review-input/native-pins.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16182342918/zip > review-input/cef.zip
+          printf '%s  %s\n' 4fac41a8b668339ffdc19701fe4ebd1aeac1df318aad1e14af4d367515719763 review-input/cef.zip | sha256sum -c -
+      - name: Identify exact unresolved coordinates and native byte overlap
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/reconcile_remaining_review.py review-input remaining-review
+          (cd remaining-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-consolidated-remaining-distribution-review-NOT-CLEARED
+          path: remaining-review/
+          if-no-files-found: error
+          retention-days: 30
