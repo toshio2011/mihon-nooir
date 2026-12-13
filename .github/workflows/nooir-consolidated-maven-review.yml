@@ -42,10 +42,20 @@ jobs:
                       assert i.file_size<=8*1024*1024
                       (root/i.filename).write_bytes(z.read(i))
           PY
-      - name: Resolve exact parent POMs, preserving unresolved cases
+      - name: Retrieve prior publisher source and parent metadata (not assumed to match)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16238194351/zip > "$RUNNER_TEMP/prior-review.zip"
+          printf '%s  %s\n' 345524ebdfc5865d025645e241e2326430203821565750b1af5c78777185ce7e "$RUNNER_TEMP/prior-review.zip" | sha256sum -c -
+      - name: Resolve exact parent POMs, preserving unresolved cases
+        shell: bash
+        run: |
+          set -euo pipefail
           python tools/distribution-audit/resolve_maven_parent_review.py --self-test
-          python tools/distribution-audit/resolve_maven_parent_review.py source-input maven-review
+          python tools/distribution-audit/resolve_maven_parent_review.py source-input maven-review "$RUNNER_TEMP/prior-review.zip"
           (cd maven-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
