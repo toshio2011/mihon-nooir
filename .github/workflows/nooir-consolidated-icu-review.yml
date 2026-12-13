@@ -1,0 +1,42 @@
+name: Verify exact ICU4J upstream license evidence
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-icu-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  icu-source-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: unicode-org/icu
+          ref: '21d1eb0f306e1141c10931e914dfc038c06121da'
+          path: icu
+          persist-credentials: false
+      - name: Obtain exact current source evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > current.zip
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 current.zip | sha256sum -c -
+      - name: Match ICU module and root source identities and retain original license
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/review_icu_source.py current.zip icu icu-review
+          (cd icu-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-icu4j-78-3-source-declaration-review
+          path: icu-review/
+          if-no-files-found: error
+          retention-days: 30
