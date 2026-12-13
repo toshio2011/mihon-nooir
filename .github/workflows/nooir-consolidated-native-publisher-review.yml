@@ -1,0 +1,42 @@
+name: Match remaining native members to exact publisher artifacts
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-native-publisher-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publisher-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact accepted source and native evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir review-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > review-input/current.zip
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 review-input/current.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16681413915/zip > review-input/native.zip
+          printf '%s  %s\n' dc17f2d3114e0dd83e0073f650f55e638dd188d094e948d1c23acc5eb7f2312c review-input/native.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16664677856/zip > review-input/maven.zip
+          printf '%s  %s\n' cafa91a371a13b64db59d9b48c6ffaf9c4d41aac1ea4585b958df7cf62fac550 review-input/maven.zip | sha256sum -c -
+      - name: Compare native member hashes and retain original notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/match_native_publisher_artifacts.py --self-test
+          python tools/distribution-audit/match_native_publisher_artifacts.py review-input publisher-review
+          (cd publisher-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-native-publisher-member-review-NOT-CLEARED
+          path: publisher-review/
+          if-no-files-found: error
+          retention-days: 30
