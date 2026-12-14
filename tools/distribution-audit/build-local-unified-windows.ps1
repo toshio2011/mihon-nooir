@@ -7,18 +7,19 @@ param(
   [Parameter(Mandatory=$true)][string]$BuildRoot,
   [string]$PriorInventoryZip = (Join-Path $PSScriptRoot 'prior-inventory.zip'),
   [ValidateSet('062040ea1de7c885caf7399057d4baa362c43b18','fbd036a2d27cf5c8688152231fbc3cf75e9802f9','7a5683e09112ea7d5d0aca7d8eb0843022493cc1','6284639cf45395006c2b0250ce922aad8ceb95d3')][string]$ApplicationCommit = '6284639cf45395006c2b0250ce922aad8ceb95d3',
-  [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe"
+  [string]$GitBash = "$env:ProgramFiles\Git\bin\bash.exe",
+  [switch]$VerifyLauncher
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required' }
+if ($PSVersionTable.PSVersion.Major -lt 7 -or $env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required' }
 $root = [IO.Path]::GetFullPath($BuildRoot)
 if (Test-Path -LiteralPath $root) { throw 'Choose a new build directory' }
 if (!(Test-Path -LiteralPath $GitBash -PathType Leaf)) { throw 'Git for Windows Bash required; use -GitBash if installed elsewhere' }
 foreach ($command in @('git','python','gradle')) {
   if (!(Get-Command $command -ErrorAction SilentlyContinue)) { throw "Missing prerequisite: $command" }
 }
-if (!$env:JAVA_HOME -or !(Test-Path -LiteralPath "$env:JAVA_HOME/bin/java.exe")) { throw 'JAVA_HOME must identify a JDK 21 installation' }
+if (!$env:JAVA_HOME -or !(Test-Path -LiteralPath "$env:JAVA_HOME/bin/java.exe") -or !(Test-Path -LiteralPath "$env:JAVA_HOME/bin/javac.exe")) { throw 'JAVA_HOME must identify a JDK 21 installation' }
 function Run([scriptblock]$Command) {
   & $Command
   if ($LASTEXITCODE -ne 0) { throw "Native command failed ($LASTEXITCODE): $Command" }
@@ -28,6 +29,23 @@ if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch 'version "21(?:\.|")') { thro
 $gradleVersion = (& gradle --version | Out-String)
 if ($LASTEXITCODE -ne 0 -or $gradleVersion -notmatch '(?m)^Gradle 8\.12\.1\s*$') { throw 'Gradle 8.12.1 required' }
 Run { & $GitBash -c 'command -v curl && command -v base64 && command -v sha256sum && command -v javac && command -v gradle' }
+# Fetch the metadata-only artifact if not supplied. GitHub CLI must be
+# authenticated; never fetch a prebuilt SDK or executable here.
+$downloadedPrior = $null
+if (!(Test-Path -LiteralPath $PriorInventoryZip -PathType Leaf)) {
+  if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Provide prior-inventory.zip or install/authenticate GitHub CLI (gh auth login)' }
+  $downloadedPrior = Join-Path ([IO.Path]::GetTempPath()) ("nooir-class-inventory-"+[guid]::NewGuid().ToString()+".zip")
+  try {
+    # Avoid PowerShell text redirection corrupting binary bytes on older 7.x.
+    $env:NOOIR_PRIOR_DOWNLOAD = $downloadedPrior
+    Run { & $GitBash -c 'gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > "$(cygpath -u "$NOOIR_PRIOR_DOWNLOAD")"' }
+    if ((Get-FileHash -LiteralPath $downloadedPrior -Algorithm SHA256).Hash.ToLowerInvariant() -cne '553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac') { throw 'Downloaded metadata inventory checksum mismatch' }
+    $PriorInventoryZip = $downloadedPrior
+  } catch {
+    Remove-Item -LiteralPath $downloadedPrior -Force -ErrorAction SilentlyContinue
+    throw
+  } finally { Remove-Item Env:NOOIR_PRIOR_DOWNLOAD -ErrorAction SilentlyContinue }
+}
 $prior = (Resolve-Path -LiteralPath $PriorInventoryZip).Path
 if ((Get-FileHash -LiteralPath $prior -Algorithm SHA256).Hash.ToLowerInvariant() -cne '553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac') { throw 'Prior metadata inventory checksum mismatch' }
 $pin = $ApplicationCommit
@@ -45,6 +63,7 @@ try {
   Set-Location $source
   Run { git worktree add --detach audit-recipe $recipePin }
   Copy-Item -LiteralPath $prior -Destination 'prior-inventory.zip'
+  if ($downloadedPrior) { Remove-Item -LiteralPath $downloadedPrior -Force; $downloadedPrior = $null }
   Run { git clone --no-checkout https://github.com/Suwayomi/Suwayomi-Server.git upstream }
   Run { git -C upstream checkout --detach $upstreamPin }
   Run { python tools/backend-unified/apply_unified.py upstream }
@@ -53,7 +72,11 @@ try {
   Run { & $GitBash audit-recipe/tools/distribution-audit/generate_unified_stubs.sh }
   Push-Location upstream
   try {
-    Run { & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' }
+    if ($pin -in @('7a5683e09112ea7d5d0aca7d8eb0843022493cc1','6284639cf45395006c2b0250ce922aad8ceb95d3')) {
+      Run { & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest' }
+    } else {
+      Run { & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' }
+    }
   } finally { Pop-Location }
   $jars = @(Get-ChildItem -LiteralPath 'upstream/server/build' -Filter 'Suwayomi-Server-*.jar' -File)
   if ($jars.Count -ne 1) { throw 'Expected one rebuilt backend JAR' }
@@ -106,6 +129,28 @@ $exe = Join-Path $PSScriptRoot 'Nooir-Hub-local-QA/MihonNooir-Compose-Preview.ex
 Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
 '@
     [IO.File]::WriteAllText((Join-Path $root 'Start-Nooir-Hub-QA.ps1'),$launcher)
+    if ($VerifyLauncher) {
+      # Exercise the exact locally assembled portable image, without touching
+      # the owner's real library. Use a separate disposable smoke-test root.
+      $smoke = Join-Path $root 'launcher-smoke-library'
+      New-Item -ItemType Directory -Path $smoke | Out-Null
+      [IO.File]::WriteAllText((Join-Path $smoke '.nooir-isolated-backend-qa'),'NOOIR_ISOLATED_BACKEND_QA_V1')
+      if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Another reading service is listening; close it before launcher verification' }
+      $savedQa = $env:MIHONNOOIR_PATCHED_BACKEND_QA
+      try {
+        $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
+        $title = "Nooir Hub · $((Get-Content config/version.txt -Raw).Trim())-preview · Compose experiment"
+        $exe = Join-Path $portable 'MihonNooir-Compose-Preview.exe'
+        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -CancelManagedSetup
+        if (Test-Path -LiteralPath (Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup populated managed cache' }
+        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -InstallManagedBackend
+        $cache = Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
+        if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) { throw 'Local launcher cache differs' }
+        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend
+        Write-Host 'PASS: local wrapper portable launcher cancellation, managed setup and restart'
+        [IO.File]::WriteAllText((Join-Path $evidence 'local-launcher-proof.txt'),"PASS: local wrapper portable launcher cancellation, managed setup and restart; backend SHA256 $hash")
+      } finally { $env:MIHONNOOIR_PATCHED_BACKEND_QA = $savedQa }
+    }
     $zip = Join-Path $root 'Nooir-Hub-Windows-local-QA.zip'
     Push-Location $root
     try {
@@ -116,11 +161,12 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
     Write-Host "Local portable ZIP: $zip"
     Write-Host "ZIP SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
     Write-Host "Backend SHA-256: $hash"
-    Write-Host 'Local wrapper not yet exercised on a physical Windows machine. Underlying source recipe passed native CI. Do not redistribute.'
+    Write-Host 'Personal isolated QA build only, not a public release. Physical device acceptance and distribution review remain open. Do not redistribute.'
   } finally {
     Run { git restore -- $paths }
   }
 } finally {
   Pop-Location
   $env:RUNNER_TEMP = $oldTemp
+  if ($downloadedPrior) { Remove-Item -LiteralPath $downloadedPrior -Force -ErrorAction SilentlyContinue }
 }

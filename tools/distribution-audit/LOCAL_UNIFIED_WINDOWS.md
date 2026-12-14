@@ -1,15 +1,17 @@
-# Personal Windows build fallback — exact tested recipe
+# Personal Windows test build — consolidated application
 
-The public executable distribution review is still open. A Windows owner can independently build the accepted Windows-only recipe for personal testing. This does not grant permission to redistribute any resulting binary. The pinned underlying recipe passed actual Windows launcher, same-binary signed extension tests, and portable ZIP staging in [48717666153](https://github.com/toshio2011/mihon-nooir/actions/runs/48717666153). The PowerShell wrapper itself is not yet end-to-end tested.
+The exact consolidated app 6284639 passed actual same-package Windows launcher, restart, signed extension and concurrent download/reader/conversion tests in [48984043734](https://github.com/toshio2011/mihon-nooir/actions/runs/48984043734). Public executable distribution is not cleared. This local source-build path is for the owner's own isolated testing; it does not publish or authorize redistribution.
 
-Requirements: Windows x64; PowerShell 7; Git for Windows (including Bash); Python 3.12; Gradle 8.12.1; JDK 21 (JAVA_HOME and PATH). Internet and free disk space are required. Do not use an existing data directory.
+Requirements: Windows x64; PowerShell 7; Git for Windows with Bash; Python 3.12; Gradle 8.12.1; JDK 21 (JAVA_HOME and PATH). Internet and free disk space required. GitHub CLI authenticated via `gh auth login` is required only if the metadata-only class-name inventory has not been supplied. The script verifies its exact SHA-256 before using it; it contains no SDK binary. Artifact 15560562217 must remain available.
 
-The source-only script needs the metadata-only prior inventory ZIP, SHA-256 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac, Actions artifact 15560562217. Place it beside the script as prior-inventory.zip.
-
-Run:
+From a PowerShell 7 window, with the prerequisites available:
 
 ```powershell
-.\build-local-unified-windows.ps1 -BuildRoot D:\NooirHub-local-QA
+git clone --branch audit/nooir-owner-combined-delivery-20261211 --single-branch https://github.com/toshio2011/mihon-nooir.git nooir-test-recipe
+cd nooir-test-recipe
+.\tools\distribution-audit\build-local-unified-windows.ps1 -BuildRoot D:\NooirHub-local-QA -VerifyLauncher
 ```
 
-The script clones pinned application 062040ea1de7c885caf7399057d4baa362c43b18 and audited Windows-only generator recipe 2777e0f0168cabdad2dc099b5070f492c96a078f, recreates the backend from pinned Suwayomi source, excludes the Linux-only GNOME archive, builds the desktop app with the exact locally generated backend hash and stages a separate portable image and ZIP. No separately installed Suwayomi or Android SDK prebuilt stub is required. Run the generated Start-Nooir-Hub-QA.ps1, not the executable by itself, for isolated managed-backend testing. Never use an existing library as the QA root. Local compilation and testing are distinct from the approved CI binary and may produce different bytes. No official release or public distribution is authorized.
+Use a new directory (change the drive/path if required). If you have the original metadata ZIP, pass `-PriorInventoryZip C:\path\prior-inventory.zip` instead of using GitHub CLI. The script independently builds the pinned source-generated backend, includes the accepted progress regression suite, builds the app and checks the actual native launcher setup/cancellation/restart in a separate smoke library. It retains a local ZIP and `Start-Nooir-Hub-QA.ps1`. Start with that script, not the executable directly. No standalone Suwayomi install is necessary; close an existing service on port 4567 first. Do not point the QA build at your existing reading library. The local binary need not match the CI byte hash.
+
+The exact wrapper validation workflow runs on Windows and retains only evidence, not the executable. Until that run passes, the wrapper is unvalidated end-to-end; underlying application staging is already green. Production WebView and distribution clearance are separate.

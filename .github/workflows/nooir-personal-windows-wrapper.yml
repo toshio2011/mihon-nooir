@@ -1,0 +1,48 @@
+name: Exercise the personal Windows source-build wrapper
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-personal-windows-wrapper.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  personal-wrapper:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Execute the same local-build wrapper the owner will use
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'nooir-personal-wrapper'
+          & ./tools/distribution-audit/build-local-unified-windows.ps1 -BuildRoot $root -VerifyLauncher
+          $proof = Join-Path $root 'inventory'
+          $log = Get-Content -LiteralPath (Join-Path $proof 'local-launcher-proof.txt') -Raw
+          if (!$log.Contains('PASS: local wrapper portable launcher cancellation, managed setup and restart')) { throw 'Launcher proof missing' }
+          $zip = Join-Path $root 'Nooir-Hub-Windows-local-QA.zip'
+          if (!(Test-Path -LiteralPath $zip)) { throw 'Local archive missing' }
+          $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $proof 'personal-zip-sha256.txt'),$digest)
+          Write-Host "PASS: personal source-build wrapper created and verified local portable ZIP $digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-personal-wrapper-validation-NOT-INSTALLABLE
+          path: ${{ runner.temp }}/nooir-personal-wrapper/inventory/
+          if-no-files-found: error
+          retention-days: 30
