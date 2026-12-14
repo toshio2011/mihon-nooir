@@ -1,0 +1,39 @@
+name: Verify remaining exact WebP native publisher members
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-consolidated-webp-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  webp-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve exact accepted source and native evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir review-input
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16653405059/zip > review-input/current.zip
+          printf '%s  %s\n' b18a634dd2cd7077e7588fe4c3c63e0de4d137640d1e923ec7b2d594f15a3b91 review-input/current.zip | sha256sum -c -
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16698216085/zip > review-input/previous.zip
+          printf '%s  %s\n' d6a25822976025ab9f756f9f316ae1861ed2b38ffd1cbeb43dc92b37a62a56e9 review-input/previous.zip | sha256sum -c -
+      - name: Match native bytes and retain corresponding publisher materials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/review_exact_webp_native.py review-input webp-review
+          (cd webp-review && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-exact-webp-native-review-NOT-CLEARED
+          path: webp-review/
+          if-no-files-found: error
+          retention-days: 30
