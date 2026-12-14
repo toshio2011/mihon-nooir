@@ -4,6 +4,8 @@ on:
     branches: [fix/nooir-native-webview-guard-20261212]
     paths:
       - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
+      - 'desktop/compose-preview/src/main/kotlin/SourceWebViewProtocol.kt'
+      - 'desktop/compose-preview/src/test/kotlin/ComposeSourceWebViewSmoke.kt'
       - '.github/workflows/nooir-real-guarded-webview.yml'
 permissions:
   contents: read
@@ -66,7 +68,7 @@ jobs:
           Write-Host "::add-mask::$env:NOOIR_NATIVE_WEBVIEW_TOKEN"
           $env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN = 'http://127.0.0.1:18080'
           try {
-            gradle -p desktop/compose-preview qaRealSourceWebView "-PqaBackendJar=$jar" --no-daemon --stacktrace
+            gradle -p desktop/compose-preview qaSourceWebViewProtocol qaRealSourceWebView "-PqaBackendJar=$jar" --no-daemon --stacktrace
             if ($LASTEXITCODE -ne 0) { throw 'Actual guarded Windows engine acceptance failed' }
           } finally {
             Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue

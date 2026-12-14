@@ -42,6 +42,30 @@ internal object SourceWebViewProtocol {
         return uri.toASCIIString()
     }
 
+    /** Explicit synthetic loopback fixture only; not production source authorization. */
+    class GuardedFixture(private val token: String, origin: String) {
+        private val uri = URI(origin)
+        init {
+            require(token.matches(Regex("[0-9a-f]{64}")))
+            require(uri.scheme == "http" && uri.host == "127.0.0.1" && uri.port in 1024..65535 &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/"))
+        }
+        fun authenticate(builder: WebSocket.Builder): WebSocket.Builder =
+            builder.header("X-Nooir-WebView-Token", token)
+        fun endpoint(base: String): URI =
+            SourceWebViewProtocol.endpoint(base).also { require(it.host == "127.0.0.1") }
+        fun url(value: String): String {
+            require(value.length in 1..2048 && value.none { it.isISOControl() || it.isWhitespace() })
+            val target = URI(value)
+            require(target.scheme == "http" && target.host == "127.0.0.1" &&
+                target.port == uri.port && target.rawUserInfo == null)
+            return target.toASCIIString()
+        }
+        fun load(value: String) = JSONObject().put("type", "loadUrl").put("url", url(value))
+            .put("width", WIDTH).put("height", HEIGHT).toString()
+    }
+
     fun ping() = JSONObject().put("type", "ping").toString()
     fun load(url: String) = JSONObject().put("type", "loadUrl").put("url", sourceUrl(url))
         .put("width", WIDTH).put("height", HEIGHT).toString()
@@ -70,12 +94,16 @@ internal object SourceWebViewProtocol {
         data object Ignored : Event
     }
 
-    fun decode(message: String): Event {
+    fun decode(message: String, fixture: GuardedFixture? = null): Event {
         require(message.length <= MAX_MESSAGE)
         val obj = JSONObject(message)
         return when (obj.getString("type")) {
             "pong" -> Event.Pong
-            "addressChange" -> Event.Address(sourceUrl(obj.getString("url")))
+            "addressChange" -> {
+                val address = obj.getString("url")
+                if (fixture != null && address == "about:blank") Event.Ignored
+                else Event.Address(fixture?.url(address) ?: sourceUrl(address))
+            }
             "load" -> Event.Loaded(obj.optInt("status"), !obj.isNull("error"))
             "render" -> {
                 val array = obj.getJSONArray("image")
@@ -111,8 +139,9 @@ internal class SourceWebViewSession(
     base: String,
     private val receive: (SourceWebViewProtocol.Event) -> Unit,
     private val stopped: () -> Unit,
+    private val fixture: SourceWebViewProtocol.GuardedFixture? = null,
 ) : AutoCloseable {
-    private val endpoint = SourceWebViewProtocol.endpoint(base)
+    private val endpoint = fixture?.endpoint(base) ?: SourceWebViewProtocol.endpoint(base)
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     @Volatile private var socket: WebSocket? = null
@@ -122,7 +151,9 @@ internal class SourceWebViewSession(
 
     fun connect(): CompletableFuture<WebSocket> {
         check(started.compareAndSet(false,true) && !closed.get())
-        return http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(endpoint,
+        val builder = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(if (fixture == null) 10 else 30))
+        fixture?.authenticate(builder)
+        return builder.buildAsync(endpoint,
             object : WebSocket.Listener {
                 private val message = StringBuilder()
                 override fun onOpen(ws: WebSocket) {
@@ -136,7 +167,7 @@ internal class SourceWebViewSession(
                         require(!closed.get() && text.length <= SourceWebViewProtocol.MAX_MESSAGE - message.length)
                         message.append(text)
                         if(last) {
-                            val event = SourceWebViewProtocol.decode(message.toString())
+                            val event = SourceWebViewProtocol.decode(message.toString(), fixture)
                             message.setLength(0)
                             if(event == SourceWebViewProtocol.Event.Pong) ready = true
                             if(!closed.get()) receive(event)
@@ -161,8 +192,17 @@ internal class SourceWebViewSession(
     }
 
     // Serialized sends only; the UI must not queue unbounded input events.
-    @Synchronized
     fun send(message: String): CompletableFuture<WebSocket> {
+        check(fixture == null) { "Raw sends forbidden in guarded fixture mode" }
+        return sendInternal(message)
+    }
+    fun navigate(url: String) = sendInternal(fixture?.load(url) ?: SourceWebViewProtocol.load(url))
+    fun sendMouse(type: String, x: Int, y: Int, delta: Int = 0) =
+        sendInternal(SourceWebViewProtocol.mouse(type, x, y, delta))
+    fun sendKey(type: String, key: String, ctrl: Boolean = false, shift: Boolean = false) =
+        sendInternal(SourceWebViewProtocol.key(type, key, ctrl, shift))
+    @Synchronized
+    private fun sendInternal(message: String): CompletableFuture<WebSocket> {
         check(ready && !closed.get())
         require(message.length <= 8192)
         return requireNotNull(socket).sendText(message,true).whenComplete { _, e -> if(e != null) close() }

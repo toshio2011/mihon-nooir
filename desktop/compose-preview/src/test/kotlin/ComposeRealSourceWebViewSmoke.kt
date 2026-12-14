@@ -35,6 +35,8 @@ fun main(args: Array<String>) {
     val denied=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
     val deniedHits=AtomicInteger()
     val redirectHits=AtomicInteger()
+    val mouseHits=AtomicInteger()
+    val keyHits=AtomicInteger()
     val allowedProbe=CountDownLatch(1)
     val probesFinished=CountDownLatch(1)
     denied.createContext("/"){ex->
@@ -56,8 +58,8 @@ fun main(args: Array<String>) {
             val path = exchange.requestURI.path
             val cookie = exchange.requestHeaders.getFirst("Cookie").orEmpty()
             if ("nooir_qa=synthetic" in cookie) cookieReceived.countDown()
-            if (path == "/mouse") mouseReceived.countDown()
-            if (path == "/key") keyReceived.countDown()
+            if (path == "/mouse") { mouseHits.incrementAndGet(); mouseReceived.countDown() }
+            if (path == "/key") { keyHits.incrementAndGet(); keyReceived.countDown() }
             if (path == "/allowed") allowedProbe.countDown()
             if (path == "/probes-finished") probesFinished.countDown()
             if (path == "/redirect"){
@@ -193,6 +195,50 @@ fun main(args: Array<String>) {
             while(error.get()==null && System.nanoTime()<deadline)Thread.sleep(50)
             check(error.get()?.message=="Browser connection closed: 1008"){"Oversized resize did not close owner"}
             println("PASS: real guarded KCEF rejected oversized viewport")
+            ws.abort()
+            val clientReady=CountDownLatch(1)
+            val clientFrame=CountDownLatch(1)
+            val clientStopped=CountDownLatch(1)
+            val clientLoaded=CountDownLatch(1)
+            val mouseBefore=mouseHits.get()
+            val keyBefore=keyHits.get()
+            val fixtureConfig=SourceWebViewProtocol.GuardedFixture(requireNotNull(token),requireNotNull(fixture))
+            val client=SourceWebViewSession(endpoint, { event ->
+                when(event) {
+                    SourceWebViewProtocol.Event.Pong -> clientReady.countDown()
+                    is SourceWebViewProtocol.Event.Loaded -> if(event.status==200 && !event.failed) clientLoaded.countDown()
+                    is SourceWebViewProtocol.Event.Frame -> if(event.image.width==800 && event.image.height==600 &&
+                        (event.image.getRGB(30,30) and 0xffffff)==0xee7733) clientFrame.countDown()
+                    else -> Unit
+                }
+            }, { clientStopped.countDown() },fixtureConfig)
+            fun clientWait(latch:CountDownLatch,label:String){
+                val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(120)
+                while(latch.count>0 && System.nanoTime()<until) {
+                    check(clientStopped.count==1L){"Desktop fixture session stopped before "+label}
+                    latch.await(250,TimeUnit.MILLISECONDS)
+                }
+                check(latch.count==0L){"Missing actual desktop client evidence: "+label}
+            }
+            try {
+                client.connect().get(180,TimeUnit.SECONDS)
+                clientWait(clientReady,"authenticated handshake")
+                check(runCatching{client.send(SourceWebViewProtocol.ping())}.isFailure)
+                check(runCatching{client.navigate(deniedUrl)}.isFailure)
+                client.navigate(pageUrl+"/").get(15,TimeUnit.SECONDS)
+                clientWait(clientLoaded,"loaded fixture")
+                clientWait(clientFrame,"decoded native browser pixels")
+                client.sendMouse("mousedown",35,165).get(15,TimeUnit.SECONDS)
+                client.sendMouse("mouseup",35,165).get(15,TimeUnit.SECONDS)
+                client.sendKey("keydown","a").get(15,TimeUnit.SECONDS)
+                client.sendKey("keyup","a").get(15,TimeUnit.SECONDS)
+                val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
+                while((mouseHits.get()<=mouseBefore || keyHits.get()<=keyBefore) && System.nanoTime()<until) Thread.sleep(100)
+                check(mouseHits.get()>mouseBefore && keyHits.get()>keyBefore)
+                check(deniedHits.get()==0)
+                println("PASS: real guarded desktop client authenticated, loaded, rendered and delivered input; raw/off-origin sends rejected")
+            } finally {client.close()}
+            check(clientStopped.await(5,TimeUnit.SECONDS))
         }
     } finally {
         socket?.abort()
