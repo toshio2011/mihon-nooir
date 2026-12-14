@@ -132,7 +132,8 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
     if ($VerifyLauncher) {
       # Exercise the exact locally assembled portable image, without touching
       # the owner's real library. Use a separate disposable smoke-test root.
-      $smoke = Join-Path $root 'launcher-smoke-library'
+      # verify-launcher.ps1 requires a dedicated descendant of RUNNER_TEMP.
+      $smoke = Join-Path $env:RUNNER_TEMP ('launcher-smoke-library-' + [guid]::NewGuid().ToString())
       New-Item -ItemType Directory -Path $smoke | Out-Null
       [IO.File]::WriteAllText((Join-Path $smoke '.nooir-isolated-backend-qa'),'NOOIR_ISOLATED_BACKEND_QA_V1')
       if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Another reading service is listening; close it before launcher verification' }
