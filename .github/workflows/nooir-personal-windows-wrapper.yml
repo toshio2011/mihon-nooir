@@ -31,7 +31,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'nooir-personal-wrapper'
-          # Exercise the wrapper with its own dedicated temporary smoke directory.
+          # Verify same accepted seeded fixture, copied Java runtime and capture diagnostics on failure.
           & ./tools/distribution-audit/build-local-unified-windows.ps1 -BuildRoot $root -VerifyLauncher
           $proof = Join-Path $root 'inventory'
           $log = Get-Content -LiteralPath (Join-Path $proof 'local-launcher-proof.txt') -Raw
@@ -42,6 +42,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $proof 'personal-zip-sha256.txt'),$digest)
           Write-Host "PASS: personal source-build wrapper created and verified local portable ZIP $digest"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: nooir-personal-wrapper-validation-NOT-INSTALLABLE
           path: ${{ runner.temp }}/nooir-personal-wrapper/inventory/

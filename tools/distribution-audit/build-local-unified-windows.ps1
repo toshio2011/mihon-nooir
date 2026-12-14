@@ -107,6 +107,12 @@ try {
     Copy-Item -LiteralPath $jar -Destination "$portable/backend-repair/Suwayomi-Server-v2.4.2366.jar"
     if ((Get-FileHash -LiteralPath "$portable/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'Bundled JAR changed' }
     if (!(Test-Path -LiteralPath "$portable/MihonNooir-Compose-Preview.exe") -or !(Test-Path -LiteralPath "$portable/backend-java/bin/java.exe")) { throw 'Portable runtime incomplete' }
+    # Test the actual copied full JDK, not the build host's Java on PATH.
+    Run { & "$portable/backend-java/bin/java.exe" -version }
+    foreach ($name in @('bin/java.exe','bin/server/jvm.dll','release','lib/modules')) {
+      if ((Get-FileHash -LiteralPath (Join-Path "$portable/backend-java" $name) -Algorithm SHA256).Hash -cne
+          (Get-FileHash -LiteralPath (Join-Path $env:JAVA_HOME $name) -Algorithm SHA256).Hash) { throw "Copied backend Java differs: $name" }
+    }
     $evidence = Join-Path $root 'inventory'
     Run { python tools/distribution-audit/inventory_package.py $portable $evidence --application-commit $pin --backend-commit $upstreamPin }
     $patch = @(git diff --no-ext-diff -- $paths)
@@ -133,7 +139,7 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
       # Exercise the exact locally assembled portable image, without touching
       # the owner's real library. Use a separate disposable smoke-test root.
       # verify-launcher.ps1 requires a dedicated descendant of RUNNER_TEMP.
-      $smoke = Join-Path $env:RUNNER_TEMP ('launcher-smoke-library-' + [guid]::NewGuid().ToString())
+      $smoke = Join-Path $env:RUNNER_TEMP ('qa-' + [guid]::NewGuid().ToString('N').Substring(0,12))
       New-Item -ItemType Directory -Path $smoke | Out-Null
       [IO.File]::WriteAllText((Join-Path $smoke '.nooir-isolated-backend-qa'),'NOOIR_ISOLATED_BACKEND_QA_V1')
       if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Another reading service is listening; close it before launcher verification' }
@@ -144,13 +150,50 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
         $exe = Join-Path $portable 'MihonNooir-Compose-Preview.exe'
         & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -CancelManagedSetup
         if (Test-Path -LiteralPath (Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup populated managed cache' }
-        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -InstallManagedBackend
+        # Same local fixture as the successful consolidated staging run.
+        # Never read or write the user's real library.
+        Add-Type -AssemblyName System.Drawing
+        foreach ($chapter in 1..2) {
+          $folder = Join-Path $smoke ('managed-suwayomi/local/Nooir Packaged Persistence Contract/Chapter {0:D2}' -f $chapter)
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          foreach ($page in 1..2) {
+            $bitmap = [System.Drawing.Bitmap]::new(64,96)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+              $graphics.Clear($(if ($page -eq 1) { [System.Drawing.Color]::Red } else { [System.Drawing.Color]::Blue }))
+              $bitmap.Save((Join-Path $folder ('page{0:D2}.png' -f $page)),[System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose(); $bitmap.Dispose() }
+          }
+        }
+        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
         $cache = Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
         if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) { throw 'Local launcher cache differs' }
-        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend
+        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -VerifyManagedPersistence
+        $serverLog = Join-Path $smoke 'managed-suwayomi/server-output.log'
+        if (!(Test-Path -LiteralPath $serverLog)) { throw 'Owned backend log missing' }
+        if (@(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count -ne 2) { throw 'Expected two normal owned backend exits' }
         Write-Host 'PASS: local wrapper portable launcher cancellation, managed setup and restart'
-        [IO.File]::WriteAllText((Join-Path $evidence 'local-launcher-proof.txt'),"PASS: local wrapper portable launcher cancellation, managed setup and restart; backend SHA256 $hash")
-      } finally { $env:MIHONNOOIR_PATCHED_BACKEND_QA = $savedQa }
+        [IO.File]::WriteAllText((Join-Path $evidence 'local-launcher-proof.txt'),"PASS: local wrapper portable launcher cancellation, managed setup and restart; persistence and two normal owned exits; backend SHA256 $hash")
+      } catch {
+        # Capture only synthetic isolated test diagnostics. No backend JAR,
+        # reading library, cookie DB, or account data is uploaded.
+        $cache = Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
+        $status = [ordered]@{error=$_.Exception.Message;cachePresent=(Test-Path -LiteralPath $cache);cacheSha256=$null;expectedSha256=$hash;serverLogPresent=(Test-Path -LiteralPath (Join-Path $smoke 'managed-suwayomi/server-output.log'))}
+        if ($status.cachePresent) { $status.cacheSha256=(Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() }
+        $status | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'local-launcher-failure.json')
+        $status | ConvertTo-Json -Compress | Write-Host
+        throw
+      } finally {
+        foreach ($item in @('setup-focus.log','managed-suwayomi/server-output.log','persistence-seed-proof.txt','persistence-restart-proof.txt')) {
+          $file = Join-Path $smoke $item
+          if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $name = Split-Path $item -Leaf
+            Get-Content -LiteralPath $file -Tail 120 | Set-Content -LiteralPath (Join-Path $evidence ("local-smoke-"+$name))
+            if ($name -eq 'server-output.log') { Get-Content -LiteralPath $file -Tail 80 | Write-Host }
+          }
+        }
+        $env:MIHONNOOIR_PATCHED_BACKEND_QA = $savedQa
+      }
     }
     $zip = Join-Path $root 'Nooir-Hub-Windows-local-QA.zip'
     Push-Location $root
