@@ -1,0 +1,52 @@
+name: Assemble accepted personal Windows source kit
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-personal-source-kit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect exact accepted source wrapper and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir kit
+          gh api repos/toshio2011/mihon-nooir/actions/runs/49437698624 > accepted.json
+          python -c 'import json; r=json.load(open("accepted.json")); assert r["head_sha"]=="37fea93fe9c1db8cfd8a7b8e3a0942e0c7702c98" and r["conclusion"]=="success"'
+          git fetch --no-tags --depth=1 origin 37fea93fe9c1db8cfd8a7b8e3a0942e0c7702c98
+          git show 37fea93fe9c1db8cfd8a7b8e3a0942e0c7702c98:tools/distribution-audit/build-local-unified-windows.ps1 > kit/build-local-unified-windows.ps1
+          cp tools/distribution-audit/PERSONAL_SOURCE_KIT.md kit/README.md
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/15560562217/zip > kit/prior-inventory.zip
+          printf '%s  %s\n' 553f3069ab4e69ab32c4302705c24793b3c94a18fb9f3af7b4f22f086641dcac kit/prior-inventory.zip | sha256sum -c -
+          python - <<'PY'
+          import pathlib, zipfile
+          with zipfile.ZipFile('kit/prior-inventory.zip') as z:
+              assert len(z.infolist())<10000
+              assert sum(i.file_size for i in z.infolist())<32*1024*1024
+              assert z.testzip() is None
+              for i in z.infolist():
+                  if i.is_dir(): continue
+                  p=pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and '..' not in p.parts
+                  assert p.suffix.lower() in ('.txt','.json','.md','.csv','.xml','.log','.sha256','.pom','.properties'), i.filename
+                  z.read(i).decode('utf-8-sig')
+              assert 'regenerated-stub-entries.txt' in z.namelist()
+          print('PASS: source-only kit includes exact validated wrapper and verified text-only metadata; no executable.')
+          PY
+          (cd kit && sha256sum README.md build-local-unified-windows.ps1 prior-inventory.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-hub-personal-windows-SOURCE-BUILD-KIT
+          path: kit/
+          if-no-files-found: error
+          retention-days: 30
