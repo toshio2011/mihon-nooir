@@ -27,5 +27,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p egress-classes
-          javac -Xlint:all -Werror -d egress-classes tools/webview-egress/SourceEgress.java tools/webview-egress/SourceEgressTest.java
+          javac -Xlint:all -Werror -d egress-classes tools/webview-egress/*.java
           java -cp egress-classes nooir.webview.egress.SourceEgressTest
+          java -cp egress-classes nooir.webview.egress.SourceConnectGatewayTest
