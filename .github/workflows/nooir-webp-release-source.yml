@@ -1,0 +1,44 @@
+name: Resolve exact WebP release and native source
+on:
+  push:
+    branches: [audit/nooir-owner-combined-delivery-20261211]
+    paths: ['.github/workflows/nooir-webp-release-source.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve pinned publisher source and accepted native evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/toshio2011/mihon-nooir/actions/artifacts/16711579094/zip > webp-review.zip
+          printf '%s  %s\n' e5301b2331f5379bbfdcd4c9b11b860f0ab07f7d77e31f3f84db93d18af7c3f3 webp-review.zip | sha256sum -c -
+          git init webp-source
+          git -C webp-source fetch --depth=1 https://github.com/usefulness/webp-imageio.git refs/tags/v0.11.0
+          git -C webp-source checkout --detach FETCH_HEAD
+          test "$(git -C webp-source rev-parse HEAD)" = 24d455f3283dc79cd351922422c8acec8bd6b6a2
+          git init libwebp-source
+          git -C libwebp-source fetch --depth=1 https://github.com/webmproject/libwebp.git refs/tags/v1.6.0
+          git -C libwebp-source checkout --detach FETCH_HEAD
+          test "$(git -C libwebp-source rev-parse HEAD)" = 4fa21912338357f89e4fd51cf2368325b59e9bd9
+      - name: Verify committed native bytes and retain source only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/distribution-audit/review_webp_release_source.py webp-source libwebp-source webp-review.zip webp-release-source
+          (cd webp-release-source && sha256sum *.zip *.txt *.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nooir-exact-webp-release-source-review-NOT-CLEARED
+          path: webp-release-source/
+          if-no-files-found: error
+          retention-days: 30
