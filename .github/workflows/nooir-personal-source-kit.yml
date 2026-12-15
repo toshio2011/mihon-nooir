@@ -38,7 +38,7 @@ jobs:
                   if i.is_dir(): continue
                   p=pathlib.PurePosixPath(i.filename)
                   assert not p.is_absolute() and '..' not in p.parts
-                  assert p.suffix.lower() in ('.txt','.json','.md','.csv','.xml','.log','.sha256','.pom','.properties'), i.filename
+                  assert p.name == 'SHA256SUMS' or p.suffix.lower() in ('.txt','.json','.md','.csv','.xml','.log','.sha256','.pom','.properties'), i.filename
                   z.read(i).decode('utf-8-sig')
               assert 'regenerated-stub-entries.txt' in z.namelist()
           print('PASS: source-only kit includes exact validated wrapper and verified text-only metadata; no executable.')
