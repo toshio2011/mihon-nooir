@@ -310,6 +310,15 @@ def main():
             }
             ctx.session.maxTextMessageSize = 8192L
         }""")
+    # A delayed CEF callback must never broadcast into a newer guarded session.
+    # Capture the original connection, not the current driver or global client set.
+    content=replace_exact(content,"            driver = KcefWebView()", """            driver = if (policy.enabled) {
+                KcefWebView { event ->
+                    if (clients[ctx.sessionId()] === ctx) {
+                        runCatching { notifyClient(ctx, event) }
+                    }
+                }
+            } else KcefWebView()""")
     content=replace_exact(content,"    override fun removeClient(ctx: WsContext) {\n        super.removeClient(ctx)", """    @Synchronized
     override fun removeClient(ctx: WsContext) {
         if (!clients.containsKey(ctx.sessionId())) return
@@ -353,6 +362,11 @@ def main():
     content=p.read_text(encoding="utf-8")
     content=replace_exact(content,"            val ua = System.getProperty(\"http.agent\")", """            if (!NooirNativeWebViewPolicy.current.urlAllowed(request.url)) return true
             val ua = System.getProperty("http.agent")""")
+    content=replace_exact(content,"class KcefWebView {", """class KcefWebView(private val emit: (String) -> Unit = WebView::notifyAllClients) {""")
+    assert content.count("WebView.notifyAllClients(")==6
+    content=content.replace("WebView.notifyAllClients(","emit(")
+    # Correct the inherited press/release mapping for guarded sessions only.
+    content=replace_exact(content,"                    \"mouseup\" -> MouseEvent.MOUSE_PRESSED", """                    "mouseup" -> if (NooirNativeWebViewPolicy.current.enabled) MouseEvent.MOUSE_RELEASED else MouseEvent.MOUSE_PRESSED""")
     content=replace_exact(content,"import org.cef.browser.CefRendering", """import org.cef.browser.CefRendering
 import org.cef.browser.CefRequestContext""")
     content=replace_exact(content,"    private var browser: CefBrowser? = null", """    private var browser: CefBrowser? = null

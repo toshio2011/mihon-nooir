@@ -39,6 +39,8 @@ fun main(args: Array<String>) {
     val keyHits=AtomicInteger()
     val rootRequests=AtomicInteger()
     val rootCookieLeaks=AtomicInteger()
+    val secondCookieReceived=CountDownLatch(1)
+    val secondInputReceived=CountDownLatch(1)
     val allowedProbe=CountDownLatch(1)
     val probesFinished=CountDownLatch(1)
     denied.createContext("/"){ex->
@@ -64,6 +66,8 @@ fun main(args: Array<String>) {
                 if ("nooir_qa=synthetic" in cookie) rootCookieLeaks.incrementAndGet()
             }
             if ("nooir_qa=synthetic" in cookie) cookieReceived.countDown()
+            if (path == "/second-cookie" && "nooir_qa=second" in cookie) secondCookieReceived.countDown()
+            if (path == "/second-input" && exchange.requestURI.rawQuery == "value=a") secondInputReceived.countDown()
             if (path == "/mouse") { mouseHits.incrementAndGet(); mouseReceived.countDown() }
             if (path == "/key") { keyHits.incrementAndGet(); keyReceived.countDown() }
             if (path == "/allowed") allowedProbe.countDown()
@@ -75,14 +79,16 @@ fun main(args: Array<String>) {
                 return@createContext
             }
             val body = if (path == "/") {
-                exchange.responseHeaders.add("Set-Cookie", "nooir_qa=synthetic; Path=/; SameSite=Lax")
+                val second = exchange.requestURI.rawQuery == "session=second"
+                exchange.responseHeaders.add("Set-Cookie", "nooir_qa="+(if(second)"second" else "synthetic")+"; Path=/; SameSite=Lax")
                 """<!doctype html><html><head><title>Nooir KCEF fixture</title></head>
                 <body style="margin:0;background:#2477aa;color:white">
-                <div style="position:absolute;left:20px;top:20px;width:400px;height:100px;background:#ee7733"></div>
+                <div style="position:absolute;left:20px;top:20px;width:400px;height:100px;background:${if(second)"#33aa55" else "#ee7733"}"></div>
                 <input id="input" autofocus style="position:absolute;top:150px;left:20px"/>
                 <script>document.addEventListener('mousedown',()=>fetch('/mouse'));
                 document.addEventListener('keydown',()=>fetch('/key'));
-                fetch('/cookie');
+                fetch('${if(second)"/second-cookie" else "/cookie"}');
+                ${if(second)"""document.getElementById('input').addEventListener('input',e=>fetch('/second-input?value='+encodeURIComponent(e.target.value)));""" else ""}
                 ${if(guarded)"""Promise.allSettled([fetch('/allowed'),fetch('$deniedUrl'),fetch('/redirect')]).then(()=>fetch('/probes-finished'));""" else ""}
                 </script></body></html>"""
             } else "ok"
@@ -206,6 +212,7 @@ fun main(args: Array<String>) {
             val clientFrame=CountDownLatch(1)
             val clientStopped=CountDownLatch(1)
             val clientLoaded=CountDownLatch(1)
+            val foreignFrame=AtomicInteger()
             val rootBefore=rootRequests.get()
             val mouseBefore=mouseHits.get()
             val keyBefore=keyHits.get()
@@ -214,8 +221,12 @@ fun main(args: Array<String>) {
                 when(event) {
                     SourceWebViewProtocol.Event.Pong -> clientReady.countDown()
                     is SourceWebViewProtocol.Event.Loaded -> if(event.status==200 && !event.failed) clientLoaded.countDown()
-                    is SourceWebViewProtocol.Event.Frame -> if(event.image.width==800 && event.image.height==600 &&
-                        (event.image.getRGB(30,30) and 0xffffff)==0xee7733) clientFrame.countDown()
+                    is SourceWebViewProtocol.Event.Frame -> if(event.image.width==800 && event.image.height==600) {
+                        when(event.image.getRGB(30,30) and 0xffffff) {
+                            0x33aa55 -> clientFrame.countDown()
+                            0xee7733 -> foreignFrame.incrementAndGet()
+                        }
+                    }
                     else -> Unit
                 }
             }, { clientStopped.countDown() },fixtureConfig)
@@ -232,13 +243,15 @@ fun main(args: Array<String>) {
                 clientWait(clientReady,"authenticated handshake")
                 check(runCatching{client.send(SourceWebViewProtocol.ping())}.isFailure)
                 check(runCatching{client.navigate(deniedUrl)}.isFailure)
-                client.navigate(pageUrl+"/").get(15,TimeUnit.SECONDS)
+                client.navigate(pageUrl+"/?session=second").get(15,TimeUnit.SECONDS)
                 clientWait(clientLoaded,"loaded fixture")
                 clientWait(clientFrame,"decoded native browser pixels")
                 check(rootRequests.get()>rootBefore && rootCookieLeaks.get()==0) {
                     "A newly created guarded session reused cookies from the previous browser context"
                 }
-                println("PASS: guarded native browser session did not inherit prior session cookies")
+                clientWait(secondCookieReceived,"new session cookie")
+                check(foreignFrame.get()==0){"Prior browser frame reached the new guarded client"}
+                println("PASS: guarded native browser session did not inherit prior session cookies or rendered frames")
                 client.sendMouse("mousedown",35,165).get(15,TimeUnit.SECONDS)
                 client.sendMouse("mouseup",35,165).get(15,TimeUnit.SECONDS)
                 client.sendKey("keydown","a").get(15,TimeUnit.SECONDS)
@@ -246,6 +259,8 @@ fun main(args: Array<String>) {
                 val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
                 while((mouseHits.get()<=mouseBefore || keyHits.get()<=keyBefore) && System.nanoTime()<until) Thread.sleep(100)
                 check(mouseHits.get()>mouseBefore && keyHits.get()>keyBefore)
+                clientWait(secondInputReceived,"actual input field value")
+                check(foreignFrame.get()==0)
                 check(deniedHits.get()==0)
                 println("PASS: real guarded desktop client authenticated, loaded, rendered and delivered input; raw/off-origin sends rejected")
             } finally {client.close()}
