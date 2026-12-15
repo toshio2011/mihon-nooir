@@ -5,6 +5,7 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.Proxy;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Objects;
@@ -101,7 +102,7 @@ public final class SourceEgress {
      * verification. This raw TCP socket is not permission to send plaintext. */
     public Socket connect(String requestUrl) throws IOException {
         InetSocketAddress pinned = authorize(requestUrl);
-        Socket socket = new Socket();
+        Socket socket = new Socket(Proxy.NO_PROXY);
         try {
             socket.connect(pinned, 5000);
             socket.setSoTimeout(15000);

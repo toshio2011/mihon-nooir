@@ -50,6 +50,10 @@ public final class SourceEgressTest {
                 .authorize("https://source.example/"));
         reject(() -> new SourceEgress("https://source.example", h -> { throw new IOException("DNS failed"); })
                 .authorize("https://source.example/"));
+        reject(() -> new SourceEgress("https://source.example", h -> new InetAddress[33])
+                .authorize("https://source.example/"));
+        reject(() -> new SourceEgress("https://source.example", h -> new InetAddress[]{null})
+                .authorize("https://source.example/"));
         AtomicInteger rebind = new AtomicInteger();
         SourceEgress changing = new SourceEgress("https://source.example", h -> new InetAddress[]{
                 ip(rebind.getAndIncrement() == 0 ? "93.184.216.34" : "127.0.0.1")});
