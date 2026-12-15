@@ -394,6 +394,26 @@ import org.cef.browser.CefRequestContext""")
         assert not target.exists()
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
+    # The guarded browser must never auto-download a replacement engine.
+    cef_manager="server/src/main/kotlin/suwayomi/tachidesk/server/util/CEFManager.kt"
+    assert git(root,"hash-object",cef_manager)==git(root,"rev-parse",PIN+":"+cef_manager)
+    p=root/cef_manager
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"            if (!isInstallationValid(releaseFile)) {\n                downloadRelease(cefDir)", """            if (System.getenv("NOOIR_NATIVE_WEBVIEW_TOKEN") != null ||
+                System.getenv("NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN") != null) {
+                NooirVerifiedCefRuntime.verify(
+                    cefDir,
+                    Path(applicationDirs.dataRoot) / "nooir-cef-layout.json",
+                    System.getenv("NOOIR_VERIFIED_CEF_LAYOUT_SHA256"),
+                )
+                check(isInstallationValid(releaseFile)) { "Verified CEF release incompatible" }
+                logger.info { "PASS: guarded CEF runtime verified before native initialization; download forbidden" }
+            } else if (!isInstallationValid(releaseFile)) {
+                downloadRelease(cefDir)""")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    target=root/"server/src/main/kotlin/suwayomi/tachidesk/server/util/NooirVerifiedCefRuntime.kt"
+    assert not target.exists()
+    shutil.copyfile(ROOT/"tools/backend-unified/NooirVerifiedCefRuntime.kt",target)
     git(root,"diff","--check")
     print("PASS: reconstructed unified backend and opt-in native fixture session guards")
 if __name__=="__main__":

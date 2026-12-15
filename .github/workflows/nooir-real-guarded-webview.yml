@@ -70,6 +70,10 @@ jobs:
           python .github/scripts/stage-portable-cef.py $review $archive $stage $materials
           if ($LASTEXITCODE -ne 0) { throw 'Verified CEF staging failed' }
           "NOOIR_QA_VERIFIED_CEF_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $layout = Join-Path $materials 'installed-layout.json'
+          $layoutSha = (Get-FileHash -LiteralPath $layout -Algorithm SHA256).Hash.ToLowerInvariant()
+          "NOOIR_QA_VERIFIED_CEF_LAYOUT=$layout" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "NOOIR_VERIFIED_CEF_LAYOUT_SHA256=$layoutSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Compile guarded backend and exercise actual Windows native engine
         shell: pwsh
         run: |

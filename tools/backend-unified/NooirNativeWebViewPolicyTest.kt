@@ -36,4 +36,30 @@ class NooirNativeWebViewPolicyTest {
         assertTrue(policy.eventAllowed(WebView.JsEventMessage("keydown",0f,0f,key="Enter")))
         assertFalse(policy.eventAllowed(WebView.JsEventMessage("keydown",0f,0f,key="unbounded")))
     }
+
+    @Test fun guardedRuntimeRejectsMissingModifiedOrUnexpectedFiles(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+        val runtime=java.nio.file.Files.createDirectory(root.resolve("runtime"))
+        val layout=root.resolve("layout.json")
+        fun hash(bytes:ByteArray)=java.util.HexFormat.of().formatHex(
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        val names=listOf("release","libcef.dll","jcef.dll")
+        for (name in names) java.nio.file.Files.writeString(runtime.resolve(name),name)
+        val manifest=names.joinToString(",",prefix="{\"entries\":{",postfix="}}") { name ->
+            "\"$name\":{\"bytes\":${name.length},\"sha256\":\"${hash(name.toByteArray())}\"}"
+        }
+        java.nio.file.Files.writeString(layout,manifest)
+        val pin=hash(manifest.toByteArray())
+        fun verify(digest:String?=pin)=suwayomi.tachidesk.server.util.NooirVerifiedCefRuntime.verify(runtime,layout,digest)
+        verify()
+        assertThrows(IllegalArgumentException::class.java) { verify(null) }
+        assertThrows(IllegalArgumentException::class.java) { verify("0".repeat(64)) }
+        java.nio.file.Files.writeString(runtime.resolve("libcef.dll"),"tampered!!")
+        assertThrows(IllegalArgumentException::class.java) { verify() }
+        java.nio.file.Files.writeString(runtime.resolve("libcef.dll"),"libcef.dll")
+        java.nio.file.Files.writeString(runtime.resolve("extra.dll"),"extra")
+        assertThrows(IllegalArgumentException::class.java) { verify() }
+        java.nio.file.Files.delete(runtime.resolve("extra.dll"))
+        java.nio.file.Files.delete(runtime.resolve("jcef.dll"))
+        assertThrows(IllegalArgumentException::class.java) { verify() }
+    }
 }

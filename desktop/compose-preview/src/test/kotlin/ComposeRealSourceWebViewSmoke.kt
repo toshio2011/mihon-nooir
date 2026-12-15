@@ -40,8 +40,13 @@ fun main(args: Array<String>) {
             File(staged,"libcef.dll").isFile && File(staged,"jcef.dll").isFile)
         val target=root.resolve("bin/kcef").toFile()
         check(!target.exists() && staged.copyRecursively(target,overwrite=false))
-        println("PASS: staged verified publisher CEF before backend startup")
+        val layout = File(requireNotNull(System.getenv("NOOIR_QA_VERIFIED_CEF_LAYOUT"))).canonicalFile
+        val pin = requireNotNull(System.getenv("NOOIR_VERIFIED_CEF_LAYOUT_SHA256"))
+        check(SuwayomiProcessManager.sha256(layout) == pin)
+        Files.copy(layout.toPath(),root.resolve("nooir-cef-layout.json"))
+        println("PASS: staged verified publisher CEF and pinned layout before backend startup")
     }
+    require(!guarded || staged != null) { "Guarded QA requires verified bundled CEF" }
     val page = HttpServer.create(InetSocketAddress("127.0.0.1", if(guarded)18080 else 0), 0)
     val denied=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
     val deniedHits=AtomicInteger()

@@ -181,6 +181,10 @@ jobs:
           python .github/scripts/stage-portable-cef.py $review $archive $stage $materials
           if ($LASTEXITCODE -ne 0) { throw 'Verified CEF staging failed' }
           "NOOIR_QA_VERIFIED_CEF_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $layout = Join-Path $materials 'installed-layout.json'
+          $layoutSha = (Get-FileHash -LiteralPath $layout -Algorithm SHA256).Hash.ToLowerInvariant()
+          "NOOIR_QA_VERIFIED_CEF_LAYOUT=$layout" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "NOOIR_VERIFIED_CEF_LAYOUT_SHA256=$layoutSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build isolated Windows portable image and exercise actual launcher
         shell: pwsh
         run: |
@@ -225,6 +229,7 @@ jobs:
             python tools/distribution-audit/bundle_verified_cef.py $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $env:RUNNER_TEMP 'nooir-cef-materials') $bundle
             if ($LASTEXITCODE -ne 0) { throw 'CEF bundle assembly failed' }
             $env:NOOIR_QA_VERIFIED_CEF_DIR = (Resolve-Path (Join-Path $bundle 'runtime')).Path
+            $env:NOOIR_QA_VERIFIED_CEF_LAYOUT = (Resolve-Path (Join-Path $bundle 'materials/installed-layout.json')).Path
 
             if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service listening' }
             $qa = Join-Path $env:RUNNER_TEMP ('nooir-unified-packaged-' + [guid]::NewGuid().ToString())
