@@ -1,0 +1,76 @@
+name: Actual guarded native WebView acceptance
+on:
+  push:
+    branches: [fix/nooir-native-webview-guard-20261212, integration/nooir-final-candidate-20261215]
+    paths:
+      - 'tools/backend-unified/apply_unified.py'
+      - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
+      - 'desktop/compose-preview/src/main/kotlin/SourceWebViewProtocol.kt'
+      - 'desktop/compose-preview/src/test/kotlin/ComposeSourceWebViewSmoke.kt'
+      - '.github/workflows/nooir-real-guarded-webview.yml'
+permissions:
+  contents: read
+jobs:
+  actual-guarded-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: '40bc5da57820324ed0ae724cbbc020cc4673b594'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Reconstruct exact guarded backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/backend-unified/apply_unified.py upstream
+          git -C upstream diff --check
+      - name: Prepare stub generator
+        shell: pwsh
+        run: |
+          if (!(Get-Command zip -ErrorAction SilentlyContinue)) {
+            choco install zip --version=3.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'zip preparation failed' }
+          }
+      - name: Regenerate pinned compatibility stubs
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          bash ../tools/backend-unified/regenerate_stubs.sh
+      - name: Compile guarded backend and exercise actual Windows native engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location upstream
+          try {
+            & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar
+            if ($LASTEXITCODE -ne 0) { throw 'Guarded backend compilation failed' }
+          } finally { Pop-Location }
+          $jars = @(Get-ChildItem -LiteralPath upstream/server/build -Filter 'Suwayomi-Server-*.jar' -File)
+          if ($jars.Count -ne 1) { throw 'Expected exact same-job JAR' }
+          $jar = Join-Path $env:RUNNER_TEMP 'Suwayomi-Server-v2.4.2366.jar'
+          Copy-Item -LiteralPath $jars[0].FullName -Destination $jar
+          $env:NOOIR_PATCHED_SERVER_SHA = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:NOOIR_NATIVE_WEBVIEW_TOKEN = (python -c 'import secrets;print(secrets.token_hex(32))').Trim()
+          Write-Host "::add-mask::$env:NOOIR_NATIVE_WEBVIEW_TOKEN"
+          $env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN = 'http://127.0.0.1:18080'
+          try {
+            gradle -p desktop/compose-preview qaSourceWebViewProtocol qaRealSourceWebView "-PqaBackendJar=$jar" --no-daemon --stacktrace
+            if ($LASTEXITCODE -ne 0) { throw 'Actual guarded Windows engine acceptance failed' }
+          } finally {
+            Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
+          }

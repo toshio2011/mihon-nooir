@@ -294,7 +294,107 @@ def main():
         assert not target.exists()
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
+    # Separate opt-in native fixture guard; normal WebUI mode is not activated
+    # or replaced by this candidate. No public-site browsing is enabled.
+    webview="server/src/main/kotlin/suwayomi/tachidesk/global/impl/WebView.kt"
+    assert git(root,"hash-object",webview)==git(root,"rev-parse",PIN+":"+webview)
+    p=root/webview
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"    override fun addClient(ctx: WsContext) {", """    @Synchronized
+    override fun addClient(ctx: WsContext) {
+        val policy=NooirNativeWebViewPolicy.current
+        if (policy.enabled) {
+            if (!policy.admit(ctx.headerMap()) || clients.isNotEmpty()) {
+                ctx.closeSession(1008, "Native session refused")
+                return
+            }
+            ctx.session.maxTextMessageSize = 8192L
+        }""")
+    # A delayed CEF callback must never broadcast into a newer guarded session.
+    # Capture the original connection, not the current driver or global client set.
+    content=replace_exact(content,"            driver = KcefWebView()", """            driver = if (policy.enabled) {
+                KcefWebView { event ->
+                    if (clients[ctx.sessionId()] === ctx) {
+                        runCatching { notifyClient(ctx, event) }
+                    }
+                }
+            } else KcefWebView()""")
+    content=replace_exact(content,"    override fun removeClient(ctx: WsContext) {\n        super.removeClient(ctx)", """    @Synchronized
+    override fun removeClient(ctx: WsContext) {
+        if (!clients.containsKey(ctx.sessionId())) return
+        super.removeClient(ctx)""")
+    content=replace_exact(content,"    override fun handleRequest(ctx: WsMessageContext) {\n        val dr = driver ?: return", """    @Synchronized
+    override fun handleRequest(ctx: WsMessageContext) {
+        if (!clients.containsKey(ctx.sessionId())) {
+            ctx.closeSession(1008, "Session not owned")
+            return
+        }
+        val policy=NooirNativeWebViewPolicy.current
+        if (!policy.messageLength(ctx.message().length)) {
+            ctx.closeSession(1009, "Message too large")
+            return
+        }
+        val dr = driver ?: return""")
+    content=replace_exact(content,"                    val url = event.url\n                    dr.loadUrl(url)", """                    val url = event.url
+                    require(policy.urlAllowed(url) && policy.dimensions(event.width,event.height))
+                    dr.loadUrl(url)""")
+    content=replace_exact(content,"                is ResizeMessage -> {\n                    dr.resize", """                is ResizeMessage -> {
+                    require(policy.dimensions(event.width,event.height))
+                    dr.resize""")
+    content=replace_exact(content,"                is JsEventMessage -> {\n                    dr.event", """                is JsEventMessage -> {
+                    require(policy.eventAllowed(event))
+                    dr.event""")
+    content=replace_exact(content,"                is JsPasteMessage -> {\n                    dr.paste", """                is JsPasteMessage -> {
+                    require(!policy.enabled)
+                    dr.paste""")
+    content=replace_exact(content,"                is JsCopyMessage -> {\n                    dr.copy", """                is JsCopyMessage -> {
+                    require(!policy.enabled)
+                    dr.copy""")
+    start=content.index("            logger.warn(e) { \"Failed to deserialize client request:")
+    end=content.index("\n",start)
+    content=content[:start]+"""            // Never print page input, clipboard, URLs, or token in errors.
+            logger.warn { "WebView request rejected" }
+            if (policy.enabled) ctx.closeSession(1008, "Invalid native request")"""+content[end:]
+    p.write_text(content,encoding="utf-8",newline="\n")
+    kcef="server/src/main/kotlin/suwayomi/tachidesk/global/impl/KcefWebView.kt"
+    assert git(root,"hash-object",kcef)==git(root,"rev-parse",PIN+":"+kcef)
+    p=root/kcef
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"            val ua = System.getProperty(\"http.agent\")", """            if (!NooirNativeWebViewPolicy.current.urlAllowed(request.url)) return true
+            val ua = System.getProperty("http.agent")""")
+    content=replace_exact(content,"class KcefWebView {", """class KcefWebView(private val emit: (String) -> Unit = WebView::notifyAllClients) {""")
+    assert content.count("WebView.notifyAllClients(")==6
+    content=content.replace("WebView.notifyAllClients(","emit(")
+    # Correct the inherited press/release mapping for guarded sessions only.
+    content=replace_exact(content,"                    \"mouseup\" -> MouseEvent.MOUSE_PRESSED", """                    "mouseup" -> if (NooirNativeWebViewPolicy.current.enabled) MouseEvent.MOUSE_RELEASED else MouseEvent.MOUSE_PRESSED""")
+    content=replace_exact(content,"import org.cef.browser.CefRendering", """import org.cef.browser.CefRendering
+import org.cef.browser.CefRequestContext""")
+    content=replace_exact(content,"    private var browser: CefBrowser? = null", """    private var browser: CefBrowser? = null
+    // Explicit non-global context for the opt-in guarded session only.
+    private var isolatedContext: CefRequestContext? = null""")
+    content=replace_exact(content,"        logger.debug { \"Start loading cookies\" }", """        if (NooirNativeWebViewPolicy.current.enabled) {
+            isolatedContext = CefRequestContext.createContext(null)
+            check(isolatedContext?.isGlobal == false) { "Guarded browser context must not be global" }
+        }
+        logger.debug { "Start loading cookies" }""")
+    content=replace_exact(content,"        kcefClient = null\n    }", """        kcefClient = null
+        isolatedContext?.dispose()
+        isolatedContext = null
+    }""")
+    content=replace_exact(content,"                    // NOTE: with a context, we don't seem to be getting any cookies", """                    // No global context fallback is permitted in guarded mode.
+                    if (NooirNativeWebViewPolicy.current.enabled) requireNotNull(isolatedContext) else null,""")
+    content=replace_exact(content,"        CefCookieManager.getGlobalManager().apply {", """        if (!NooirNativeWebViewPolicy.current.enabled) CefCookieManager.getGlobalManager().apply {""")
+    content=replace_exact(content,"        if (browser == null) return\n        logger.trace { \"Start cookie flush\" }", """        if (browser == null || NooirNativeWebViewPolicy.current.enabled) return
+        logger.trace { "Start cookie flush" }""")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    for relative,name in [
+        ("server/src/main/kotlin/suwayomi/tachidesk/global/impl/NooirNativeWebViewPolicy.kt","NooirNativeWebViewPolicy.kt"),
+        ("server/src/test/kotlin/suwayomi/tachidesk/global/impl/NooirNativeWebViewPolicyTest.kt","NooirNativeWebViewPolicyTest.kt")]:
+        target=root/relative
+        assert not target.exists()
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
     git(root,"diff","--check")
-    print("PASS: independently pinned extension security, restore repair, note bridge and conditional progress reconstructed together")
+    print("PASS: reconstructed unified backend and opt-in native fixture session guards")
 if __name__=="__main__":
     main()

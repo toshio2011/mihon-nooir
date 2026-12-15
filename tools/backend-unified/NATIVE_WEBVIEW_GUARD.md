@@ -1,0 +1,5 @@
+# Native WebView security checkpoint
+
+This separate source candidate is based on 7a5683e. It does not activate a native UI or change the managed process launcher. When both native-fixture environment variables are absent the existing WebUI remains available; stale/nonmember sessions cannot send or remove the active driver. Opt-in fixture mode requires a random 64-hex header token and absent Origin, refuses a competing client, bounds messages/dimensions/input, refuses clipboard operations, redacts invalid-message logs and limits requested resource URLs to one numeric loopback fixture origin. Cookie import/flush to the extension store is disabled in fixture mode.
+
+This is NOT public-site network isolation or complete cookie isolation (CEF still has a global cookie manager). Real upgraded KCEF handshake, owner rejection, redirect/resource behavior, native renderer input, cookie isolation and actual public HTTPS DNS/IP enforcement remain required before activation. Do not enable fixture mode on a real library. No binary upload or new package rebuild is triggered. The narrow Windows test compiles the backend and exercises policy admission/bounds only.
