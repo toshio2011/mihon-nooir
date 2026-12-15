@@ -31,7 +31,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'nooir-personal-wrapper'
-          # Verify same accepted seeded fixture, copied Java runtime and capture diagnostics on failure.
+          # Wrapper first proves strict-mode/optional GraphQL field compatibility; then exercises the actual isolated launcher.
           & ./tools/distribution-audit/build-local-unified-windows.ps1 -BuildRoot $root -VerifyLauncher
           $proof = Join-Path $root 'inventory'
           $log = Get-Content -LiteralPath (Join-Path $proof 'local-launcher-proof.txt') -Raw

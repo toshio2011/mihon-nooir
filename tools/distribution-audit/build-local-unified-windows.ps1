@@ -12,6 +12,30 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# The frozen launcher verifier predates strict mode. GraphQL success
+# legitimately omits "errors"; strict mode makes its property access throw,
+# and its readiness polling catches and discards that exception. Keep strict
+# mode for this wrapper, but run the existing verifier in its intended scope.
+function Invoke-LocalLauncherVerification {
+  param([Parameter(Mandatory=$true)][hashtable]$Arguments)
+  Set-StrictMode -Off
+  & ./desktop/windows/verify-launcher.ps1 @Arguments
+}
+# Self-contained regression probe: reproduce the exact successful GraphQL
+# response shape and verify that the scoped compatibility rule accepts it.
+$successResponse = '{"data":{"sources":{"nodes":[{"id":"0"}]}}}' | ConvertFrom-Json
+$strictRejected = $false
+try { $null = $successResponse.errors } catch { $strictRejected = $true }
+if (!$strictRejected) { throw 'Expected strict mode to reject an absent optional GraphQL errors property' }
+$compatReady = & {
+  Set-StrictMode -Off
+  !$successResponse.errors -and $null -ne $successResponse.data.sources.nodes
+}
+if (!$compatReady) { throw 'Verifier compatibility regression: successful GraphQL response rejected' }
+$stillStrict = $false
+try { $null = $successResponse.errors } catch { $stillStrict = $true }
+if (!$stillStrict) { throw 'Wrapper strict-mode protection was lost' }
+Write-Host 'PASS: GraphQL optional-errors regression reproduced; verifier compatibility scope preserves wrapper strict mode'
 if ($PSVersionTable.PSVersion.Major -lt 7 -or $env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required' }
 $root = [IO.Path]::GetFullPath($BuildRoot)
 if (Test-Path -LiteralPath $root) { throw 'Choose a new build directory' }
@@ -148,7 +172,7 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
         $env:MIHONNOOIR_PATCHED_BACKEND_QA = '1'
         $title = "Nooir Hub · $((Get-Content config/version.txt -Raw).Trim())-preview · Compose experiment"
         $exe = Join-Path $portable 'MihonNooir-Compose-Preview.exe'
-        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -CancelManagedSetup
+        Invoke-LocalLauncherVerification @{ExePath=$exe;ExpectedTitle=$title;ExistingQaDataDir=$smoke;CancelManagedSetup=$true}
         if (Test-Path -LiteralPath (Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar')) { throw 'Cancelled setup populated managed cache' }
         # Same local fixture as the successful consolidated staging run.
         # Never read or write the user's real library.
@@ -165,10 +189,10 @@ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
             } finally { $graphics.Dispose(); $bitmap.Dispose() }
           }
         }
-        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -InstallManagedBackend -SeedManagedPersistence
+        Invoke-LocalLauncherVerification @{ExePath=$exe;ExpectedTitle=$title;ExistingQaDataDir=$smoke;RequireManagedBackend=$true;InstallManagedBackend=$true;SeedManagedPersistence=$true}
         $cache = Join-Path $smoke 'server-cache/nooir-owned-upload-qa/Suwayomi-Server-v2.4.2366.jar'
         if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) { throw 'Local launcher cache differs' }
-        & ./desktop/windows/verify-launcher.ps1 -ExePath $exe -ExpectedTitle $title -ExistingQaDataDir $smoke -RequireManagedBackend -VerifyManagedPersistence
+        Invoke-LocalLauncherVerification @{ExePath=$exe;ExpectedTitle=$title;ExistingQaDataDir=$smoke;RequireManagedBackend=$true;VerifyManagedPersistence=$true}
         $serverLog = Join-Path $smoke 'managed-suwayomi/server-output.log'
         if (!(Test-Path -LiteralPath $serverLog)) { throw 'Owned backend log missing' }
         if (@(Select-String -LiteralPath $serverLog -SimpleMatch 'PASS: owned backend exited normally through private stdin pipe').Count -ne 2) { throw 'Expected two normal owned backend exits' }
