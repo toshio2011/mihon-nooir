@@ -162,6 +162,25 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest'
           if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
+      - name: Stage independently verified pinned CEF runtime for packaged browser acceptance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $review = Join-Path $env:RUNNER_TEMP 'cef-review.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'cef-publisher.tar.gz'
+          $stage = Join-Path $env:RUNNER_TEMP 'nooir-verified-cef'
+          $materials = Join-Path $env:RUNNER_TEMP 'nooir-cef-materials'
+          # Use cmd redirection to preserve ZIP bytes on Windows.
+          cmd /d /c "gh api repos/toshio2011/mihon-nooir/actions/artifacts/16182342918/zip > `"$review`""
+          if ($LASTEXITCODE -ne 0) { throw 'CEF review download failed' }
+          if ((Get-FileHash -LiteralPath $review -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4fac41a8b668339ffdc19701fe4ebd1aeac1df318aad1e14af4d367515719763') { throw 'CEF review digest mismatch' }
+          curl.exe --fail --location --retry 3 --max-time 300 'https://cache-redirector.jetbrains.com/intellij-jbr/jbr_jcef-25.0.4-windows-x64-b508.27.tar.gz' -o $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned publisher CEF archive unavailable' }
+          python .github/scripts/stage-portable-cef.py $review $archive $stage $materials
+          if ($LASTEXITCODE -ne 0) { throw 'Verified CEF staging failed' }
+          "NOOIR_QA_VERIFIED_CEF_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build isolated Windows portable image and exercise actual launcher
         shell: pwsh
         run: |
@@ -199,6 +218,14 @@ jobs:
             Copy-Item -LiteralPath $jar -Destination "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar"
             if ((Get-FileHash -LiteralPath "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Bundled checksum differs' }
             if (!(Test-Path "$image/backend-java/bin/java.exe")) { throw 'Missing bundled Java' }
+            # Bundle only exact publisher files and reviewed notice materials.
+            $bundle = Join-Path $image 'backend-cef'
+            python -m unittest discover -s tools/distribution-audit -p test_bundle_verified_cef.py
+            if ($LASTEXITCODE -ne 0) { throw 'CEF bundle regression failed' }
+            python tools/distribution-audit/bundle_verified_cef.py $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $env:RUNNER_TEMP 'nooir-cef-materials') $bundle
+            if ($LASTEXITCODE -ne 0) { throw 'CEF bundle assembly failed' }
+            $env:NOOIR_QA_VERIFIED_CEF_DIR = (Resolve-Path (Join-Path $bundle 'runtime')).Path
+
             if (Get-NetTCPConnection -LocalPort 4567 -State Listen -ErrorAction SilentlyContinue) { throw 'Unrelated service listening' }
             $qa = Join-Path $env:RUNNER_TEMP ('nooir-unified-packaged-' + [guid]::NewGuid().ToString())
             $cache = Join-Path $qa 'server-cache/nooir-owned-upload-qa'
@@ -245,6 +272,20 @@ jobs:
             $expectedRestart = "PASS: actual packaged managed backend preserved manga=$($seedState.mangaId) chapter=$($seedState.chapterId) bookmark=true page=1 across restart"
             if ((Get-Content -LiteralPath $seedProof -Raw).Trim() -cne $expectedSeed -or (Get-Content -LiteralPath $restartProof -Raw).Trim() -cne $expectedRestart) { throw 'Persistence proof identity mismatch' }
             Write-Host "PASS: packaged standalone candidate fresh setup, cancellation, restart, persistence and separate cache; backend SHA256 $expected"
+            # Exercise the actual bundled JAR and CEF files, not the staging source.
+            $env:NOOIR_PATCHED_SERVER_SHA = $expected
+            $env:NOOIR_NATIVE_WEBVIEW_TOKEN = (python -c 'import secrets;print(secrets.token_hex(32))').Trim()
+            Write-Host "::add-mask::$env:NOOIR_NATIVE_WEBVIEW_TOKEN"
+            $env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN = 'http://127.0.0.1:18080'
+            try {
+              $bundledJar = (Resolve-Path "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar").Path
+              gradle -p desktop/compose-preview qaSourceWebViewProtocol qaRealSourceWebView "-PqaBackendJar=$bundledJar" --no-daemon --stacktrace
+              if ($LASTEXITCODE -ne 0) { throw 'Bundled CEF fixture acceptance failed' }
+              python tools/distribution-audit/bundle_verified_cef.py --verify-only $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $bundle 'materials') $bundle
+              if ($LASTEXITCODE -ne 0) { throw 'Packaged CEF mutated during acceptance' }
+            } finally {
+              Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
+            }
             # Inventory the same bytes that just passed acceptance. Keep only
             # source/provenance and notices, never the executable package.
             $proof = Join-Path $env:GITHUB_WORKSPACE 'unified-distribution-evidence'
@@ -253,6 +294,8 @@ jobs:
             if ($upstream -ne '40bc5da57820324ed0ae724cbbc020cc4673b594') { throw 'Backend source pin changed' }
             python tools/distribution-audit/inventory_package.py $image $proof --application-commit $application --backend-commit $upstream
             if ($LASTEXITCODE -ne 0) { throw 'Exact package inventory failed' }
+            Copy-Item -LiteralPath (Join-Path $bundle 'materials') -Destination (Join-Path $proof 'cef-reviewed-materials') -Recurse
+            [IO.File]::WriteAllText((Join-Path $proof 'cef-fixture-status.txt'),'PASS: exact bundled CEF bytes exercised by guarded fixture smoke; no production activation or distribution clearance.')
             [IO.File]::WriteAllText((Join-Path $proof 'application-commit.txt'),$application)
             [IO.File]::WriteAllText((Join-Path $proof 'upstream-commit.txt'),$upstream)
             [IO.File]::WriteAllText((Join-Path $proof 'backend-sha256.txt'),$expected)
