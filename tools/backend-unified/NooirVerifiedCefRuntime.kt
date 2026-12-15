@@ -42,8 +42,17 @@ internal object NooirVerifiedCefRuntime {
         val entries = manifest.getValue("entries").jsonObject
         require(entries.size in 3..2000 &&
             entries.keys.containsAll(listOf("release", "libcef.dll", "jcef.dll")))
-        val root = runtime.toAbsolutePath().normalize()
-        require(Files.isDirectory(root, NOFOLLOW_LINKS) && root.toRealPath() == root)
+        // Windows temporary directories may arrive via a short-name or
+        // differently spelled ancestor. Canonicalize that ancestor first,
+        // then compare the final component and every descendant against the
+        // real root. Do not accept a link/junction as the runtime itself.
+        val requested = runtime.toAbsolutePath().normalize()
+        require(Files.isDirectory(requested, NOFOLLOW_LINKS) && !Files.isSymbolicLink(requested)) {
+            "CEF runtime directory missing or linked"
+        }
+        val root = requested.toRealPath()
+        val expectedRoot = requested.parent.toRealPath().resolve(requested.fileName)
+        require(root == expectedRoot) { "CEF runtime root redirects elsewhere" }
         val expected = mutableSetOf<String>()
         for ((relative, value) in entries) {
             require(relative.isNotEmpty() && relative.length <= 512 &&
@@ -52,7 +61,7 @@ internal object NooirVerifiedCefRuntime {
             require(expected.add(relative.lowercase(Locale.ROOT)))
             val path = root.resolve(relative).normalize()
             require(path.startsWith(root) && Files.isRegularFile(path, NOFOLLOW_LINKS) &&
-                path.toRealPath() == path)
+                path.toRealPath() == path) { "CEF runtime member missing or linked: $relative" }
             val record = value.jsonObject
             val size = record.getValue("bytes").jsonPrimitive.long
             val sha = record.getValue("sha256").jsonPrimitive.content
@@ -64,7 +73,9 @@ internal object NooirVerifiedCefRuntime {
         val seen = mutableSetOf<String>()
         Files.walk(root).use { stream ->
             stream.forEach { path ->
-                require(path.toRealPath() == path && !Files.isSymbolicLink(path))
+                require(path.toRealPath() == path && !Files.isSymbolicLink(path)) {
+                    "CEF runtime contains a redirected path"
+                }
                 if (!Files.isDirectory(path, NOFOLLOW_LINKS)) {
                     require(Files.isRegularFile(path, NOFOLLOW_LINKS))
                     val name = root.relativize(path).joinToString("/") { it.toString() }

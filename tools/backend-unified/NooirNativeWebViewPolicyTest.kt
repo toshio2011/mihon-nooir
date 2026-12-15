@@ -51,6 +51,9 @@ class NooirNativeWebViewPolicyTest {
         val pin=hash(manifest.toByteArray())
         fun verify(digest:String?=pin)=suwayomi.tachidesk.server.util.NooirVerifiedCefRuntime.verify(runtime,layout,digest)
         verify()
+        // Accept harmless spelling differences in the directory ancestors.
+        suwayomi.tachidesk.server.util.NooirVerifiedCefRuntime.verify(
+            root.resolve(".").resolve("runtime"),layout,pin)
         assertThrows(IllegalArgumentException::class.java) { verify(null) }
         assertThrows(IllegalArgumentException::class.java) { verify("0".repeat(64)) }
         java.nio.file.Files.writeString(runtime.resolve("libcef.dll"),"tampered!!")
