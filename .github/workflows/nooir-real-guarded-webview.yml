@@ -51,6 +51,25 @@ jobs:
           set -euo pipefail
           export PATH="/c/ProgramData/chocolatey/bin:$PATH"
           bash ../tools/backend-unified/regenerate_stubs.sh
+      - name: Stage independently verified pinned CEF runtime for browser acceptance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $review = Join-Path $env:RUNNER_TEMP 'cef-review.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'cef-publisher.tar.gz'
+          $stage = Join-Path $env:RUNNER_TEMP 'nooir-verified-cef'
+          $materials = Join-Path $env:RUNNER_TEMP 'nooir-cef-materials'
+          # Use cmd redirection to preserve ZIP bytes on Windows.
+          cmd /d /c "gh api repos/toshio2011/mihon-nooir/actions/artifacts/16182342918/zip > `"$review`""
+          if ($LASTEXITCODE -ne 0) { throw 'CEF review download failed' }
+          if ((Get-FileHash -LiteralPath $review -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4fac41a8b668339ffdc19701fe4ebd1aeac1df318aad1e14af4d367515719763') { throw 'CEF review digest mismatch' }
+          curl.exe --fail --location --retry 3 --max-time 300 'https://cache-redirector.jetbrains.com/intellij-jbr/jbr_jcef-25.0.4-windows-x64-b508.27.tar.gz' -o $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned publisher CEF archive unavailable' }
+          python desktop/backend-repair/stage-portable-cef.py $review $archive $stage $materials
+          if ($LASTEXITCODE -ne 0) { throw 'Verified CEF staging failed' }
+          "NOOIR_QA_VERIFIED_CEF_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Compile guarded backend and exercise actual Windows native engine
         shell: pwsh
         run: |

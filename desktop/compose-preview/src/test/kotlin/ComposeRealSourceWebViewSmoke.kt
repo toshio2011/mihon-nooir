@@ -31,6 +31,17 @@ fun main(args: Array<String>) {
     check(digest.matches(Regex("[0-9a-f]{64}")) && SuwayomiProcessManager.sha256(jar)==digest)
     check(!guarded || (token?.matches(Regex("[0-9a-f]{64}"))==true && fixture=="http://127.0.0.1:18080"))
     val root = Files.createTempDirectory("nooir-kcef-qa-")
+    // CI supplies the previously reviewed publisher runtime. Avoid upstream
+    // anonymous release API discovery (which returned HTTP 403 in integration).
+    // The staging script independently verifies archive and every file hash.
+    val staged = System.getenv("NOOIR_QA_VERIFIED_CEF_DIR")?.let { File(it).canonicalFile }
+    if (staged != null) {
+        require(guarded && staged.isDirectory && File(staged,"release").isFile &&
+            File(staged,"libcef.dll").isFile && File(staged,"jcef.dll").isFile)
+        val target=root.resolve("bin/kcef").toFile()
+        check(!target.exists() && staged.copyRecursively(target,overwrite=false))
+        println("PASS: staged verified publisher CEF before backend startup")
+    }
     val page = HttpServer.create(InetSocketAddress("127.0.0.1", if(guarded)18080 else 0), 0)
     val denied=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
     val deniedHits=AtomicInteger()
