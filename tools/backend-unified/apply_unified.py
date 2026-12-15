@@ -353,6 +353,22 @@ def main():
     content=p.read_text(encoding="utf-8")
     content=replace_exact(content,"            val ua = System.getProperty(\"http.agent\")", """            if (!NooirNativeWebViewPolicy.current.urlAllowed(request.url)) return true
             val ua = System.getProperty("http.agent")""")
+    content=replace_exact(content,"import org.cef.browser.CefRendering", """import org.cef.browser.CefRendering
+import org.cef.browser.CefRequestContext""")
+    content=replace_exact(content,"    private var browser: CefBrowser? = null", """    private var browser: CefBrowser? = null
+    // Explicit non-global context for the opt-in guarded session only.
+    private var isolatedContext: CefRequestContext? = null""")
+    content=replace_exact(content,"        logger.debug { \"Start loading cookies\" }", """        if (NooirNativeWebViewPolicy.current.enabled) {
+            isolatedContext = CefRequestContext.createContext(null)
+            check(isolatedContext?.isGlobal == false) { "Guarded browser context must not be global" }
+        }
+        logger.debug { "Start loading cookies" }""")
+    content=replace_exact(content,"        kcefClient = null\n    }", """        kcefClient = null
+        isolatedContext?.dispose()
+        isolatedContext = null
+    }""")
+    content=replace_exact(content,"                    // NOTE: with a context, we don't seem to be getting any cookies", """                    // No global context fallback is permitted in guarded mode.
+                    if (NooirNativeWebViewPolicy.current.enabled) requireNotNull(isolatedContext) else null,""")
     content=replace_exact(content,"        CefCookieManager.getGlobalManager().apply {", """        if (!NooirNativeWebViewPolicy.current.enabled) CefCookieManager.getGlobalManager().apply {""")
     content=replace_exact(content,"        if (browser == null) return\n        logger.trace { \"Start cookie flush\" }", """        if (browser == null || NooirNativeWebViewPolicy.current.enabled) return
         logger.trace { "Start cookie flush" }""")

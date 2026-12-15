@@ -3,6 +3,7 @@ on:
   push:
     branches: [fix/nooir-native-webview-guard-20261212]
     paths:
+      - 'tools/backend-unified/apply_unified.py'
       - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
       - 'desktop/compose-preview/src/main/kotlin/SourceWebViewProtocol.kt'
       - 'desktop/compose-preview/src/test/kotlin/ComposeSourceWebViewSmoke.kt'

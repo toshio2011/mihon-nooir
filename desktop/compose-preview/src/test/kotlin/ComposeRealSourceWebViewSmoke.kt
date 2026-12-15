@@ -37,6 +37,8 @@ fun main(args: Array<String>) {
     val redirectHits=AtomicInteger()
     val mouseHits=AtomicInteger()
     val keyHits=AtomicInteger()
+    val rootRequests=AtomicInteger()
+    val rootCookieLeaks=AtomicInteger()
     val allowedProbe=CountDownLatch(1)
     val probesFinished=CountDownLatch(1)
     denied.createContext("/"){ex->
@@ -57,6 +59,10 @@ fun main(args: Array<String>) {
         try {
             val path = exchange.requestURI.path
             val cookie = exchange.requestHeaders.getFirst("Cookie").orEmpty()
+            if (path == "/") {
+                rootRequests.incrementAndGet()
+                if ("nooir_qa=synthetic" in cookie) rootCookieLeaks.incrementAndGet()
+            }
             if ("nooir_qa=synthetic" in cookie) cookieReceived.countDown()
             if (path == "/mouse") { mouseHits.incrementAndGet(); mouseReceived.countDown() }
             if (path == "/key") { keyHits.incrementAndGet(); keyReceived.countDown() }
@@ -200,6 +206,7 @@ fun main(args: Array<String>) {
             val clientFrame=CountDownLatch(1)
             val clientStopped=CountDownLatch(1)
             val clientLoaded=CountDownLatch(1)
+            val rootBefore=rootRequests.get()
             val mouseBefore=mouseHits.get()
             val keyBefore=keyHits.get()
             val fixtureConfig=SourceWebViewProtocol.GuardedFixture(requireNotNull(token),requireNotNull(fixture))
@@ -228,6 +235,10 @@ fun main(args: Array<String>) {
                 client.navigate(pageUrl+"/").get(15,TimeUnit.SECONDS)
                 clientWait(clientLoaded,"loaded fixture")
                 clientWait(clientFrame,"decoded native browser pixels")
+                check(rootRequests.get()>rootBefore && rootCookieLeaks.get()==0) {
+                    "A newly created guarded session reused cookies from the previous browser context"
+                }
+                println("PASS: guarded native browser session did not inherit prior session cookies")
                 client.sendMouse("mousedown",35,165).get(15,TimeUnit.SECONDS)
                 client.sendMouse("mouseup",35,165).get(15,TimeUnit.SECONDS)
                 client.sendKey("keydown","a").get(15,TimeUnit.SECONDS)
