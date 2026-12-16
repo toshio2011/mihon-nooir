@@ -4,6 +4,7 @@ import pathlib
 import tempfile
 import unittest
 import zipfile
+import warnings
 from inventory_package import inspect
 
 class InventoryTest(unittest.TestCase):
@@ -33,6 +34,28 @@ class InventoryTest(unittest.TestCase):
                 inspect(package, package / "evidence", "a"*40, "b"*40)
             with self.assertRaises(ValueError):
                 inspect(package, base / "evidence", "a"*40, "b"*40)
+
+    def test_duplicate_classes_and_notices_are_separately_hashed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            package = base / "package"
+            package.mkdir()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(package / "shadow.jar", "w") as jar:
+                    for name, value in [("example/A.class", b"same"), ("example/A.class", b"same"),
+                                        ("example/B.class", b"first"), ("example/B.class", b"second"),
+                                        ("META-INF/NOTICE", b"one"), ("META-INF/NOTICE", b"two")]:
+                        jar.writestr(name, value)
+            result = inspect(package, base / "evidence", "a"*40, "b"*40)
+            groups = {row["member"]: row for row in result["duplicateArchiveGroups"]}
+            self.assertEqual(groups["example/A.class"]["status"], "IDENTICAL_BYTES")
+            self.assertEqual(groups["example/B.class"]["status"], "DISTINCT_BYTES")
+            self.assertEqual(groups["META-INF/NOTICE"]["status"], "DISTINCT_BYTES")
+            self.assertEqual([x["sha256"] for x in groups["example/B.class"]["occurrences"]],
+                             [hashlib.sha256(x).hexdigest() for x in [b"first", b"second"]])
+            self.assertEqual(len(result["reviewItems"]), 3)
+            self.assertEqual(result["status"], "INVENTORIED_NOT_CLEARED")
 
     def test_external_directory_link_not_followed(self):
         with tempfile.TemporaryDirectory() as temp:

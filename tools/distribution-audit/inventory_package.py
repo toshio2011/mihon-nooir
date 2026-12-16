@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inventory actual unpacked Nooir distribution bytes; not license clearance."""
 import argparse
+from collections import Counter, defaultdict
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import zipfile
 MAX_NOTICE = 2 * 1024 * 1024
 MAX_ENTRIES = 250_000
 MAX_NESTED = 512 * 1024 * 1024
+MAX_DUPLICATE_BYTES = 512 * 1024 * 1024
 
 def digest(stream):
     h = hashlib.sha256()
@@ -53,7 +55,8 @@ def inspect(root, out, app_commit, backend_commit):
     out.mkdir(parents=True)
     notices = out / "notices"
     notices.mkdir()
-    files, members, errors = [], [], []
+    files, members, errors, duplicate_groups = [], [], [], []
+    duplicate_bytes = 0
     count = 0
     def save_notice(data):
         h = hashlib.sha256(data).hexdigest()
@@ -62,11 +65,14 @@ def inspect(root, out, app_commit, backend_commit):
             dest.write_bytes(data)
         return h
     def archive(file, name):
-        nonlocal count
+        nonlocal count, duplicate_bytes
         try:
             with zipfile.ZipFile(file) as z:
+                entries = z.infolist()
+                multiplicity = Counter(item.filename for item in entries if not item.is_dir())
+                group = defaultdict(list)
                 seen = set()
-                for item in z.infolist():
+                for item in entries:
                     count += 1
                     if count > MAX_ENTRIES:
                         raise ValueError("Archive entry limit exceeded")
@@ -76,6 +82,15 @@ def inspect(root, out, app_commit, backend_commit):
                     if item.filename in seen:
                         errors.append({"path": name, "member": item.filename, "reason": "duplicate entry"})
                     seen.add(item.filename)
+                    if multiplicity[item.filename] > 1:
+                        occurrence = {"bytes": item.file_size, "crc32": f"{item.CRC:08x}"}
+                        if item.file_size <= MAX_NESTED and duplicate_bytes + item.file_size <= MAX_DUPLICATE_BYTES:
+                            duplicate_bytes += item.file_size
+                            with z.open(item) as stream:
+                                occurrence["sha256"] = digest(stream)
+                        else:
+                            occurrence["status"] = "duplicate digest limit exceeded"
+                        group[item.filename].append(occurrence)
                     if kind not in ("notice", "native", "archive") and not re.fullmatch(r"META-INF/maven/.+/pom\.(properties|xml)", item.filename):
                         continue
                     if kind == "other":
@@ -97,6 +112,12 @@ def inspect(root, out, app_commit, backend_commit):
                         if kind == "archive":
                             errors.append({"path": name, "member": item.filename, "reason": "nested archive requires separate review"})
                     members.append(row)
+                for member, occurrences in sorted(group.items()):
+                    hashes = {item.get("sha256") for item in occurrences}
+                    state = ("UNRESOLVED_LIMIT" if None in hashes else
+                             "IDENTICAL_BYTES" if len(hashes) == 1 else "DISTINCT_BYTES")
+                    duplicate_groups.append({"archive": name, "member": member,
+                                             "occurrences": occurrences, "status": state})
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
             errors.append({"path": name, "reason": type(exc).__name__ + ": " + str(exc)})
     def walk_regular_candidates():
@@ -143,11 +164,13 @@ def inspect(root, out, app_commit, backend_commit):
         "backendSource": backend_commit,
         "files": files,
         "selectedArchiveMembers": members,
+        "duplicateArchiveGroups": duplicate_groups,
         "reviewItems": errors,
         "status": "INVENTORIED_NOT_CLEARED",
         "limitations": [
             "Inventory is not a license determination or authorization to redistribute.",
             "Shaded dependencies can lack their original Maven metadata and notice files.",
+            "Duplicate members are individually hashed up to the scan budget; identical bytes do not confer license or runtime clearance.",
             "Nested archives require separate review; source and runtime build materials must be matched separately.",
             "Package must be immutable during scanning; source commits are caller-supplied and require independent build provenance.",
         ],

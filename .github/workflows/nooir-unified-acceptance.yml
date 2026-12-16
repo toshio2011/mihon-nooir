@@ -226,6 +226,8 @@ jobs:
             $bundle = Join-Path $image 'backend-cef'
             python -m unittest discover -s tools/distribution-audit -p test_bundle_verified_cef.py
             if ($LASTEXITCODE -ne 0) { throw 'CEF bundle regression failed' }
+            python -m unittest discover -s tools/distribution-audit -p test_inventory_package.py
+            if ($LASTEXITCODE -ne 0) { throw 'Distribution inventory regression failed' }
             python tools/distribution-audit/bundle_verified_cef.py $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $env:RUNNER_TEMP 'nooir-cef-materials') $bundle
             if ($LASTEXITCODE -ne 0) { throw 'CEF bundle assembly failed' }
             $env:NOOIR_QA_VERIFIED_CEF_DIR = (Resolve-Path (Join-Path $bundle 'runtime')).Path
