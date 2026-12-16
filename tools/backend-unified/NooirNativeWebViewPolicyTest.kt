@@ -18,6 +18,19 @@ class NooirNativeWebViewPolicyTest {
         assertFalse(NooirNativeWebViewPolicy(token,"https://example.org").admit(mapOf("X-Nooir-WebView-Token" to token)))
         assertTrue(NooirNativeWebViewPolicy(null,null).admit(emptyMap()))
     }
+    @Test fun packagedBackendRefusesLegacyAndFixtureBrowserRoutes() {
+        for (locked in listOf(NooirNativeWebViewPolicy(null,null,true),
+            NooirNativeWebViewPolicy(token,fixture,true))) {
+            assertTrue(locked.enabled)
+            assertFalse(locked.admit(emptyMap()))
+            assertFalse(locked.admit(mapOf("X-Nooir-WebView-Token" to token)))
+            assertFalse(locked.urlAllowed("$fixture/page"))
+            assertFalse(locked.urlAllowed("https://example.org/"))
+            assertFalse(locked.messageLength(1))
+            assertFalse(locked.dimensions(800,600))
+            assertFalse(locked.eventAllowed(WebView.JsEventMessage("keydown",0f,0f,key="Enter")))
+        }
+    }
     @Test fun fixtureScopeAndBoundedInput() {
         assertTrue(policy.urlAllowed("$fixture/page?test=1"))
         for (url in listOf("https://example.org","http://localhost:18080/page","http://127.0.0.1:18081/page",

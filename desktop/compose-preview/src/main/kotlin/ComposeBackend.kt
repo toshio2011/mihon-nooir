@@ -65,6 +65,7 @@ internal class ComposeBackendSession : Closeable {
         javaExecutable = if (isReleaseBundle) releaseJava ?: backendJava() else backendJava(),
         expectedJarSha256 = releaseDigest ?: if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
         gracefulOwnedShutdown = patchedQa || isReleaseBundle,
+        releaseBackend = isReleaseBundle,
     )
 
     // jpackage can strip native launch commands from its UI runtime.

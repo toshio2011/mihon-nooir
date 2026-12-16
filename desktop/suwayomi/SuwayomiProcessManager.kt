@@ -33,6 +33,8 @@ class SuwayomiProcessManager(
     private val expectedJarSha256: String = OFFICIAL_JAR_SHA256,
     // Opt-in packaged QA only until lifecycle acceptance is complete.
     private val gracefulOwnedShutdown: Boolean = false,
+    // Release-only: reject the original unconfined native browser API.
+    private val releaseBackend: Boolean = false,
 ) : Closeable {
     companion object {
         const val PINNED_VERSION = "v2.4.2366"
@@ -58,13 +60,13 @@ class SuwayomiProcessManager(
         const val DEFAULT_PORT = 4567
 
         /** Pure command construction, independently testable without spawning a JVM. */
-        fun command(javaExe: Path, jar: Path, dataRoot: Path, port: Int): List<String> {
+        fun command(javaExe: Path, jar: Path, dataRoot: Path, port: Int, releaseBackend: Boolean = false): List<String> {
             require(port in 1024..65535) { "Suwayomi managed port must be 1024..65535" }
             require(jar.fileName.toString() == PINNED_JAR) {
                 "Only the explicitly pinned Suwayomi $PINNED_VERSION server jar is supported"
             }
-            return listOf(
-                javaExe.toAbsolutePath().normalize().toString(),
+            return listOf(javaExe.toAbsolutePath().normalize().toString()) +
+                (if (releaseBackend) listOf("-Dnooir.owned.release=true") else emptyList()) + listOf(
                 "-Dsuwayomi.tachidesk.config.server.rootDir=${dataRoot.toAbsolutePath().normalize()}",
                 "-Dsuwayomi.tachidesk.config.server.ip=127.0.0.1",
                 "-Dsuwayomi.tachidesk.config.server.port=$port",
@@ -147,7 +149,7 @@ class SuwayomiProcessManager(
             Files.createDirectories(root)
             val log = root.resolve("server-output.log")
             check(ownedLauncher == null) { "Previous owned backend has not been cleaned up" }
-            val baseArgs = command(javaExecutable, jar.toPath(), root, port)
+            val baseArgs = command(javaExecutable, jar.toPath(), root, port, releaseBackend)
             val launcher = if (gracefulOwnedShutdown) createOwnedLauncher() else null
             val args = if (launcher == null) baseArgs else baseArgs.dropLast(2) + listOf(
                 "-cp", jar.toPath().toAbsolutePath().normalize().toString() + File.pathSeparator +
@@ -156,7 +158,12 @@ class SuwayomiProcessManager(
                 jar.toPath().toAbsolutePath().normalize().toString(),
             )
             try {
-                owned = ProcessBuilder(args)
+                owned = ProcessBuilder(args).apply {
+                    if (releaseBackend) {
+                        environment().remove("NOOIR_NATIVE_WEBVIEW_TOKEN")
+                        environment().remove("NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN")
+                    }
+                }
                     .directory(root.toFile())
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
