@@ -93,10 +93,12 @@ static void probe(unsigned short allowed, unsigned short denied, unsigned short 
     Socket udp(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     auto address = endpoint("127.0.0.1", allowed);
     const char marker = 'x';
-    require(sendto(udp.value, &marker, 1, 0, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR,
-        "UDP unexpectedly sent");
-    blocked(WSAGetLastError(), "UDP");
-    std::puts("PASS: WFP exact loopback TCP allowed; other IPv4 address, port, IPv6 and UDP denied");
+    // UDP can report successful local submission before WFP discards the
+    // datagram. Parent verifies delivery at a live bound UDP canary.
+    int sent = sendto(udp.value, &marker, 1, 0, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    if (sent == SOCKET_ERROR) blocked(WSAGetLastError(), "UDP");
+    else require(sent == 1, "UDP submission");
+    std::puts("PASS: WFP exact loopback TCP allowed; other IPv4 address, port and IPv6 denied");
 }
 static FWPM_FILTER_CONDITION0 cond(const GUID& key, FWP_MATCH_TYPE match, FWP_DATA_TYPE type) {
     FWPM_FILTER_CONDITION0 c{};
@@ -204,9 +206,31 @@ int wmain(int argc, wchar_t** argv) {
             require(listen(six.value,8) == 0, "IPv6 listen");
             int size=sizeof(addr);
             require(getsockname(six.value,reinterpret_cast<sockaddr*>(&addr),&size) == 0, "IPv6 getsockname");
+            Socket udpCanary(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            auto udpAddress = endpoint("127.0.0.1", allowed);
+            require(bind(udpCanary.value, reinterpret_cast<sockaddr*>(&udpAddress), sizeof(udpAddress)) == 0,
+                "bind UDP canary");
+            auto udpReady = [&](long seconds) {
+                fd_set readable; FD_ZERO(&readable); FD_SET(udpCanary.value, &readable);
+                timeval timeout{seconds,0};
+                int result = select(0,&readable,nullptr,nullptr,&timeout);
+                require(result != SOCKET_ERROR, "UDP canary select");
+                return result > 0;
+            };
             Engine engine;
             install(engine,path,allowed);
             child(path,allowed,denied,ntohs(addr.sin6_port));
+            require(!udpReady(2), "blocked child UDP reached live canary");
+            // Positive control: the same UDP port must receive an unfiltered
+            // parent's marker. This proves the canary itself was functional.
+            Socket udpParent(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            const char control = 'p';
+            require(sendto(udpParent.value,&control,1,0,reinterpret_cast<sockaddr*>(&udpAddress),sizeof(udpAddress)) == 1,
+                "parent UDP control send");
+            require(udpReady(2), "parent UDP control missing");
+            char part{};
+            require(recv(udpCanary.value,&part,1,0) == 1 && part == control, "unexpected UDP canary payload");
+            std::puts("PASS: child UDP datagram dropped while parent control delivered");
             // Parent remains outside the path-scoped rule.
             require(probe4("127.0.0.1",denied) == 0, "parent network changed");
         } catch (...) { DeleteFileW(path.c_str()); throw; }
