@@ -64,7 +64,7 @@ jobs:
           ./gradlew --no-daemon --max-workers=2 \
             "-Dorg.gradle.jvmargs=-Xmx${heap_mb}m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
             -Pkotlin.compiler.execution.strategy=in-process --stacktrace :server:shadowJar :server:test \
-            --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest' --tests '*NooirCookieScopeTest'
+            --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest' --tests '*NooirCookieScopeTest' --tests '*NooirSourceHandoffTest'
             ) 2>&1 | tee "$RUNNER_TEMP/nooir-backend-build.log"; then
               break
             fi
@@ -160,7 +160,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest' --tests '*NooirCookieScopeTest'
+          & ./gradlew.bat --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' '-Pkotlin.compiler.execution.strategy=in-process' --stacktrace :server:shadowJar :server:test --tests '*PortableNotesRoundTripTest' --tests '*BackupFlagsRoundTripTest' --tests '*CategoryOrderRoundTripTest' --tests '*NooirRemoteProgressTest' --tests '*NooirCookieScopeTest' --tests '*NooirSourceHandoffTest'
           if ($LASTEXITCODE -ne 0) { throw 'Windows backend build or regression failed' }
       - name: Stage independently verified pinned CEF runtime for packaged browser acceptance
         shell: pwsh

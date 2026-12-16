@@ -331,6 +331,38 @@ def main():
     assert not cookie_test.exists()
     cookie_test.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(ROOT/"tools/backend-unified/NooirCookieScopeTest.kt",cookie_test)
+    # Route the default HttpSource client through a source-instance-local jar
+    # only after a one-time internal handoff. No public browser API is enabled.
+    source="server/src/main/kotlin/eu/kanade/tachiyomi/source/online/HttpSource.kt"
+    assert git(root,"hash-object",source)==git(root,"rev-parse",PIN+":"+source)
+    p=root/source
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"import eu.kanade.tachiyomi.network.NetworkHelper",
+        "import eu.kanade.tachiyomi.network.NetworkHelper\nimport eu.kanade.tachiyomi.network.NooirSourceCookies")
+    content=replace_exact(content,"open val client: OkHttpClient get() = network.client",
+        "open val client: OkHttpClient get() = NooirSourceCookies.clientFor(this, network.client)")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    getsource="server/src/main/kotlin/suwayomi/tachidesk/manga/impl/util/source/GetSource.kt"
+    assert git(root,"hash-object",getsource)==git(root,"rev-parse",PIN+":"+getsource)
+    p=root/getsource
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"import eu.kanade.tachiyomi.source.Source\n",
+        "import eu.kanade.tachiyomi.source.Source\nimport eu.kanade.tachiyomi.network.NooirSourceCookies\n")
+    content=replace_exact(content,"            sourceCache[it.id] = it as HttpSource",
+        """            (sourceCache.put(it.id, it as HttpSource) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+    content=replace_exact(content,"        sourceCache += sourcePair",
+        """        (sourceCache.put(sourcePair.first, sourcePair.second) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+    content=replace_exact(content,"        sourceCache.remove(sourceId)",
+        """        (sourceCache.remove(sourceId) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+    content=replace_exact(content,"            sourceCache.remove(id)","            unregisterSource(id)")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    for relative,name in [
+        ("server/src/main/kotlin/eu/kanade/tachiyomi/network/NooirSourceCookies.kt","NooirSourceCookies.kt"),
+        ("server/src/test/kotlin/eu/kanade/tachiyomi/network/NooirSourceHandoffTest.kt","NooirSourceHandoffTest.kt")]:
+        target=root/relative
+        assert not target.exists()
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
     # Separate opt-in native fixture guard; normal WebUI mode is not activated
     # or replaced by this candidate. No public-site browsing is enabled.
     webview="server/src/main/kotlin/suwayomi/tachidesk/global/impl/WebView.kt"
