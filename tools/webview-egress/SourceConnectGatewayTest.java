@@ -42,7 +42,8 @@ public final class SourceConnectGatewayTest {
             String auth = "Basic " + Base64.getEncoder().encodeToString(
                     (gateway.username()+":"+gateway.password()).getBytes(StandardCharsets.US_ASCII));
             try (Socket s = request(gateway,"source.example:443",null,"")) {
-                check(readHeader(s).startsWith("HTTP/1.1 407"));
+                String challenge = readHeader(s);
+                check(challenge.startsWith("HTTP/1.1 407") && challenge.contains("Content-Length: 0\r\n"));
             }
             try (Socket s = request(gateway,"source.example:443","Basic wrong","")) {
                 check(readHeader(s).startsWith("HTTP/1.1 407"));
@@ -58,7 +59,11 @@ public final class SourceConnectGatewayTest {
             try (Socket s = request(gateway,"source.example:443",auth,"Proxy-Authorization: "+auth+"\r\n")) {
                 check(readHeader(s).startsWith("HTTP/1.1 400"));
             }
+            try (Socket s = request(gateway,"evil.example:443",null,"")) {
+                check(readHeader(s).startsWith("HTTP/1.1 403"));
+            }
             check(hits.get()==0);
+            check(gateway.stats().challenges()==2 && gateway.stats().denied()==4 && gateway.stats().malformed()==2);
             try (Socket s = request(gateway,"source.example:443",auth,"");
                  Socket remote = echo.accept()) {
                 remote.setSoTimeout(5000);

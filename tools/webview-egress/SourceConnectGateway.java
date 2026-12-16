@@ -22,6 +22,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Single-source loopback CONNECT gateway. TLS stays end-to-end with the browser.
@@ -39,6 +40,17 @@ public final class SourceConnectGateway implements AutoCloseable {
     private final String password;
     private final byte[] authorization;
     private final String authority;
+    private final AtomicInteger accepted = new AtomicInteger();
+    private final AtomicInteger malformed = new AtomicInteger();
+    private final AtomicInteger challenges = new AtomicInteger();
+    private final AtomicInteger denied = new AtomicInteger();
+    private final AtomicInteger tunnels = new AtomicInteger();
+    private final AtomicInteger failures = new AtomicInteger();
+
+    // Diagnostics contain counters only: no addresses, headers or credentials.
+    public record Stats(int accepted, int malformed, int challenges, int denied, int tunnels, int failures) {}
+    public Stats stats() { return new Stats(accepted.get(), malformed.get(), challenges.get(),
+            denied.get(), tunnels.get(), failures.get()); }
 
     public SourceConnectGateway(String origin) throws IOException {
         this(origin, new SourceEgress(origin)::connect);
@@ -87,6 +99,7 @@ public final class SourceConnectGateway implements AutoCloseable {
         while (!closed.get()) {
             try {
                 Socket client = server.accept();
+                accepted.incrementAndGet();
                 if (!slots.tryAcquire()) { closeSocket(client); continue; }
                 if (!own(client)) { slots.release(); continue; }
                 try {
@@ -153,16 +166,19 @@ public final class SourceConnectGateway implements AutoCloseable {
             }
             if (invalid || request.length != 3 || !request[0].equals("CONNECT")
                     || !request[2].equals("HTTP/1.1")) {
-                reply(client, "400 Bad Request", "Connection: close\r\n"); return;
+                malformed.incrementAndGet();
+                reply(client, "400 Bad Request", "Content-Length: 0\r\nConnection: close\r\n"); return;
+            }
+            if (!authority.equalsIgnoreCase(request[1]) || !authority.equalsIgnoreCase(host)) {
+                denied.incrementAndGet();
+                reply(client, "403 Forbidden", "Content-Length: 0\r\nConnection: close\r\n"); return;
             }
             if (supplied == null || !MessageDigest.isEqual(authorization,
                     supplied.getBytes(StandardCharsets.US_ASCII))) {
+                challenges.incrementAndGet();
                 reply(client, "407 Proxy Authentication Required",
-                        "Proxy-Authenticate: Basic realm=\"Nooir source\"\r\nConnection: close\r\n");
+                        "Proxy-Authenticate: Basic realm=\"Nooir source\"\r\nContent-Length: 0\r\nConnection: close\r\n");
                 return;
-            }
-            if (!authority.equalsIgnoreCase(request[1]) || !authority.equalsIgnoreCase(host)) {
-                reply(client, "403 Forbidden", "Connection: close\r\n"); return;
             }
             // SourceEgress resolves and pins the destination; no proxy DNS or fallback.
             upstream = connector.connect("https://" + authority + "/");
@@ -171,13 +187,15 @@ public final class SourceConnectGateway implements AutoCloseable {
             upstream.setSoTimeout(15000);
             reply(client, "200 Connection Established", "");
             established = true;
+            tunnels.incrementAndGet();
             Socket remote = upstream;
             // Closing either direction closes both; no unbounded buffered queue.
             tasks.submit(() -> relay(client, remote));
             relay(remote, client);
         } catch (IOException | RuntimeException failure) {
             if (!established) {
-                try { reply(client, "502 Bad Gateway", "Connection: close\r\n"); }
+                failures.incrementAndGet();
+                try { reply(client, "502 Bad Gateway", "Content-Length: 0\r\nConnection: close\r\n"); }
                 catch (IOException ignored) { /* already closed */ }
             }
         } finally {

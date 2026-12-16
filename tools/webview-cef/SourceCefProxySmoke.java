@@ -9,6 +9,9 @@ import org.cef.browser.CefFrame;
 import org.cef.browser.CefRendering;
 import org.cef.browser.CefRequestContext;
 import org.cef.handler.CefLoadHandler;
+import org.cef.handler.CefLifeSpanHandlerAdapter;
+import org.cef.handler.CefAppHandlerAdapter;
+import org.cef.callback.CefCommandLine;
 import org.cef.handler.CefLoadHandlerAdapter;
 import org.cef.handler.CefRenderHandlerAdapter;
 import org.cef.callback.CefAuthCallback;
@@ -43,7 +46,7 @@ public final class SourceCefProxySmoke {
              })) {
             sink.setSoTimeout(45000);
             canary.setSoTimeout(1500);
-            var handler = new SourceCefProxy(gateway);
+            var callbackProbe = new SourceCefProxy(gateway);
             var credentialCalls = new AtomicInteger();
             var callback = new CefAuthCallback() {
                 @Override public void Continue(String username, String password) {
@@ -52,18 +55,19 @@ public final class SourceCefProxySmoke {
                 }
                 @Override public void cancel() {}
             };
-            check(!handler.getAuthCredentials(null, ORIGIN, false, "127.0.0.1", gateway.port(),
+            check(!callbackProbe.getAuthCredentials(null, ORIGIN, false, "127.0.0.1", gateway.port(),
                 "Nooir source", "basic", callback), "Site auth received proxy credentials");
-            check(!handler.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port()+1,
+            check(!callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port()+1,
                 "Nooir source", "basic", callback), "Wrong proxy got credentials");
-            check(!handler.getAuthCredentials(null, ORIGIN, true, "localhost", gateway.port(),
+            check(!callbackProbe.getAuthCredentials(null, ORIGIN, true, "localhost", gateway.port(),
                 "Nooir source", "basic", callback), "Wrong hostname got credentials");
-            check(!handler.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
+            check(!callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
                 "Other realm", "basic", callback), "Wrong realm got credentials");
             check(credentialCalls.get() == 0, "Unexpected credential exposure");
-            check(handler.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
+            check(callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
                 "Nooir source", "basic", callback), "Expected challenge refused");
             check(credentialCalls.get() == 1, "Expected credentials absent");
+            var handler = new SourceCefProxy(gateway);
             // Same loader and publisher runtime as the pinned backend, but a
             // distinct JVM so these process-wide switches cannot change it.
             System.loadLibrary("jawt");
@@ -79,6 +83,18 @@ public final class SourceCefProxySmoke {
             config.getLoader().loadLibrary("jcef");
             CefApp.setIsRemoteEnabled(config.isRemoteEnabled());
             SystemBootstrap.setLoader(config.getLoader());
+            var switchesApplied = new java.util.concurrent.atomic.AtomicBoolean();
+            // Explicitly verify the native callback received the intended
+            // proxy and bypass-list switches before any browser is created.
+            CefApp.addAppHandler(new CefAppHandlerAdapter(config.getAppArgs()) {
+                @Override public void onBeforeCommandLineProcessing(String type, CefCommandLine command) {
+                    super.onBeforeCommandLineProcessing(type, command);
+                    if (type.isEmpty()) switchesApplied.set(
+                        ("http://127.0.0.1:" + gateway.port()).equals(command.getSwitchValue("proxy-server"))
+                        && "<-loopback>".equals(command.getSwitchValue("proxy-bypass-list"))
+                        && command.hasSwitch("disable-quic"));
+                }
+            });
             check(CefApp.startup(config.getAppArgs()), "CEF startup refused");
             var app = CefApp.getInstance(config.getAppArgs(), settings, config.getServerExe());
             CefClient client = null;
@@ -93,22 +109,32 @@ public final class SourceCefProxySmoke {
                     if (state == CefApp.CefAppState.INITIALIZED) initialized.countDown();
                 });
                 check(initialized.await(35, TimeUnit.SECONDS), "CEF initialization deadline");
+                check(switchesApplied.get(), "Native proxy command-line switches not applied");
                 client = app.createClient();
                 context = CefRequestContext.createContext(null);
                 check(context != null && !context.isGlobal(), "Missing isolated request context");
+                var created = new CountDownLatch(1);
+                client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
+                    @Override public void onAfterCreated(CefBrowser b) { created.countDown(); }
+                });
                 client.addRequestHandler(handler);
                 client.addLoadHandler(new CefLoadHandlerAdapter() {
                     @Override public void onLoadError(CefBrowser b, CefFrame frame, CefLoadHandler.ErrorCode code,
                             String description, String failedUrl) {
-                        if (frame.isMain() && refused.equals(failedUrl)) denied.countDown();
+                        if (frame.isMain()) {
+                            System.out.println("CEF main load error: " + code);
+                            if (refused.equals(failedUrl)) denied.countDown();
+                        }
                     }
                 });
                 var render = new CefRenderHandlerAdapter() {
                     @Override public Rectangle getViewRect(CefBrowser b) { return new Rectangle(0,0,800,600); }
                 };
-                browser = client.createBrowser(ORIGIN + "/",
+                browser = client.createBrowser("about:blank",
                     new CefRendering.CefRenderingWithHandler(render, new JPanel()), false, context);
                 browser.createImmediately();
+                check(created.await(15, TimeUnit.SECONDS), "Browser creation deadline");
+                browser.loadURL(ORIGIN + "/");
                 try (var target = sink.accept()) {
                     target.setSoTimeout(10000);
                     byte[] record = target.getInputStream().readNBytes(6);
@@ -123,6 +149,8 @@ public final class SourceCefProxySmoke {
                 } catch (SocketTimeoutException expected) {}
                 System.out.println("PASS: actual CEF proxy challenge, authenticated CONNECT, TLS ClientHello and loopback bypass refusal");
             } finally {
+                System.out.println("Gateway diagnostics: " + gateway.stats());
+                System.out.println("CEF proxy diagnostics: " + handler.diagnostics());
                 if (browser != null) browser.close(true);
                 if (client != null) client.dispose();
                 if (context != null) context.dispose();
