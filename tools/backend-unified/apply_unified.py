@@ -302,6 +302,18 @@ def main():
     assert git(root,"hash-object",cookie_store)==git(root,"rev-parse",PIN+":"+cookie_store)
     p=root/cookie_store
     content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,"import android.content.Context","import android.content.Context\nimport android.content.SharedPreferences")
+    content=replace_exact(content,
+        """class PersistentCookieStore(
+    context: Context,
+) : CookieStore {
+    private val cookieMap = mutableMapOf<String, List<Cookie>>()
+    private val prefs = context.getSharedPreferences("cookie_store", Context.MODE_PRIVATE)""",
+        """class PersistentCookieStore internal constructor(
+    private val prefs: SharedPreferences,
+) : CookieStore {
+    constructor(context: Context) : this(context.getSharedPreferences("cookie_store", Context.MODE_PRIVATE))
+    private val cookieMap = mutableMapOf<String, List<Cookie>>()""")
     content=replace_exact(content,
         """            cookieMap.entries
                 .filter {
