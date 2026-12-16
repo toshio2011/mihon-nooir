@@ -122,7 +122,10 @@ def inspect(root, out, app_commit, backend_commit):
             errors.append({"path": name, "reason": type(exc).__name__ + ": " + str(exc)})
     def walk_regular_candidates():
         # Prune directory links/junctions before recursion, including on Windows.
-        for directory, dirs, names in os.walk(root, topdown=True, followlinks=False):
+        def raise_walk_error(exc):
+            raise exc
+
+        for directory, dirs, names in os.walk(root, topdown=True, followlinks=False, onerror=raise_walk_error):
             parent = pathlib.Path(directory)
             for name in sorted(dirs):
                 child = parent / name

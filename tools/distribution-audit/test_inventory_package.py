@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 import warnings
+from unittest.mock import patch
 from inventory_package import inspect
 
 class InventoryTest(unittest.TestCase):
@@ -72,6 +73,23 @@ class InventoryTest(unittest.TestCase):
             result = inspect(package, base / "evidence", "a"*40, "b"*40)
             self.assertEqual(result["files"], [])
             self.assertEqual(result["reviewItems"], [{"path": "linked", "reason": "symlink/junction not inventoried"}])
+
+    def test_unreadable_subtree_does_not_produce_partial_inventory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            root = base / "package"
+            root.mkdir()
+            out = base / "evidence"
+
+            def walk(_root, *, topdown, followlinks, onerror=None):
+                yield str(root), ["runtime"], []
+                if onerror:
+                    onerror(PermissionError(13, "Permission denied", str(root / "runtime")))
+
+            with patch("inventory_package.os.walk", side_effect=walk):
+                with self.assertRaises(PermissionError):
+                    inspect(root, out, "a"*40, "b"*40)
+            self.assertFalse((out / "inventory.json").exists())
 
 if __name__ == "__main__":
     unittest.main()
