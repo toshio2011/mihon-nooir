@@ -95,7 +95,7 @@ public final class SourceCefProxySmoke {
                 commands.writeInt(canary.getLocalPort());
                 commands.writeUTF(gateway.password());
                 commands.flush();
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(85);
                 Socket target = null;
                 while (target == null && System.nanoTime() < deadline && worker.isAlive()) {
                     try { target = sink.accept(); }
@@ -218,6 +218,26 @@ public final class SourceCefProxySmoke {
                     new CefRendering.CefRenderingWithHandler(render, new JPanel()), false, context);
                 browser.createImmediately();
                 check(created.await(15, TimeUnit.SECONDS), "Browser creation deadline");
+                // Independently exercise the exact pinned CEF DevTools cookie API
+                // using only an in-memory synthetic cookie. This is not a real
+                // HTTPS page/login or a production handoff.
+                var devtools = browser.getDevToolsClient();
+                check(devtools != null, "Native DevTools client missing");
+                String set = devtools.executeDevToolsMethod("Network.setCookie",
+                    "{\"name\":\"nooir_fixture\",\"value\":\"synthetic_context_only\",\"url\":\"" + ORIGIN +
+                    "/reader/page\",\"path\":\"/reader\",\"secure\":true,\"httpOnly\":true}")
+                    .get(4, TimeUnit.SECONDS);
+                check(set.replaceAll("\\s","").contains("\"success\":true"), "Synthetic native cookie setup failed");
+                String snapshot = devtools.executeDevToolsMethod("Network.getCookies",
+                    "{\"urls\":[\"" + ORIGIN + "/reader/page\"]}").get(4, TimeUnit.SECONDS);
+                check(snapshot.contains("synthetic_context_only") &&
+                    snapshot.replaceAll("\\s","").contains("\"httpOnly\":true") &&
+                    snapshot.replaceAll("\\s","").contains("\"secure\":true") &&
+                    snapshot.replaceAll("\\s","").contains("\"domain\":\"nooir-proxy-fixture.example\""), "Native scoped cookie absent");
+                String other = devtools.executeDevToolsMethod("Network.getCookies",
+                    "{\"urls\":[\"https://other-nooir-fixture.example/reader/page\"]}").get(4, TimeUnit.SECONDS);
+                check(!other.contains("synthetic_context_only"), "Cross-host native cookie exposure");
+                System.out.println("PASS: native context cookie query and cross-host refusal");
                 browser.loadURL(ORIGIN + "/");
                 // Parent alone observes the independently accepted TLS
                 // record. It authorizes the next navigation only after that.

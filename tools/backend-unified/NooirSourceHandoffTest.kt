@@ -50,4 +50,37 @@ class NooirSourceHandoffTest : ApplicationTest() {
             assertSame(b.client.cookieJar,a.client.cookieJar)
         } finally { NooirSourceCookies.revoke(a); NooirSourceCookies.revoke(b) }
     }
+    @Test fun browserSnapshotOnlyImportsExactHostSecureUnpartitionedCookiesAndConsumesTicket() {
+        val a = Fixture()
+        val b = Fixture()
+        val url = "https://handoff.example/reader/page"
+        val row = """{"name":"sid","value":"browser-fixture","domain":"handoff.example","path":"/reader","secure":true,"httpOnly":true,"session":true,"expires":-1,"sourceScheme":"Secure"}"""
+        fun snapshot(cookie: String) = """{"cookies":[$cookie]}"""
+        fun rejected(page: String, json: String) {
+            val ticket = requireNotNull(NooirSourceCookies.begin(a))
+            assertFalse(NooirSourceCookies.commitBrowserSnapshot(ticket,a,page,json))
+            assertFalse(NooirSourceCookies.commitBrowserSnapshot(ticket,a,url,snapshot(row)))
+        }
+        try {
+            rejected(url,"not-json")
+            rejected(url,snapshot(row.replace("handoff.example",".handoff.example")))
+            rejected(url,snapshot(row.replace("handoff.example","other.example")))
+            rejected(url,snapshot(row.replace("\"secure\":true","\"secure\":false")))
+            rejected(url,snapshot(row.replace("\"session\":true","\"session\":false")))
+            rejected(url,snapshot(row.replace("\"path\":\"/reader\"","\"path\":\"/private\"")))
+            rejected(url,snapshot(row.dropLast(1) + ""","partitionKey":{"topLevelSite":"https://handoff.example"}}"""))
+            rejected(url,snapshot(row.dropLast(1) + ""","partitionKeyOpaque":true}"""))
+            rejected(url,snapshot("$row,$row"))
+            rejected("https://other.example/reader/page",snapshot(row))
+            rejected("http://handoff.example/reader/page",snapshot(row))
+            val ticket = requireNotNull(NooirSourceCookies.begin(a))
+            assertTrue(NooirSourceCookies.commitBrowserSnapshot(ticket,a,url,snapshot(row)))
+            val cookie = a.client.cookieJar.loadForRequest(url.toHttpUrl()).single()
+            assertEquals("browser-fixture",cookie.value)
+            assertTrue(cookie.hostOnly && cookie.secure && cookie.httpOnly && !cookie.persistent)
+            assertTrue(b.client.cookieJar.loadForRequest(url.toHttpUrl()).none { it.value == "browser-fixture" })
+            assertTrue(a.client.cookieJar.loadForRequest("https://handoff.example/other".toHttpUrl()).isEmpty())
+            assertFalse(NooirSourceCookies.commitBrowserSnapshot(ticket,a,url,snapshot(row)))
+        } finally { NooirSourceCookies.revoke(a); NooirSourceCookies.revoke(b) }
+    }
 }

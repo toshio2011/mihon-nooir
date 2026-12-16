@@ -7,6 +7,12 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
 import java.util.IdentityHashMap
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +62,64 @@ internal object NooirSourceCookies {
         active.remove(source)?.jar?.revoke()
         active[source] = Entry(request.host, jar)
         return true
+    }
+
+    /**
+     * Only the authenticated browser owner may call this with a result from
+     * Network.getCookies on its private browser context. Never accept page JS,
+     * HTTP request bodies, or a global Chromium cookie-manager export here.
+     * The one-use ticket is consumed even on malformed or out-of-scope input.
+     */
+    @Synchronized fun commitBrowserSnapshot(ticket: Ticket, source: HttpSource, pageUrl: String, json: String): Boolean {
+        val host = origin(source)
+        val cookies = if (host == null) emptyList() else try {
+            parseBrowserSnapshot(host, pageUrl, json)
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        } catch (_: IllegalStateException) {
+            emptyList()
+        }
+        return commit(ticket, source, cookies)
+    }
+
+    private fun parseBrowserSnapshot(host: String, pageUrl: String, json: String): List<Cookie> {
+        require(pageUrl.length <= 2048 && json.length in 1..450_000)
+        val page = requireNotNull(pageUrl.toHttpUrlOrNull())
+        require(page.isHttps && page.port == 443 && page.host == host &&
+            page.username.isEmpty() && page.password.isEmpty())
+        val result = Json.parseToJsonElement(json) as? JsonObject ?: error("Invalid snapshot")
+        val values = result["cookies"] as? JsonArray ?: error("Invalid snapshot")
+        require(values.size in 1..COOKIE_LIMIT)
+        return values.map { element ->
+            val row = element as? JsonObject ?: error("Invalid cookie")
+            fun string(key: String): String {
+                val value = row[key] as? JsonPrimitive ?: error("Invalid cookie field")
+                require(value.isString)
+                return value.content
+            }
+            fun flag(key: String): Boolean {
+                val value = row[key] as? JsonPrimitive ?: error("Invalid cookie field")
+                require(!value.isString)
+                return value.boolean
+            }
+            // CDP denotes domain cookies with a leading dot. Refuse domain,
+            // partitioned, opaque-partition, insecure and cross-host cookies;
+            // OkHttp cannot represent a Chromium partition key safely.
+            require(string("domain") == host && flag("secure") &&
+                "partitionKey" !in row && "partitionKeyOpaque" !in row &&
+                string("sourceScheme") == "Secure")
+            val expires = row["expires"] as? JsonPrimitive ?: error("Invalid expiry")
+            require(!expires.isString)
+            val seconds = expires.double
+            val session = flag("session")
+            require(seconds.isFinite() && (if (session) seconds == -1.0 else seconds > 0.0 &&
+                seconds <= 253402300799.0))
+            val builder = Cookie.Builder().name(string("name")).value(string("value"))
+                .hostOnlyDomain(host).path(string("path")).secure()
+            if (flag("httpOnly")) builder.httpOnly()
+            if (!session) builder.expiresAt((seconds * 1000).toLong())
+            builder.build().also { require(it.matches(page)) }
+        }
     }
 
     @Synchronized fun clientFor(source: HttpSource, base: OkHttpClient): OkHttpClient {

@@ -130,7 +130,7 @@ jobs:
           $jar = Join-Path $env:RUNNER_TEMP 'Suwayomi-Server-v2.4.2366.jar'
           $classes = Join-Path $env:RUNNER_TEMP 'nooir-cef-proxy-classes'
           New-Item -ItemType Directory -Path $classes | Out-Null
-          & javac --release 21 -cp $jar -d $classes tools/webview-egress/SourceEgress.java tools/webview-egress/SourceConnectGateway.java tools/webview-cef/SourceCefProxy.java tools/webview-cef/SourceCefProxySmoke.java
+          & javac --release 21 -cp $jar -d $classes tools/webview-egress/SourceEgress.java tools/webview-egress/SourceConnectGateway.java tools/webview-cef/SourceCefProxy.java tools/webview-cef/SourceCefCookieSnapshot.java tools/webview-cef/SourceCefProxySmoke.java
           if ($LASTEXITCODE -ne 0) { throw 'CEF proxy adapter compilation failed' }
           # Install only path-specific dynamic filters on a dedicated copied
           # JVM and the verified native helper executable(s), not the parent.
@@ -141,7 +141,7 @@ jobs:
           if (!(Test-Path $env:NOOIR_QA_WORKER_JAVA) -or !(Test-Path $env:NOOIR_QA_WFP_LAUNCHER)) { throw 'Dedicated worker missing' }
           # Bound the separate native process even if the native event loop hangs.
           $process = Start-Process -FilePath java.exe -ArgumentList @('-cp', ('"' + $classes + ';' + $jar + '"'), 'nooir.webview.egress.SourceCefProxySmoke', ('"' + $env:NOOIR_QA_VERIFIED_CEF_DIR + '"')) -WorkingDirectory $classes -PassThru -NoNewWindow
-          if (!$process.WaitForExit(150000)) {
+          if (!$process.WaitForExit(180000)) {
             taskkill /PID $process.Id /T /F
             throw 'CEF proxy test timed out'
           }
