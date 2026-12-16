@@ -4,6 +4,8 @@ on:
     branches: [fix/nooir-native-webview-guard-20261212, integration/nooir-final-candidate-20261215]
     paths:
       - 'tools/backend-unified/apply_unified.py'
+      - 'tools/webview-egress/**'
+      - 'tools/webview-cef/**'
       - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
       - 'desktop/compose-preview/src/main/kotlin/SourceWebViewProtocol.kt'
       - 'desktop/compose-preview/src/test/kotlin/ComposeSourceWebViewSmoke.kt'
@@ -97,3 +99,20 @@ jobs:
           } finally {
             Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
           }
+
+      - name: Exercise actual Chromium authenticated CONNECT in separate JVM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jar = Join-Path $env:RUNNER_TEMP 'Suwayomi-Server-v2.4.2366.jar'
+          $classes = Join-Path $env:RUNNER_TEMP 'nooir-cef-proxy-classes'
+          New-Item -ItemType Directory -Path $classes | Out-Null
+          & javac --release 21 -cp $jar -d $classes tools/webview-egress/SourceEgress.java tools/webview-egress/SourceConnectGateway.java tools/webview-cef/SourceCefProxy.java tools/webview-cef/SourceCefProxySmoke.java
+          if ($LASTEXITCODE -ne 0) { throw 'CEF proxy adapter compilation failed' }
+          # Bound the separate native process even if the native event loop hangs.
+          $process = Start-Process -FilePath java.exe -ArgumentList @('-cp', ('"' + $classes + ';' + $jar + '"'), 'nooir.webview.egress.SourceCefProxySmoke', ('"' + $env:NOOIR_QA_VERIFIED_CEF_DIR + '"')) -WorkingDirectory $classes -PassThru -NoNewWindow
+          if (!$process.WaitForExit(120000)) {
+            taskkill /PID $process.Id /T /F
+            throw 'CEF proxy test timed out'
+          }
+          if ($process.ExitCode -ne 0) { throw 'Actual Chromium gateway acceptance failed' }

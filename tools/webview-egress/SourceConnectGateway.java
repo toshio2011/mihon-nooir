@@ -73,6 +73,7 @@ public final class SourceConnectGateway implements AutoCloseable {
     }
 
     public int port() { return server.getLocalPort(); }
+    public boolean isOpen() { return !closed.get(); }
     public String username() { return "nooir"; }
     public String password() { return password; }
 
