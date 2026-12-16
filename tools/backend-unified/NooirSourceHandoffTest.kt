@@ -66,6 +66,15 @@ class NooirSourceHandoffTest : ApplicationTest() {
             assertFalse(NooirSourceCookies.cancel(current, a))
             assertFalse(NooirSourceCookies.commit(current, a, listOf(cookie)))
             assertEquals(listOf(cookie), a.client.cookieJar.loadForRequest(url))
+
+            // In the opposite serialized order, a commit wins; late cancellation
+            // must not revoke or falsely report that the new accepted cookies are absent.
+            val committed = requireNotNull(NooirSourceCookies.begin(a))
+            val newest = Cookie.Builder().name("sid").value("committed-first")
+                .hostOnlyDomain("handoff.example").path("/reader").secure().build()
+            assertTrue(NooirSourceCookies.commit(committed, a, listOf(newest)))
+            assertFalse(NooirSourceCookies.cancel(committed, a))
+            assertEquals(listOf(newest), a.client.cookieJar.loadForRequest(url))
         } finally { NooirSourceCookies.revoke(a); NooirSourceCookies.revoke(sameId) }
     }
 

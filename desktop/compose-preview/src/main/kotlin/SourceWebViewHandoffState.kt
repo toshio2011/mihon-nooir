@@ -13,10 +13,13 @@ internal class SourceWebViewHandoffState(
     private val sessionId: String,
     sourceUrl: String,
 ) {
-    enum class Phase { Opening, Loading, ReadyToConfirm, Committing, Complete, Failed, Cancelled }
+    enum class Phase { Opening, Loading, ReadyToConfirm, Committing, Cancelling, Complete, Failed, Cancelled, OutcomeUnknown }
 
     private val host = URI(SourceWebViewProtocol.sourceUrl(sourceUrl)).host.lowercase()
     private var currentNavigation = -1L
+    private var confirmedNavigation: Long? = null
+    private var cancellationRejected = false
+    private var commitRejected = false
     var phase = Phase.Opening
         private set
 
@@ -41,19 +44,43 @@ internal class SourceWebViewHandoffState(
     /** Call only from the explicit UI confirmation click. A second click is a no-op. */
     fun confirm(): Long? {
         if (phase != Phase.ReadyToConfirm) return null
+        confirmedNavigation = currentNavigation
         phase = Phase.Committing
         return currentNavigation
     }
 
     fun acknowledged(source: String, session: String, navigation: Long, imported: Boolean) {
-        if (matches(source, session) && navigation == currentNavigation && phase == Phase.Committing)
-            phase = if (imported) Phase.Complete else Phase.Failed
+        if (!matches(source, session) || navigation != confirmedNavigation ||
+            phase !in setOf(Phase.Committing, Phase.Cancelling)) return
+        // A commit that wins the backend's serialized cancel/commit race is
+        // still a successful import, even if the local user requested cancel.
+        if (imported) phase = Phase.Complete
+        else if (phase == Phase.Committing || cancellationRejected) phase = Phase.Failed
+        else commitRejected = true // Wait for the cancel acknowledgement (which may arrive later).
     }
 
-    /** True means request backend cancellation and close this session now. */
+    /** True means request backend cancellation. Do not report it as complete until acknowledged. */
     fun cancel(): Boolean {
-        if (phase == Phase.Cancelled || phase == Phase.Complete) return false
-        phase = Phase.Cancelled
+        if (phase in setOf(Phase.Cancelling, Phase.Cancelled, Phase.Complete, Phase.OutcomeUnknown)) return false
+        phase = Phase.Cancelling
         return true
+    }
+
+    /** The backend returns true only if it removed this owner's still-pending ticket. */
+    fun cancellationAcknowledged(source: String, session: String, navigation: Long, cancelled: Boolean) {
+        if (!matches(source, session) || navigation != currentNavigation || phase != Phase.Cancelling) return
+        if (cancelled) phase = Phase.Cancelled
+        else {
+            cancellationRejected = true
+            if (confirmedNavigation == null || commitRejected) phase = Phase.Failed
+        }
+        // If a confirmation was sent and removal lost the race, await the
+        // commit acknowledgement rather than claiming that nothing was imported.
+    }
+
+    /** The IPC failed before the outcome was known; never claim cancellation or success. */
+    fun transportFailed() {
+        if (phase in setOf(Phase.Cancelled, Phase.Complete, Phase.Failed, Phase.OutcomeUnknown)) return
+        phase = if (confirmedNavigation != null) Phase.OutcomeUnknown else Phase.Failed
     }
 }
