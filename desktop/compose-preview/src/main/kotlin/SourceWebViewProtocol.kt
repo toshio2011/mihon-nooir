@@ -9,6 +9,7 @@ import java.net.http.WebSocket
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
 
@@ -142,6 +143,7 @@ internal class SourceWebViewSession(
     private val fixture: SourceWebViewProtocol.GuardedFixture? = null,
 ) : AutoCloseable {
     private val endpoint = fixture?.endpoint(base) ?: SourceWebViewProtocol.endpoint(base)
+    private val authenticated = CompletableFuture<WebSocket>()
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     @Volatile private var socket: WebSocket? = null
@@ -153,7 +155,10 @@ internal class SourceWebViewSession(
         check(started.compareAndSet(false,true) && !closed.get())
         val builder = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(if (fixture == null) 10 else 30))
         fixture?.authenticate(builder)
-        return builder.buildAsync(endpoint,
+        authenticated.orTimeout(60, TimeUnit.SECONDS).whenComplete { _, error ->
+            if (error != null) close()
+        }
+        builder.buildAsync(endpoint,
             object : WebSocket.Listener {
                 private val message = StringBuilder()
                 override fun onOpen(ws: WebSocket) {
@@ -169,8 +174,11 @@ internal class SourceWebViewSession(
                         if(last) {
                             val event = SourceWebViewProtocol.decode(message.toString(), fixture)
                             message.setLength(0)
-                            if(event == SourceWebViewProtocol.Event.Pong) ready = true
-                            if(!closed.get()) receive(event)
+                            if (event == SourceWebViewProtocol.Event.Pong && !closed.get()) {
+                                ready = true
+                                authenticated.complete(ws)
+                            }
+                            if (ready && !closed.get()) receive(event)
                         }
                         if(!closed.get()) ws.request(1)
                     } catch(e: Exception) { close() }
@@ -189,6 +197,7 @@ internal class SourceWebViewSession(
                 if(error != null) close()
                 else if(closed.get()) ws.abort()
             }
+        return authenticated
     }
 
     // Serialized sends only; the UI must not queue unbounded input events.
@@ -211,6 +220,7 @@ internal class SourceWebViewSession(
         if(closed.compareAndSet(false,true)) {
             ready = false
             socket?.abort()
+            authenticated.completeExceptionally(IllegalStateException("Browser session closed"))
             stopped()
         }
     }
