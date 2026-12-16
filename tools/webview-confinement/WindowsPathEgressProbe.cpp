@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <string>
 #include <stdexcept>
+#include <filesystem>
+#include <memory>
+#include <vector>
 
 static void require(bool success, const char* reason) {
     if (!success) throw std::runtime_error(reason);
@@ -175,6 +178,92 @@ static void child(const std::wstring& executable, unsigned short allowed,
     DWORD code = 1;
     require(GetExitCodeProcess(process.value, &code) && code == 0, "child probe failed");
 }
+// Separate CI-only native launch mode. All reviewed runtime executables and
+// the copied JVM are filtered before the child is resumed; the unfiltered
+// Java parent owns the gateway. This is not a complete hostile-code sandbox.
+static std::wstring quoted(const std::wstring& value) {
+    require(!value.empty() && value.find(L'"') == std::wstring::npos &&
+        value.back() != L'\\', "invalid command argument");
+    return L"\"" + value + L"\"";
+}
+static void cefWorker(unsigned short port, const wchar_t* javaArg, const wchar_t* runtimeArg,
+                      const wchar_t* cpArg) {
+    namespace fs = std::filesystem;
+    wchar_t temp[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"RUNNER_TEMP",temp,MAX_PATH);
+    require(len > 0 && len < MAX_PATH, "runner temp");
+    auto root = fs::canonical(temp);
+    auto java = fs::canonical(javaArg);
+    auto runtime = fs::canonical(runtimeArg);
+    require(port >= 1024 && java == root / L"nooir-browser-worker-jdk" / L"bin" / L"java.exe"
+        && runtime == root / L"nooir-verified-cef", "unexpected CI worker paths");
+    require(fs::is_regular_file(java) && fs::is_regular_file(runtime / L"jcef_helper.exe"), "worker executable missing");
+    std::vector<std::unique_ptr<Engine>> policies;
+    auto protect = [&](const fs::path& executable) {
+        auto engine = std::make_unique<Engine>();
+        install(*engine,executable.wstring(),port);
+        policies.push_back(std::move(engine));
+    };
+    protect(java);
+    for (const auto& item : fs::recursive_directory_iterator(runtime)) {
+        if (item.is_regular_file() && _wcsicmp(item.path().extension().c_str(), L".exe") == 0)
+            protect(item.path());
+    }
+    require(policies.size() >= 2, "missing renderer executable policy");
+    Handle job{CreateJobObjectW(nullptr,nullptr)};
+    require(job.value != nullptr, "create worker job");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    require(SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&limit,sizeof(limit)), "configure worker job");
+    // Explicit handle allowlist. The parent supplies the short-lived proxy
+    // credential through stdin; it cannot enter command-line or log output.
+    Handle streams[3];
+    DWORD ids[] = {STD_INPUT_HANDLE,STD_OUTPUT_HANDLE,STD_ERROR_HANDLE};
+    HANDLE handles[3]{};
+    for (int i=0;i<3;i++) {
+        require(DuplicateHandle(GetCurrentProcess(),GetStdHandle(ids[i]),GetCurrentProcess(),
+            &streams[i].value,0,TRUE,DUPLICATE_SAME_ACCESS), "duplicate worker stdio");
+        handles[i]=streams[i].value;
+    }
+    SIZE_T bytes=0;
+    InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+    require(bytes > 0, "attribute list size");
+    std::vector<unsigned char> memory(bytes);
+    auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory.data());
+    require(InitializeProcThreadAttributeList(attributes,1,0,&bytes), "initialize attributes");
+    struct AttrCleanup { LPPROC_THREAD_ATTRIBUTE_LIST value; ~AttrCleanup(){DeleteProcThreadAttributeList(value);} } cleanup{attributes};
+    require(UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        handles,sizeof(handles),nullptr,nullptr), "set stdio handle list");
+    STARTUPINFOEXW si{}; si.StartupInfo.cb=sizeof(si);
+    si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput=handles[0];si.StartupInfo.hStdOutput=handles[1];si.StartupInfo.hStdError=handles[2];
+    si.lpAttributeList=attributes;
+    std::wstring command=quoted(java.wstring())+L" -cp "+quoted(cpArg)+
+        L" nooir.webview.egress.SourceCefProxySmoke --worker "+quoted(runtime.wstring());
+    PROCESS_INFORMATION pi{};
+    require(CreateProcessW(java.c_str(),command.data(),nullptr,nullptr,TRUE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi), "start confined CEF worker suspended");
+    Handle process{pi.hProcess},thread{pi.hThread};
+    if (!AssignProcessToJobObject(job.value,process.value)) {
+        TerminateProcess(process.value,1);throw std::runtime_error("assign worker job");
+    }
+    std::printf("WFP: installed %zu executable policies before worker resume\n",policies.size());std::fflush(stdout);
+    require(ResumeThread(thread.value) != static_cast<DWORD>(-1), "resume worker");
+    require(WaitForSingleObject(process.value,110000) == WAIT_OBJECT_0, "worker deadline");
+    DWORD code=1;
+    require(GetExitCodeProcess(process.value,&code), "worker exit code");
+    // Terminate any lingering native helpers before the dynamic filters lift.
+    require(TerminateJobObject(job.value,0), "terminate remaining worker helpers");
+    bool empty=false;
+    for(int i=0;i<50;i++){
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+        require(QueryInformationJobObject(job.value,JobObjectBasicAccountingInformation,&info,sizeof(info),nullptr), "worker job accounting");
+        if(info.ActiveProcesses==0){empty=true;break;}
+        Sleep(100);
+    }
+    require(empty && code==0, "worker termination or acceptance failed");
+    std::puts("PASS: native worker job empty before WFP policy cleanup");
+}
 int wmain(int argc, wchar_t** argv) {
     try {
         wchar_t ci[16]{};
@@ -184,6 +273,10 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 5 && std::wstring(argv[1]) == L"--probe") {
             probe(static_cast<unsigned short>(_wtoi(argv[2])), static_cast<unsigned short>(_wtoi(argv[3])),
                   static_cast<unsigned short>(_wtoi(argv[4])));
+            return 0;
+        }
+        if (argc == 6 && std::wstring(argv[1]) == L"--cef-worker") {
+            cefWorker(static_cast<unsigned short>(_wtoi(argv[2])),argv[3],argv[4],argv[5]);
             return 0;
         }
         require(argc == 1, "unexpected arguments");

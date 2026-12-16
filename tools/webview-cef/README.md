@@ -19,3 +19,5 @@ owned Chromium worker (not the shared backend JVM), independently
 enforced egress confinement and an authenticated, source-specific cookie
 handoff are implemented and exercised. Do not distribute executable
 artifacts based on this transport probe.
+
+The CI integration now launches the dedicated copied JVM suspended, installs dynamic WFP policies for the JVM and verified native helper executables, and passes the ephemeral gateway credential through an explicit inherited stdin pipe. The unfiltered parent owns the gateway and TLS-record sink. A job object owns the worker tree; the test requires a live canary positive control, direct TCP rejection inside the worker, native proxy authentication and an empty job before policy cleanup. This is still not a production sandbox: arbitrary executable spawning, operating-system brokered networking and non-admin deployment remain open.

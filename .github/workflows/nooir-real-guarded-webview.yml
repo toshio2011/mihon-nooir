@@ -6,6 +6,7 @@ on:
       - 'tools/backend-unified/apply_unified.py'
       - 'tools/webview-egress/**'
       - 'tools/webview-cef/**'
+      - 'tools/webview-confinement/**'
       - 'desktop/compose-preview/src/test/kotlin/ComposeRealSourceWebViewSmoke.kt'
       - 'desktop/compose-preview/src/main/kotlin/SourceWebViewProtocol.kt'
       - 'desktop/compose-preview/src/test/kotlin/ComposeSourceWebViewSmoke.kt'
@@ -100,7 +101,29 @@ jobs:
             Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue
           }
 
-      - name: Exercise actual Chromium authenticated CONNECT in separate JVM
+      - name: Compile dedicated WFP launcher for native worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC compiler' }
+          $source = (Resolve-Path 'tools/webview-confinement/WindowsPathEgressProbe.cpp').Path
+          $build = Join-Path $env:RUNNER_TEMP 'nooir-wfp-probe'
+          New-Item -ItemType Directory -Path $build | Out-Null
+          $batch = Join-Path $build 'compile.cmd'
+          @(
+            '@echo off',
+            ('call "' + $vs + '\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64'),
+            'if errorlevel 1 exit /b 1',
+            ('cl /nologo /std:c++17 /EHsc /W4 "' + $source + '" /Fe:"' + $build + '\NooirWfpProbe.exe" /link fwpuclnt.lib ws2_32.lib ole32.lib')
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          Push-Location $build
+          try {
+            & cmd.exe /d /c $batch
+            if ($LASTEXITCODE -ne 0) { throw 'WFP probe compile failed' }
+          } finally { Pop-Location }
+      - name: Exercise actual Chromium authenticated CONNECT in confined worker JVM
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -109,9 +132,16 @@ jobs:
           New-Item -ItemType Directory -Path $classes | Out-Null
           & javac --release 21 -cp $jar -d $classes tools/webview-egress/SourceEgress.java tools/webview-egress/SourceConnectGateway.java tools/webview-cef/SourceCefProxy.java tools/webview-cef/SourceCefProxySmoke.java
           if ($LASTEXITCODE -ne 0) { throw 'CEF proxy adapter compilation failed' }
+          # Install only path-specific dynamic filters on a dedicated copied
+          # JVM and the verified native helper executable(s), not the parent.
+          $workerJdk = Join-Path $env:RUNNER_TEMP 'nooir-browser-worker-jdk'
+          Copy-Item -LiteralPath $env:JAVA_HOME -Destination $workerJdk -Recurse
+          $env:NOOIR_QA_WORKER_JAVA = Join-Path $workerJdk 'bin/java.exe'
+          $env:NOOIR_QA_WFP_LAUNCHER = Join-Path $env:RUNNER_TEMP 'nooir-wfp-probe/NooirWfpProbe.exe'
+          if (!(Test-Path $env:NOOIR_QA_WORKER_JAVA) -or !(Test-Path $env:NOOIR_QA_WFP_LAUNCHER)) { throw 'Dedicated worker missing' }
           # Bound the separate native process even if the native event loop hangs.
           $process = Start-Process -FilePath java.exe -ArgumentList @('-cp', ('"' + $classes + ';' + $jar + '"'), 'nooir.webview.egress.SourceCefProxySmoke', ('"' + $env:NOOIR_QA_VERIFIED_CEF_DIR + '"')) -WorkingDirectory $classes -PassThru -NoNewWindow
-          if (!$process.WaitForExit(120000)) {
+          if (!$process.WaitForExit(150000)) {
             taskkill /PID $process.Id /T /F
             throw 'CEF proxy test timed out'
           }
