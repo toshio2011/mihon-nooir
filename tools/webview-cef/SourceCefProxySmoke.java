@@ -81,12 +81,21 @@ public final class SourceCefProxySmoke {
             SystemBootstrap.setLoader(config.getLoader());
             check(CefApp.startup(config.getAppArgs()), "CEF startup refused");
             var app = CefApp.getInstance(config.getAppArgs(), settings, config.getServerExe());
-            CefClient client = app.createClient();
-            var context = CefRequestContext.createContext(null);
+            CefClient client = null;
+            CefRequestContext context = null;
             CefBrowser browser = null;
             String refused = "https://127.0.0.1:" + canary.getLocalPort() + "/";
             try {
-                check(!context.isGlobal(), "Global request context");
+                // JCEF initializes asynchronously; mirror the pinned backend's
+                // CefHelper.waitForInit rather than creating a context prematurely.
+                var initialized = new CountDownLatch(1);
+                app.onInitialization(state -> {
+                    if (state == CefApp.CefAppState.INITIALIZED) initialized.countDown();
+                });
+                check(initialized.await(35, TimeUnit.SECONDS), "CEF initialization deadline");
+                client = app.createClient();
+                context = CefRequestContext.createContext(null);
+                check(context != null && !context.isGlobal(), "Missing isolated request context");
                 client.addRequestHandler(handler);
                 client.addLoadHandler(new CefLoadHandlerAdapter() {
                     @Override public void onLoadError(CefBrowser b, CefFrame frame, CefLoadHandler.ErrorCode code,
@@ -115,8 +124,8 @@ public final class SourceCefProxySmoke {
                 System.out.println("PASS: actual CEF proxy challenge, authenticated CONNECT, TLS ClientHello and loopback bypass refusal");
             } finally {
                 if (browser != null) browser.close(true);
-                client.dispose();
-                context.dispose();
+                if (client != null) client.dispose();
+                if (context != null) context.dispose();
                 app.dispose();
             }
         }
