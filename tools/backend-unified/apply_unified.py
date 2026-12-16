@@ -294,6 +294,31 @@ def main():
         assert not target.exists()
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/"tools/backend-unified"/name,target)
+    # Correct the actual extension cookie jar's request admission before any
+    # future native handoff. OkHttp's Cookie.matches enforces label boundaries,
+    # host-only/domain semantics, path and Secure; expiry is checked separately.
+    # Do not globally import browser cookies or alter extension identity.
+    cookie_store="server/src/main/kotlin/eu/kanade/tachiyomi/network/PersistentCookieStore.kt"
+    assert git(root,"hash-object",cookie_store)==git(root,"rev-parse",PIN+":"+cookie_store)
+    p=root/cookie_store
+    content=p.read_text(encoding="utf-8")
+    content=replace_exact(content,
+        """            cookieMap.entries
+                .filter {
+                    url.host.endsWith(it.key)
+                }.flatMap { it.value }""",
+        """            val now = System.currentTimeMillis()
+            cookieMap.values.flatten().filter { it.expiresAt > now && it.matches(url) }
+                .sortedByDescending { it.path.length }""")
+    assert content.count("indexOfFirst { it.name == cookie.name }")==2
+    content=content.replace("indexOfFirst { it.name == cookie.name }",
+        "indexOfFirst { it.name == cookie.name && it.path == cookie.path }")
+    content=replace_exact(content,"distinctBy { it.name }","distinctBy { it.name to it.path }")
+    p.write_text(content,encoding="utf-8",newline="\n")
+    cookie_test=root/"server/src/test/kotlin/eu/kanade/tachiyomi/network/NooirCookieScopeTest.kt"
+    assert not cookie_test.exists()
+    cookie_test.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(ROOT/"tools/backend-unified/NooirCookieScopeTest.kt",cookie_test)
     # Separate opt-in native fixture guard; normal WebUI mode is not activated
     # or replaced by this candidate. No public-site browsing is enabled.
     webview="server/src/main/kotlin/suwayomi/tachidesk/global/impl/WebView.kt"
