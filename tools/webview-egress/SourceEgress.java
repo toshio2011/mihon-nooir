@@ -9,6 +9,7 @@ import java.net.Proxy;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.*;
 
 /**
  * Candidate transport primitive for an owned source session.
@@ -22,6 +23,15 @@ public final class SourceEgress {
         InetAddress[] resolve(String host) throws IOException;
     }
 
+    // Native DNS can ignore interruption. A process-wide bounded, no-queue
+    // executor prevents timed-out lookups from growing without limit.
+    private static final ExecutorService DNS = new ThreadPoolExecutor(
+            0, 4, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), runnable -> {
+                Thread thread = new Thread(runnable, "nooir-source-dns");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final long dnsTimeoutMillis;
     private final String host;
     private final Resolver resolver;
 
@@ -30,6 +40,13 @@ public final class SourceEgress {
     }
 
     SourceEgress(String selectedSourceOrigin, Resolver resolver) {
+        this(selectedSourceOrigin, resolver, 3000);
+    }
+
+    SourceEgress(String selectedSourceOrigin, Resolver resolver, long dnsTimeoutMillis) {
+        if (dnsTimeoutMillis <= 0 || dnsTimeoutMillis > 3000)
+            throw new IllegalArgumentException("Invalid DNS deadline");
+        this.dnsTimeoutMillis = dnsTimeoutMillis;
         URI origin = parse(selectedSourceOrigin);
         if (origin.getRawQuery() != null || origin.getRawFragment() != null
                 || !(origin.getRawPath().isEmpty() || origin.getRawPath().equals("/"))) {
@@ -88,7 +105,23 @@ public final class SourceEgress {
     InetSocketAddress authorize(String requestUrl) throws IOException {
         URI request = parse(requestUrl);
         if (!host.equals(hostOf(request))) throw new IOException("Source origin denied");
-        InetAddress[] answers = resolver.resolve(host);
+        Future<InetAddress[]> lookup;
+        try {
+            lookup = DNS.submit(() -> resolver.resolve(host));
+        } catch (RejectedExecutionException saturated) {
+            throw new IOException("DNS capacity exhausted");
+        }
+        InetAddress[] answers;
+        try {
+            answers = lookup.get(dnsTimeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("DNS interrupted");
+        } catch (TimeoutException | ExecutionException failed) {
+            throw new IOException("DNS unavailable");
+        } finally {
+            lookup.cancel(true);
+        }
         if (answers == null || answers.length == 0 || answers.length > 32) {
             throw new IOException("No bounded DNS answer");
         }

@@ -71,6 +71,28 @@ public final class SourceConnectGatewayTest {
                 check(hits.get()==1);
             }
         }
+        // Expiry closes both sides of a live tunnel and the listener,
+        // rather than just rejecting the next request.
+        try (ServerSocket echo = new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));
+             SourceConnectGateway gateway = new SourceConnectGateway("https://source.example",
+                     url -> new Socket(InetAddress.getByName("127.0.0.1"),echo.getLocalPort()), 2000)) {
+            echo.setSoTimeout(5000);
+            String auth = "Basic " + Base64.getEncoder().encodeToString(
+                    (gateway.username()+":"+gateway.password()).getBytes(StandardCharsets.US_ASCII));
+            try (Socket client = request(gateway,"source.example:443",auth,"");
+                 Socket remote = echo.accept()) {
+                remote.setSoTimeout(5000);
+                check(readHeader(client).startsWith("HTTP/1.1 200"));
+                check(client.getInputStream().read() == -1);
+                check(remote.getInputStream().read() == -1);
+                try (Socket unexpected = new Socket()) {
+                    try {
+                        unexpected.connect(new java.net.InetSocketAddress("127.0.0.1",gateway.port()), 1000);
+                        throw new AssertionError("Expired listener accepted a connection");
+                    } catch (java.net.ConnectException expected) {}
+                }
+            }
+        }
         System.out.println("PASS: real loopback CONNECT authentication, authority refusal, header rejection and opaque duplex relay");
     }
 }

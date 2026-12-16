@@ -60,6 +60,25 @@ public final class SourceEgressTest {
         var pinned = changing.authorize("https://source.example/");
         reject(() -> changing.authorize("https://source.example/"));
         check(pinned.getAddress().equals(ip("93.184.216.34")) && rebind.get() == 2);
+        // A stuck native resolver must not hold the caller indefinitely.
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        SourceEgress slow = new SourceEgress("https://source.example", h -> {
+            started.countDown();
+            // Model native resolution ignoring interrupt until the OS returns.
+            while (release.getCount() != 0) {
+                try { release.await(); } catch (InterruptedException ignored) {}
+            }
+            return new InetAddress[]{ip("93.184.216.34")};
+        }, 250);
+        try {
+            long before = System.nanoTime();
+            reject(() -> slow.authorize("https://source.example/"));
+            check(started.getCount() == 0);
+            check(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-before) < 2000);
+        } finally {
+            release.countDown();
+        }
         System.out.println("PASS: exact HTTPS origin, pre-DNS rejection, mixed DNS rejection and numeric pinning");
     }
 }

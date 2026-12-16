@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -31,6 +32,7 @@ public final class SourceConnectGateway implements AutoCloseable {
     private final Connector connector;
     private final ServerSocket server;
     private final ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor();
     private final Semaphore slots = new Semaphore(4);
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -43,6 +45,12 @@ public final class SourceConnectGateway implements AutoCloseable {
     }
 
     SourceConnectGateway(String origin, Connector connector) throws IOException {
+        this(origin, connector, TimeUnit.MINUTES.toMillis(10));
+    }
+
+    SourceConnectGateway(String origin, Connector connector, long lifetimeMillis) throws IOException {
+        if (lifetimeMillis <= 0 || lifetimeMillis > TimeUnit.MINUTES.toMillis(10))
+            throw new IllegalArgumentException("Invalid gateway lifetime");
         // Reuse the strict origin parser even with an injected test connector.
         new SourceEgress(origin);
         authority = java.net.URI.create(origin).getHost().toLowerCase(Locale.ROOT) + ":443";
@@ -56,6 +64,7 @@ public final class SourceConnectGateway implements AutoCloseable {
         server = new ServerSocket();
         try {
             server.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}), 0), 8);
+            expiry.schedule(this::close, lifetimeMillis, TimeUnit.MILLISECONDS);
             tasks.submit(this::accept);
         } catch (IOException | RuntimeException e) {
             close();
@@ -195,6 +204,7 @@ public final class SourceConnectGateway implements AutoCloseable {
         if (!closed.compareAndSet(false,true)) return;
         try { server.close(); } catch (IOException ignored) {}
         for (Socket socket : sockets) closeSocket(socket);
+        expiry.shutdownNow();
         tasks.shutdownNow();
     }
 }
