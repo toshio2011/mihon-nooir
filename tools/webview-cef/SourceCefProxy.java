@@ -16,6 +16,7 @@ public final class SourceCefProxy extends CefRequestHandlerAdapter {
     private final java.util.concurrent.atomic.AtomicInteger challenges = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger grants = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger rejectionBits = new java.util.concurrent.atomic.AtomicInteger();
+    public boolean authenticatedChallengeObserved() { return grants.get() > 0; }
     public String diagnostics() { return "callbacks=" + challenges.get() + ", grants=" + grants.get() +
         ", rejectionBits=" + rejectionBits.get(); }
     public SourceCefProxy(SourceConnectGateway gateway) {
@@ -34,6 +35,9 @@ public final class SourceCefProxy extends CefRequestHandlerAdapter {
         return List.of(
             "--proxy-server=http://127.0.0.1:" + proxyPort,
             "--proxy-bypass-list=<-loopback>",
+            // Chrome runtime otherwise bypasses GetAuthCredentials for login prompts.
+            // CEF #3603: force all challenges into our exact-proxy-only callback.
+            "--disable-chrome-login-prompt",
             "--disable-quic",
             "--disable-background-networking",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"

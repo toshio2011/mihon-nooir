@@ -17,7 +17,7 @@ kotlin {
         kotlin.srcDir("../ui")
         kotlin.srcDir("../../overlay/app/src/main/java/dev/nooir/bridge")
         kotlin.srcDir("../../overlay/app/src/main/java/dev/nooir/mangabridge")
-        kotlin.include("ComposePortableInstall.kt", "ComposeUpdateDownload.kt", "ComposeWindowsUpdates.kt", "ComposeUpdateDialog.kt", "DesktopWindowsUpdates.kt", "Main.kt", "OnlineChapterNavigation.kt", "OnlineReadingPositionStore.kt", "ComposeExport.kt", "ComposeConversionSettings.kt", "ComposeMangaPreferences.kt", "ComposeDeviceChoice.kt", "ComposeLiveSample.kt", "ComposeDownloads.kt", "SessionProgressPublisher.kt", "SessionConversions.kt", "DesktopConversionSettingsStore.kt", "ComposeBackup.kt", "ComposeExtensions.kt", "SourceWebViewProtocol.kt", "ComposeBackend.kt", "OperationGuard.kt", "ComposeConverter.kt", "ComposeUniversalHub.kt", "ComposeQueue.kt", "ComposeWeb.kt", "ComposeTransfer.kt", "DesktopReaderTransfer.kt", "DesktopWebExportSession.kt", "DesktopWebProjects.kt", "DesktopWebCover.kt", "DesktopWebImageAdapters.kt",
+        kotlin.include("ComposePortableInstall.kt", "ComposeUpdateDownload.kt", "ComposeWindowsUpdates.kt", "ComposeUpdateDialog.kt", "DesktopWindowsUpdates.kt", "Main.kt", "OnlineChapterNavigation.kt", "OnlineReadingPositionStore.kt", "ComposeExport.kt", "ComposeConversionSettings.kt", "ComposeMangaPreferences.kt", "ComposeDeviceChoice.kt", "ComposeLiveSample.kt", "ComposeDownloads.kt", "SessionProgressPublisher.kt", "SessionConversions.kt", "DesktopConversionSettingsStore.kt", "ComposeBackup.kt", "ComposeExtensions.kt", "SourceWebViewProtocol.kt", "SourceWebViewHandoffState.kt", "ComposeBackend.kt", "ReleaseBackendBundle.kt", "OperationGuard.kt", "ComposeConverter.kt", "ComposeUniversalHub.kt", "ComposeQueue.kt", "ComposeWeb.kt", "ComposeTransfer.kt", "DesktopReaderTransfer.kt", "DesktopWebExportSession.kt", "DesktopWebProjects.kt", "DesktopWebCover.kt", "DesktopWebImageAdapters.kt",
             "NooirCoverCollageLayout.kt", "NooirWebImageProfile.kt", "NooirWebChapterPlan.kt", "NooirWebChapterIdentity.kt", "NooirWebChapterUpdates.kt", "NooirWebArticle.kt", "NooirWebNovel.kt", "NooirWebPageBook.kt", "NooirWebChapterDiscovery.kt", "NooirWebTocPagination.kt", "NooirWebExtractRules.kt", "NooirWebFetchPolicy.kt", "NooirWebImageCandidates.kt", "NooirWebImageSignature.kt", "NooirWebReadability.kt", "NooirWattpadPublic.kt", "DesktopConversionQueue.kt", "DesktopPdfImport.kt", "DesktopTextEpubImport.kt", "DesktopImageEpubImport.kt", "NooirEpubBook.kt", "DesktopDataHome.kt", "OfficialSuwayomiCache.kt", "SuwayomiProcessManager.kt", "DesktopBackupInspector.kt", "DesktopBackupTransport.kt", "DesktopBackupExtensions.kt", "DesktopLegacyRepoIndex.kt", "SuwayomiClient.kt", "MiniJson.kt", "SuwayomiToNooir.kt",
             "NooirDesktopCli.kt", "XtcCodec.kt", "XtcBookPreview.kt", "ExportFormats.kt", "NooirDeviceProfiles.kt",
             "BookArchiveWriter.kt", "Epub2Writer.kt", "GrayscaleConverter.kt", "GrayscalePng.kt", "SmartArchiveCompression.kt", "SmartArchiveEncoder.kt", "PngLosslessRepack.kt", "NaturalPageOrder.kt",
@@ -35,16 +35,21 @@ dependencies {
     runtimeOnly("com.twelvemonkeys.imageio:imageio-webp:3.15.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
 }
+val releaseBackendSha = providers.gradleProperty("nooirReleaseBackendSha").orElse("").map {
+    require(it.isEmpty() || it.matches(Regex("[a-f0-9]{64}"))) { "Invalid release backend digest" }
+    it
+}
+
 compose.desktop {
     application {
         mainClass = "dev.nooir.desktop.compose.MainKt"
         nativeDistributions {
-            packageName = "MihonNooir-Compose-Preview"
+            packageName = if (releaseBackendSha.get().isEmpty()) "MihonNooir-Compose-Preview" else "NooirHub"
             packageVersion = rootProject.file("../windows-version.txt").readText().trim().also { version ->
                 require(version.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))) { "Invalid Windows package version" }
                 require(version == rootProject.file("../../config/version.txt").readText().trim()) { "Android and Windows release versions must match" }
             }
-            description = "Nooir Hub desktop preview"
+            description = if (releaseBackendSha.get().isEmpty()) "Nooir Hub desktop preview" else "Nooir Hub"
             vendor = "Nooir Hub"
             includeAllModules = true
             windows {
@@ -121,6 +126,10 @@ tasks.register<JavaExec>("qaComposeWebProjects") {
 
 // Display the shared Android baseline without changing either platform's release version.
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    inputs.property("nooirReleaseBackendSha", releaseBackendSha)
+    filesMatching("nooir-release-backend.sha256") {
+        expand(mapOf("nooirReleaseBackendSha" to releaseBackendSha.get()))
+    }
     from(rootProject.file("../../config/version.txt")) {
         rename { "nooir-android-baseline.txt" }
     }
@@ -180,4 +189,10 @@ tasks.register<JavaExec>("qaRealSourceWebView") {
     classpath=sourceSets["test"].runtimeClasspath
     mainClass.set("dev.nooir.desktop.compose.ComposeOwnerChapterNavigationSmokeKt")
     systemProperty("java.awt.headless","true")
+}
+
+tasks.register<JavaExec>("qaReleaseBackendBundle") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dev.nooir.desktop.compose.ComposeReleaseBackendBundleSmokeKt")
 }

@@ -43,10 +43,28 @@ internal class ComposeBackendSession : Closeable {
             System.getProperty("user.home") ?: error("Missing home directory"),
         )
     }
+    private val releaseDigest = ReleaseBackendBundle.pinnedDigest(
+        ComposeBackendSession::class.java.getResourceAsStream("/nooir-release-backend.sha256")
+            ?.bufferedReader()?.use { it.readText() },
+    )
+    init {
+        require(!(patchedQa && releaseDigest != null)) { "Release backend cannot run in fixture QA mode" }
+    }
+    private val releaseImage = ReleaseBackendBundle.imageFromJavaHome(
+        System.getProperty("os.name"),
+        java.nio.file.Path.of(System.getProperty("java.home")).toAbsolutePath().normalize(),
+    )
+    private val bundledReleaseJar = releaseImage?.resolve("backend-release")
+        ?.resolve(SuwayomiProcessManager.PINNED_JAR)?.toFile()
+    val isReleaseBundle: Boolean get() = releaseDigest != null
+    private val releaseJava = releaseImage?.resolve("backend-java/bin/java.exe")
+    private val releaseLayoutOk = releaseJava?.toFile()?.isFile == true && bundledReleaseJar?.isFile == true
+    private fun releaseLayoutMismatch() =
+        if (isReleaseBundle) !releaseLayoutOk else bundledReleaseJar?.exists() == true
     private val manager = SuwayomiProcessManager(
-        javaExecutable = backendJava(),
-        expectedJarSha256 = if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
-        gracefulOwnedShutdown = patchedQa,
+        javaExecutable = if (isReleaseBundle) releaseJava ?: backendJava() else backendJava(),
+        expectedJarSha256 = releaseDigest ?: if (patchedQa) qaDigest else SuwayomiProcessManager.OFFICIAL_JAR_SHA256,
+        gracefulOwnedShutdown = patchedQa || isReleaseBundle,
     )
 
     // jpackage can strip native launch commands from its UI runtime.
@@ -62,10 +80,17 @@ internal class ComposeBackendSession : Closeable {
         }
         return own
     }
-    private val cache = if (patchedQa) OfficialSuwayomiCache(
-        directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
-        expectedDigest = qaDigest,
-    ) else OfficialSuwayomiCache()
+    private val cache = when {
+        releaseDigest != null -> OfficialSuwayomiCache(
+            directory = DesktopDataHome.root().resolve("server-cache/nooir-release").resolve(releaseDigest),
+            expectedDigest = releaseDigest,
+        )
+        patchedQa -> OfficialSuwayomiCache(
+            directory = DesktopDataHome.root().resolve("server-cache").resolve("nooir-owned-upload-qa"),
+            expectedDigest = qaDigest,
+        )
+        else -> OfficialSuwayomiCache()
+    }
     // In the packaged QA image the JVM's runtime is next to the optional
     // verified backend-repair directory. Never fall back to a random JAR.
     private val bundledQaJar = java.nio.file.Path.of(System.getProperty("java.home"))
@@ -76,8 +101,14 @@ internal class ComposeBackendSession : Closeable {
     private val closed = AtomicBoolean(false)
     fun connectOrStartCached(): BackendState {
         check(!closed.get())
+        if (releaseLayoutMismatch()) {
+            return BackendState.Unavailable("The installed Nooir Hub reading service is incomplete or not pinned. Reinstall the verified package.")
+        }
         if(!patchedQa && bundledQaJar.isFile)return BackendState.Unavailable("This portable test package requires Start-Nooir-Hub-QA.ps1. Close Nooir Hub and run that launcher. No normal library or external service will be opened.")
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) {
+            if (isReleaseBundle && !manager.running) return BackendState.Unavailable(
+                "Port 4567 is already occupied. The bundled service will not attach to or stop another service.",
+            )
             if (patchedQa && !manager.running) return BackendState.Unavailable("QA requires an unoccupied loopback port; no existing service will be used.")
             return if (runCatching { SuwayomiClient().library(0, 1) }.isSuccess) {
                 BackendState.Ready(manager.running)
@@ -92,8 +123,12 @@ internal class ComposeBackendSession : Closeable {
     /** Must only be called following explicit first-time setup confirmation. */
     fun downloadAndStart(): BackendState {
         check(!closed.get())
+        if (releaseLayoutMismatch()) return connectOrStartCached()
         if (SuwayomiProcessManager.portOccupied(SuwayomiProcessManager.DEFAULT_PORT)) return connectOrStartCached()
-        if (patchedQa) {
+        if (isReleaseBundle) {
+            require(releaseLayoutOk) { "Bundled release backend is missing" }
+            cache.importVerified(requireNotNull(bundledReleaseJar))
+        } else if (patchedQa) {
             require(hasBundledQaJar) { "QA backend bundle is missing" }
             cache.importVerified(bundledQaJar)
         } else cache.obtain()
@@ -195,7 +230,8 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
                 Text("Set up your reading service", style = MaterialTheme.typography.titleLarge)
                 if (session.isPatchedQa) {
                     Text("QA only: install the verified bundled reading service into the dedicated test cache. No download or replacement of your official cache is performed.")
-                } else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
+                } else if (session.isReleaseBundle) Text("First-time setup verifies the bundled reading service without a download.")
+                else Text("First-time setup downloads the pinned official Suwayomi server. Once verified and cached, it can start automatically.")
                 Text("Existing library data remains in the configured data folder.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
                 if (!session.isPatchedQa || session.hasBundledQaJar) Button(onClick = { confirm = true }, modifier = qaSetupFocus("install", session.isPatchedQa, !confirm)) { Text(if (session.isPatchedQa) "Install test reading service" else "Set up MihonNooir") }
@@ -210,9 +246,10 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { dismissSetup() },
-        title = { Text(if (session.isPatchedQa) "Install verified test reading service?" else "Download reading service?") },
+        title = { Text(when { session.isPatchedQa -> "Install verified test reading service?"; session.isReleaseBundle -> "Set up bundled reading service?"; else -> "Download reading service?" }) },
         text = {
             if (session.isPatchedQa) Text("Verify the bundled patched server against the pinned SHA-256, copy it into the dedicated QA cache and start it on localhost. The official cache is not changed. Use only an isolated test data directory.")
+            else if (session.isReleaseBundle) Text("Verify and start the reading service included with Nooir Hub. No separate download is needed.")
             else Text("Download official Suwayomi ${SuwayomiProcessManager.PINNED_VERSION} from GitHub and verify its pinned SHA-256 before starting it. The backend listens only on localhost. No extensions are installed automatically. Existing data is not moved or deleted.")
         },
         confirmButton = { Button(modifier = qaSetupFocus("confirm", session.isPatchedQa, false), onClick = {
@@ -221,8 +258,8 @@ internal fun ComposeBackendSetup(session: ComposeBackendSession, state: BackendS
             scope.launchProtected(operations) {
                 try { update(withContext(Dispatchers.IO) { session.downloadAndStart() }) }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
+                catch (e: Exception) { update(BackendState.Unavailable(if (session.isPatchedQa) "Test service setup failed. Check the bundled JAR and dedicated cache; no unverified backend will be started." else if (session.isReleaseBundle) "Could not verify or start the bundled reading service. Check the installation and that port 4567 is free." else "Setup failed. Check the official server cache, network and local service before retrying.")) }
             }
-        }) { Text(if (session.isPatchedQa) "Verify, install & start" else "Download & start") } },
+        }) { Text(if (session.isPatchedQa || session.isReleaseBundle) "Verify, install & start" else "Download & start") } },
         dismissButton = { TextButton(modifier = qaSetupFocus("cancel", session.isPatchedQa, true), onClick = { dismissSetup() }) { Text("Cancel") } })
 }

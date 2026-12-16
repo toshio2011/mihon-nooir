@@ -140,9 +140,9 @@ internal class SourceWebViewSession(
     base: String,
     private val receive: (SourceWebViewProtocol.Event) -> Unit,
     private val stopped: () -> Unit,
-    private val fixture: SourceWebViewProtocol.GuardedFixture? = null,
+    private val fixture: SourceWebViewProtocol.GuardedFixture,
 ) : AutoCloseable {
-    private val endpoint = fixture?.endpoint(base) ?: SourceWebViewProtocol.endpoint(base)
+    private val endpoint = fixture.endpoint(base)
     private val authenticated = CompletableFuture<WebSocket>()
     private val closed = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
@@ -153,8 +153,8 @@ internal class SourceWebViewSession(
 
     fun connect(): CompletableFuture<WebSocket> {
         check(started.compareAndSet(false,true) && !closed.get())
-        val builder = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(if (fixture == null) 10 else 30))
-        fixture?.authenticate(builder)
+        val builder = fixture.authenticate(http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(30)))
+        // An upgraded socket alone is not ready to accept private input or navigation.
         authenticated.orTimeout(60, TimeUnit.SECONDS).whenComplete { _, error ->
             if (error != null) close()
         }
@@ -195,17 +195,13 @@ internal class SourceWebViewSession(
                 override fun onError(ws: WebSocket, error: Throwable) { close() }
             }).whenComplete { ws, error ->
                 if(error != null) close()
-                else if(closed.get()) ws.abort()
+                else if (closed.get()) ws.abort()
             }
         return authenticated
     }
 
     // Serialized sends only; the UI must not queue unbounded input events.
-    fun send(message: String): CompletableFuture<WebSocket> {
-        check(fixture == null) { "Raw sends forbidden in guarded fixture mode" }
-        return sendInternal(message)
-    }
-    fun navigate(url: String) = sendInternal(fixture?.load(url) ?: SourceWebViewProtocol.load(url))
+    fun navigate(url: String) = sendInternal(fixture.load(url))
     fun sendMouse(type: String, x: Int, y: Int, delta: Int = 0) =
         sendInternal(SourceWebViewProtocol.mouse(type, x, y, delta))
     fun sendKey(type: String, key: String, ctrl: Boolean = false, shift: Boolean = false) =

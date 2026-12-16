@@ -75,10 +75,17 @@ public final class SourceCefProxySmoke {
                 "Nooir source", "basic", callback), "Wrong hostname got credentials");
             check(!callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
                 "Other realm", "basic", callback), "Wrong realm got credentials");
+            check(!callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
+                "Nooir source", "digest", callback), "Wrong scheme got credentials");
             check(credentialCalls.get() == 0, "Unexpected credential exposure");
+            check(!callbackProbe.authenticatedChallengeObserved(), "Rejected challenge counted as grant");
             check(callbackProbe.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
                 "Nooir source", "basic", callback), "Expected challenge refused");
-            check(credentialCalls.get() == 1, "Expected credentials absent");
+            check(credentialCalls.get() == 1 && callbackProbe.authenticatedChallengeObserved(),
+                "Expected credentials absent");
+            var inactive = new SourceCefProxy(gateway.port(), gateway.password(), () -> false);
+            check(!inactive.getAuthCredentials(null, ORIGIN, true, "127.0.0.1", gateway.port(),
+                "Nooir source", "basic", callback), "Closed session got credentials");
             // Parent owns all sockets. Native CEF runs in a separate JVM.
             // The CI launcher installs WFP restrictions before the child
             // resumes. This is a path-confinement integration test, not a
@@ -176,7 +183,8 @@ public final class SourceCefProxySmoke {
                     if (type.isEmpty()) switchesApplied.set(
                         ("http://127.0.0.1:" + proxyPort).equals(command.getSwitchValue("proxy-server"))
                         && "<-loopback>".equals(command.getSwitchValue("proxy-bypass-list"))
-                        && command.hasSwitch("disable-quic"));
+                        && command.hasSwitch("disable-quic")
+                        && command.hasSwitch("disable-chrome-login-prompt"));
                 }
             });
             check(CefApp.startup(config.getAppArgs()), "CEF startup refused");
@@ -242,6 +250,8 @@ public final class SourceCefProxySmoke {
                 // Parent alone observes the independently accepted TLS
                 // record. It authorizes the next navigation only after that.
                 check(input.readUnsignedByte() == 1, "Parent tunnel proof missing");
+                check(handler.authenticatedChallengeObserved(),
+                    "Native CEF never invoked the authenticated proxy callback");
                 browser.loadURL(refused);
                 check(denied.await(25, TimeUnit.SECONDS), "Missing denied browser navigation");
                 System.out.println("PASS: dedicated native worker refused loopback bypass navigation");

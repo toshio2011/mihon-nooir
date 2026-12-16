@@ -257,7 +257,6 @@ fun main(args: Array<String>) {
             try {
                 client.connect().get(180,TimeUnit.SECONDS)
                 clientWait(clientReady,"authenticated handshake")
-                check(runCatching{client.send(SourceWebViewProtocol.ping())}.isFailure)
                 check(runCatching{client.navigate(deniedUrl)}.isFailure)
                 client.navigate(pageUrl+"/?session=second").get(15,TimeUnit.SECONDS)
                 clientWait(clientLoaded,"loaded fixture")

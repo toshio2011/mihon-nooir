@@ -51,12 +51,30 @@ internal object NooirSourceCookies {
         return Ticket().also { pending[it] = Pending(source, host, now + ticketNanos) }
     }
 
+    // A browser cancel closes only its pending ticket, not a previously accepted session.
+    @Synchronized fun cancel(ticket: Ticket, source: HttpSource): Boolean {
+        if (pending[ticket]?.source !== source) return false
+        pending.remove(ticket)
+        return true
+    }
+
+    private fun claim(ticket: Ticket, source: HttpSource, now: Long): Pending? {
+        val request = pending.remove(ticket) ?: return null
+        return request.takeIf {
+            it.source === source && it.host == origin(source) && now - it.deadline < 0 &&
+                (active.size < LIMIT || active.containsKey(source))
+        }
+    }
+
     @Synchronized fun commit(ticket: Ticket, source: HttpSource, cookies: List<Cookie>): Boolean {
-        val request = pending.remove(ticket) ?: return false
         val now = System.nanoTime()
-        if (request.source !== source || request.host != origin(source) || now - request.deadline >= 0 ||
-            cookies.isEmpty() || cookies.size > COOKIE_LIMIT ||
-            (active.size >= LIMIT && !active.containsKey(source))) return false
+        val request = claim(ticket, source, now) ?: return false
+        return install(request, cookies, now)
+    }
+
+    private fun install(request: Pending, cookies: List<Cookie>, now: Long): Boolean {
+        if (cookies.isEmpty() || cookies.size > COOKIE_LIMIT) return false
+        val source = request.source
         val jar = ScopedJar(request.host, now + cookieNanos)
         if (!jar.importCookies(cookies)) return false
         active.remove(source)?.jar?.revoke()
@@ -71,15 +89,16 @@ internal object NooirSourceCookies {
      * The one-use ticket is consumed even on malformed or out-of-scope input.
      */
     @Synchronized fun commitBrowserSnapshot(ticket: Ticket, source: HttpSource, pageUrl: String, json: String): Boolean {
-        val host = origin(source)
-        val cookies = if (host == null) emptyList() else try {
-            parseBrowserSnapshot(host, pageUrl, json)
+        val now = System.nanoTime()
+        val request = claim(ticket, source, now) ?: return false
+        val cookies = try {
+            parseBrowserSnapshot(request.host, pageUrl, json)
         } catch (_: IllegalArgumentException) {
-            emptyList()
+            return false
         } catch (_: IllegalStateException) {
-            emptyList()
+            return false
         }
-        return commit(ticket, source, cookies)
+        return install(request, cookies, now)
     }
 
     private fun parseBrowserSnapshot(host: String, pageUrl: String, json: String): List<Cookie> {

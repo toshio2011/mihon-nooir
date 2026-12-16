@@ -210,7 +210,7 @@ jobs:
             [IO.File]::WriteAllText((Resolve-Path -LiteralPath $path).Path,$source.Replace($old,$expected))
           }
           try {
-            gradle -p desktop/compose-preview qaBackendCacheImport "-PqaBackendJar=$jar" --no-daemon --stacktrace
+            gradle -p desktop/compose-preview qaBackendCacheImport qaReleaseBackendBundle "-PqaBackendJar=$jar" --no-daemon --stacktrace
             if ($LASTEXITCODE -ne 0) { throw 'Cache import regression failed' }
             gradle -p desktop/compose-preview createDistributable --no-daemon --stacktrace
             if ($LASTEXITCODE -ne 0) { throw 'Compose image build failed' }
@@ -228,6 +228,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'CEF bundle regression failed' }
             python -m unittest discover -s tools/distribution-audit -p test_inventory_package.py
             if ($LASTEXITCODE -ne 0) { throw 'Distribution inventory regression failed' }
+            python -m unittest discover -s tools/windows-release -v
+            if ($LASTEXITCODE -ne 0) { throw 'Production MSI guard regression failed' }
             python tools/distribution-audit/bundle_verified_cef.py $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $env:RUNNER_TEMP 'nooir-cef-materials') $bundle
             if ($LASTEXITCODE -ne 0) { throw 'CEF bundle assembly failed' }
             $env:NOOIR_QA_VERIFIED_CEF_DIR = (Resolve-Path (Join-Path $bundle 'runtime')).Path
@@ -288,7 +290,9 @@ jobs:
               $bundledJar = (Resolve-Path "$image/backend-repair/Suwayomi-Server-v2.4.2366.jar").Path
               gradle -p desktop/compose-preview qaSourceWebViewProtocol qaRealSourceWebView "-PqaBackendJar=$bundledJar" --no-daemon --stacktrace
               if ($LASTEXITCODE -ne 0) { throw 'Bundled CEF fixture acceptance failed' }
-              python tools/distribution-audit/bundle_verified_cef.py --verify-only $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $bundle 'materials') $bundle
+              python -m unittest discover -s tools/windows-release -v
+            if ($LASTEXITCODE -ne 0) { throw 'Production MSI guard regression failed' }
+            python tools/distribution-audit/bundle_verified_cef.py --verify-only $env:NOOIR_QA_VERIFIED_CEF_DIR (Join-Path $bundle 'materials') $bundle
               if ($LASTEXITCODE -ne 0) { throw 'Packaged CEF mutated during acceptance' }
             } finally {
               Remove-Item Env:NOOIR_NATIVE_WEBVIEW_TOKEN,Env:NOOIR_NATIVE_WEBVIEW_FIXTURE_ORIGIN,Env:NOOIR_PATCHED_SERVER_SHA -ErrorAction SilentlyContinue

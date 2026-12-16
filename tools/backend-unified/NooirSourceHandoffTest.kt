@@ -50,6 +50,25 @@ class NooirSourceHandoffTest : ApplicationTest() {
             assertSame(b.client.cookieJar,a.client.cookieJar)
         } finally { NooirSourceCookies.revoke(a); NooirSourceCookies.revoke(b) }
     }
+    @Test fun cancellationOnlyClosesTheCurrentTicketForTheOwningSource() {
+        val a = Fixture()
+        val sameId = Fixture()
+        val url = "https://handoff.example/reader/page".toHttpUrl()
+        val cookie = Cookie.Builder().name("sid").value("accepted")
+            .hostOnlyDomain("handoff.example").path("/reader").secure().build()
+        try {
+            assertTrue(NooirSourceCookies.commit(requireNotNull(NooirSourceCookies.begin(a)), a, listOf(cookie)))
+            val older = requireNotNull(NooirSourceCookies.begin(a))
+            val current = requireNotNull(NooirSourceCookies.begin(a))
+            assertFalse(NooirSourceCookies.cancel(older, a))
+            assertFalse(NooirSourceCookies.cancel(current, sameId))
+            assertTrue(NooirSourceCookies.cancel(current, a))
+            assertFalse(NooirSourceCookies.cancel(current, a))
+            assertFalse(NooirSourceCookies.commit(current, a, listOf(cookie)))
+            assertEquals(listOf(cookie), a.client.cookieJar.loadForRequest(url))
+        } finally { NooirSourceCookies.revoke(a); NooirSourceCookies.revoke(sameId) }
+    }
+
     @Test fun browserSnapshotOnlyImportsExactHostSecureUnpartitionedCookiesAndConsumesTicket() {
         val a = Fixture()
         val b = Fixture()

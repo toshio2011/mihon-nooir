@@ -2270,7 +2270,8 @@ fun main() = application {
                 finally { exitApplication() }
             }
         }
-    }, title = "Nooir Hub · "+desktopPreviewLabel()+" · Compose experiment",
+    }, title = if (backend.isReleaseBundle) "Nooir Hub · " + desktopPreviewLabel().removeSuffix("-preview")
+        else "Nooir Hub · " + desktopPreviewLabel() + " · Compose experiment",
         icon = painterResource("nooir-hub.svg"),
         state = windowState,
         onPreviewKeyEvent = { event ->

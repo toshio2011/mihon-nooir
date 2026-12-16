@@ -5,7 +5,13 @@ extension network helper. A process-wide proxy cannot safely be installed
 there for individual source sessions. This adapter is for a dedicated
 browser process only. It disables implicit loopback bypass and QUIC,
 does not include credentials in browser arguments, and supplies them only
-for the exact active loopback proxy's Basic challenge.
+for the exact active loopback proxy's Basic challenge. In the Chrome runtime
+`--disable-chrome-login-prompt` delegates challenges to the CEF client handler
+([CEF #3603](https://github.com/chromiumembedded/cef/issues/3603)). Without it
+the pinned Windows probe failed with `ERR_INVALID_AUTH_CREDENTIALS` and zero
+callback invocations. The native test checks the switch was applied and requires
+a real credential grant in addition to the parent-observed TLS ClientHello.
+This does not remove or bypass gateway authentication.
 
 The Windows CI probe uses the verified pinned JCEF runtime and actual
 CONNECT gateway, a synthetic HTTPS origin, and a loopback-only injected
