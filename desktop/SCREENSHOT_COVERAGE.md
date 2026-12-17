@@ -1,5 +1,7 @@
 # Screenshot coverage and release gate
 
+> **Current candidate note (2026-12-17):** The desktop images listed below are genuine captures from the Nov. 25–26 preview builds (19 core captures plus four backup/progress captures). The current integration candidate has no refreshed screenshots: it has no final installable Windows image and production WebView acceptance is still open. Refresh the affected guide images only after that build passes; these historical captures do not demonstrate the current candidate.
+
 Use version-matched real screenshots, synthetic/public-domain books, clean profile and redacted reader IP addresses. Never include personal backups, login tokens, account names or browsing history. Refresh affected images whenever the UI changes.
 
 Desktop: 19 genuine 100% scale Windows QA screenshots, candidate 7ff39e90bc5f2372ee1ca004e27c24bbb68e2ff7, CI run 45572700921, artifact 15003418407. Remaining: PDF/EPUB import, batch, queue, Wi-Fi transfer, installation and native backup/extension recovery after acceptance.
