@@ -354,6 +354,7 @@ def main():
             (sourceCache.put(sourceId, source) as? HttpSource)?.let { previous ->
                 NooirSourceCookies.unregisterSource(sourceId, previous)
             }
+            NooirSourceCookies.registerSource(sourceId, source)""")
     content=replace_exact(content,"        sourceCache += sourcePair",
         """        (sourceCache.put(sourcePair.first, sourcePair.second) as? HttpSource)?.let { previous ->
             NooirSourceCookies.unregisterSource(sourcePair.first, previous)
