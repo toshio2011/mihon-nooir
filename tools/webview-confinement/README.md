@@ -19,4 +19,6 @@ Use a dedicated CEF worker per source-browser session, with the same bounded lif
 
 The worker will be controlled by an MSI-installed Windows policy service so the desktop UI stays unelevated. The service must enforce egress for the worker JVM and every verified CEF child executable before the worker resumes, and keep that policy effective through service failures and worker teardown. The current dynamic WFP probe is CI-only and does not meet that lifetime requirement. Production browsing stays disabled until the service, owned IPC, per-session CEF context, source-scoped handoff and Windows adversarial tests pass.
 
+JDK 21 jpackage supports service launchers and replacement WiX service resources. First prove whether that supports the broker cleanly; preserve the approved inventory and image checks while doing so.
+
 This choice changes packaging: the current jpackage --win-per-user-install MSI cannot register a privileged service. The production installer must move to a machine-wide MSI with explicit service install, upgrade, stop and uninstall behavior. Preserve per-user library data; verify clean install, upgrade and uninstall on Windows.
