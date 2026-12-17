@@ -37,6 +37,7 @@ struct Handle {
 };
 struct Engine {
     HANDLE value{};
+    void close() { if (value) { win(FwpmEngineClose0(value), "close WFP engine"); value = nullptr; } }
     ~Engine() { if (value) FwpmEngineClose0(value); }
 };
 struct AppId {
@@ -119,6 +120,112 @@ static void add_block(HANDLE engine, const GUID& sublayer, const GUID& layer,
     filter.action.type = FWP_ACTION_BLOCK;
     win(FwpmFilterAdd0(engine, &filter, nullptr, nullptr), "add WFP block");
 }
+
+// Stable IDs let the privileged service update and remove persistent policy
+// after a restart. The production service must own these IDs exclusively.
+static const GUID POLICY_PROVIDER_KEY =
+    {0x8e6d3411,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}};
+static const GUID POLICY_SUBLAYER_KEY =
+    {0x8e6d3412,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}};
+static const GUID POLICY_FILTER_KEYS[4] = {
+    {0x8e6d3413,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3414,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3415,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3416,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}}
+};
+
+static void add_persistent_block(HANDLE engine, const GUID& key,
+                                 FWPM_FILTER_CONDITION0* conditions, UINT32 count,
+                                 const GUID& layer) {
+    FWPM_FILTER0 filter{};
+    filter.filterKey = key;
+    filter.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
+    filter.flags = FWPM_FILTER_FLAG_PERSISTENT;
+    filter.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
+    filter.layerKey = layer;
+    filter.subLayerKey = POLICY_SUBLAYER_KEY;
+    filter.weight.type = FWP_EMPTY;
+    filter.numFilterConditions = count;
+    filter.filterCondition = conditions;
+    filter.action.type = FWP_ACTION_BLOCK;
+    win(FwpmFilterAdd0(engine, &filter, nullptr, nullptr), "add persistent WFP block");
+}
+
+static void delete_filter(HANDLE engine, const GUID& key) {
+    DWORD result = FwpmFilterDeleteByKey0(engine, &key);
+    if (result != FWP_E_FILTER_NOT_FOUND) win(result, "delete persistent WFP filter");
+}
+
+static void cleanup_persistent() {
+    Engine engine;
+    FWPM_SESSION0 session{};
+    win(FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine.value),
+        "open persistent cleanup engine");
+    win(FwpmTransactionBegin0(engine.value, 0), "begin persistent cleanup");
+    try {
+        for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine.value, key);
+        DWORD sub = FwpmSubLayerDeleteByKey0(engine.value, &POLICY_SUBLAYER_KEY);
+        if (sub != FWP_E_SUBLAYER_NOT_FOUND) win(sub, "delete persistent WFP sublayer");
+        DWORD provider = FwpmProviderDeleteByKey0(engine.value, &POLICY_PROVIDER_KEY);
+        if (provider != FWP_E_PROVIDER_NOT_FOUND) win(provider, "delete persistent WFP provider");
+        win(FwpmTransactionCommit0(engine.value), "commit persistent cleanup");
+    } catch (...) {
+        FwpmTransactionAbort0(engine.value);
+        throw;
+    }
+}
+
+static void install_persistent(Engine& engine, const std::wstring& executable, unsigned short port) {
+    FWPM_SESSION0 session{};
+    session.txnWaitTimeoutInMSec = 10000; // Deliberately omit FWPM_SESSION_FLAG_DYNAMIC.
+    win(FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine.value),
+        "open persistent WFP engine");
+    AppId app;
+    win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
+
+    FWPM_PROVIDER0 provider{};
+    provider.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
+    provider.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
+    provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
+    DWORD added = FwpmProviderAdd0(engine.value, &provider, nullptr);
+    if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP provider");
+
+    FWPM_SUBLAYER0 sub{};
+    sub.subLayerKey = POLICY_SUBLAYER_KEY;
+    sub.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
+    sub.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
+    sub.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
+    sub.weight = 0xffff;
+    added = FwpmSubLayerAdd0(engine.value, &sub, nullptr);
+    if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP sublayer");
+
+    win(FwpmTransactionBegin0(engine.value, 0), "begin persistent WFP policy");
+    try {
+        for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine.value, key);
+        FWPM_FILTER_CONDITION0 c[2]{};
+        c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
+        c[0].conditionValue.byteBlob = app.value;
+        c[1] = cond(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_NOT_EQUAL, FWP_UINT32);
+        c[1].conditionValue.uint32 = 0x7f000001;
+        add_persistent_block(engine.value, POLICY_FILTER_KEYS[0], c, 2,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+        c[1] = cond(FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_NOT_EQUAL, FWP_UINT16);
+        c[1].conditionValue.uint16 = port;
+        add_persistent_block(engine.value, POLICY_FILTER_KEYS[1], c, 2,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+        c[1] = cond(FWPM_CONDITION_IP_PROTOCOL, FWP_MATCH_NOT_EQUAL, FWP_UINT8);
+        c[1].conditionValue.uint8 = IPPROTO_TCP;
+        add_persistent_block(engine.value, POLICY_FILTER_KEYS[2], c, 2,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+        add_persistent_block(engine.value, POLICY_FILTER_KEYS[3], c, 1,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V6);
+        win(FwpmTransactionCommit0(engine.value), "commit persistent WFP policy");
+    } catch (...) {
+        FwpmTransactionAbort0(engine.value);
+        throw;
+    }
+}
+
 static void install(Engine& engine, const std::wstring& executable, unsigned short port) {
     FWPM_SESSION0 session{};
     session.displayData.name = const_cast<wchar_t*>(L"Nooir disposable CI confinement probe");
@@ -156,14 +263,15 @@ static void install(Engine& engine, const std::wstring& executable, unsigned sho
     }
 }
 static void child(const std::wstring& executable, unsigned short allowed,
-                  unsigned short denied, unsigned short ipv6) {
+                  unsigned short denied, unsigned short ipv6, bool expectOpen = false) {
     // Ensure timeout cannot leave a running test process after policies close.
     Handle job{CreateJobObjectW(nullptr, nullptr)};
     require(job.value != nullptr, "create child job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     require(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limit, sizeof(limit)), "configure child job");
-    std::wstring command = L"\"" + executable + L"\" --probe " + std::to_wstring(allowed)
+    std::wstring command = L"\"" + executable + L"\" " +
+        (expectOpen ? L"--open-probe " : L"--probe ") + std::to_wstring(allowed)
         + L" " + std::to_wstring(denied) + L" " + std::to_wstring(ipv6);
     STARTUPINFOW si{}; si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -275,6 +383,17 @@ int wmain(int argc, wchar_t** argv) {
                   static_cast<unsigned short>(_wtoi(argv[4])));
             return 0;
         }
+        if (argc == 5 && std::wstring(argv[1]) == L"--open-probe") {
+            auto allowed=static_cast<unsigned short>(_wtoi(argv[2]));
+            auto denied=static_cast<unsigned short>(_wtoi(argv[3]));
+            auto ipv6=static_cast<unsigned short>(_wtoi(argv[4]));
+            require(probe4("127.0.0.1",allowed)==0 && probe4("127.0.0.1",denied)==0 &&
+                probe4("127.0.0.2",allowed)==0, "persistent policy cleanup IPv4");
+            sockaddr_in6 addr{}; addr.sin6_family=AF_INET6; addr.sin6_addr=in6addr_loopback; addr.sin6_port=htons(ipv6);
+            require(probe_connect(AF_INET6,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0,
+                "persistent policy cleanup IPv6");
+            return 0;
+        }
         if (argc == 6 && std::wstring(argv[1]) == L"--cef-worker") {
             cefWorker(static_cast<unsigned short>(_wtoi(argv[2])),argv[3],argv[4],argv[5]);
             return 0;
@@ -313,6 +432,16 @@ int wmain(int argc, wchar_t** argv) {
             Engine engine;
             install(engine,path,allowed);
             child(path,allowed,denied,ntohs(addr.sin6_port));
+            engine.close();
+            require(probe4("127.0.0.1",denied)==0, "dynamic policy survived owner close");
+            cleanup_persistent();
+            Engine persistent;
+            install_persistent(persistent,path,allowed);
+            persistent.close();
+            child(path,allowed,denied,ntohs(addr.sin6_port));
+            cleanup_persistent();
+            child(path,allowed,denied,ntohs(addr.sin6_port),true);
+            std::puts("PASS: persistent WFP path policy survived owner close and was removed cleanly");
             require(!udpReady(2), "blocked child UDP reached live canary");
             // Positive control: the same UDP port must receive an unfiltered
             // parent's marker. This proves the canary itself was functional.
@@ -329,7 +458,7 @@ int wmain(int argc, wchar_t** argv) {
         } catch (...) { DeleteFileW(path.c_str()); throw; }
         require(DeleteFileW(path.c_str()), "remove copied probe");
         WSACleanup();
-        std::puts("PASS: disposable dynamic WFP policy and unaffected parent");
+        std::puts("PASS: disposable dynamic and persistent WFP policies; unaffected parent");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "WFP probe failed: %s\n", e.what()); return 1;

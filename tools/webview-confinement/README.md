@@ -22,3 +22,7 @@ The worker will be controlled by an MSI-installed Windows policy service so the 
 JDK 21 jpackage supports service launchers and replacement WiX service resources. First prove whether that supports the broker cleanly; preserve the approved inventory and image checks while doing so.
 
 This choice changes packaging: the current jpackage --win-per-user-install MSI cannot register a privileged service. The production installer must move to a machine-wide MSI with explicit service install, upgrade, stop and uninstall behavior. Preserve per-user library data; verify clean install, upgrade and uninstall on Windows.
+
+## Persistent-policy precursor test
+
+The path probe now installs a persistent WFP provider, sublayer, and filters for one copied executable. It closes the policy-owning engine, proves the exact loopback TCP exception and other address/port/protocol denials remain, then removes the owned provider and confirms access returns. This validates persistence across owner-handle closure only; it is not integrated into a Windows service, does not prove crash cleanup or child-process confinement, and does not enable production browsing.
