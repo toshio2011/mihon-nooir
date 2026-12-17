@@ -184,7 +184,7 @@ static void install_persistent(Engine& engine, const std::wstring& executable, u
     win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
 
     FWPM_PROVIDER0 provider{};
-    provider.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
+    provider.providerKey = POLICY_PROVIDER_KEY;
     provider.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
     provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
     DWORD added = FwpmProviderAdd0(engine.value, &provider, nullptr);
