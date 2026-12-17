@@ -25,10 +25,13 @@ import java.util.concurrent.TimeUnit
  */
 internal object NooirSourceCookies {
     internal class Ticket
-    private data class Pending(val source: HttpSource, val host: String, val deadline: Long)
+    private data class Pending(val source: HttpSource, val sourceId: Long?, val host: String, val deadline: Long)
     private data class Entry(val host: String, val jar: ScopedJar, var client: OkHttpClient? = null)
     private val pending = IdentityHashMap<Ticket, Pending>()
     private val active = IdentityHashMap<HttpSource, Entry>()
+    // Source IDs are resolved only by GetSource's owned registry. Keep the
+    // object identity too, so replacement under the same ID invalidates tickets.
+    private val sources = HashMap<Long, HttpSource>()
     private const val LIMIT = 32
     private const val COOKIE_LIMIT = 64
     private val ticketNanos = TimeUnit.MINUTES.toNanos(10)
@@ -40,7 +43,75 @@ internal object NooirSourceCookies {
             url.username.isEmpty() && url.password.isEmpty() }
     }
 
-    @Synchronized fun begin(source: HttpSource): Ticket? {
+    @Synchronized fun registerSource(sourceId: Long, source: HttpSource) {
+        val previous = sources[sourceId]
+        if (previous === source) return
+        if (previous != null) revoke(previous)
+        sources[sourceId] = source
+    }
+
+    @Synchronized fun unregisterSource(sourceId: Long, source: HttpSource): Boolean {
+        if (sources[sourceId] !== source) return false
+        sources.remove(sourceId)
+        revoke(source)
+        return true
+    }
+
+    @Synchronized fun beginForSourceId(sourceId: Long): Ticket? {
+        val source = sources[sourceId] ?: return null
+        return begin(source, sourceId)
+    }
+
+    @Synchronized fun beginBrowserSession(sourceId: Long): BrowserSession? {
+        val source = sources[sourceId] ?: return null
+        if (source.javaClass.getMethod("getClient").declaringClass != HttpSource::class.java || origin(source) == null) return null
+        return BrowserSession(sourceId, source)
+    }
+
+    @Synchronized private fun isCurrent(sourceId: Long, source: HttpSource) = sources[sourceId] === source
+
+    /** Owner-side binding for one authenticated browser connection. Navigation
+     * IDs are minted by the backend and tickets rotate on each top-level load. */
+    internal class BrowserSession internal constructor(
+        private val sourceId: Long,
+        private val source: HttpSource,
+    ) : AutoCloseable {
+        private var latestNavigation = 0L
+        private var ticket: Ticket? = null
+        private var closed = false
+
+        @Synchronized fun navigationStarted(navigationId: Long): Boolean {
+            if (closed || navigationId <= latestNavigation || !NooirSourceCookies.isCurrent(sourceId, source)) return false
+            ticket?.let { NooirSourceCookies.cancel(it, source) }
+            ticket = NooirSourceCookies.beginForSourceId(sourceId) ?: return false
+            latestNavigation = navigationId
+            return true
+        }
+
+        @Synchronized fun confirm(navigationId: Long, actualPageUrl: String, browserSnapshot: String): Boolean {
+            if (closed || navigationId != latestNavigation) return false
+            val current = ticket ?: return false
+            ticket = null
+            return NooirSourceCookies.commitBrowserSnapshot(current, source, actualPageUrl, browserSnapshot)
+        }
+
+        @Synchronized fun cancelPending(): Boolean {
+            val current = ticket ?: return false
+            ticket = null
+            return NooirSourceCookies.cancel(current, source)
+        }
+
+        @Synchronized override fun close() {
+            if (closed) return
+            closed = true
+            ticket?.let { NooirSourceCookies.cancel(it, source) }
+            ticket = null
+        }
+    }
+
+    @Synchronized fun begin(source: HttpSource): Ticket? = begin(source, null)
+
+    private fun begin(source: HttpSource, sourceId: Long?): Ticket? {
         if (source.javaClass.getMethod("getClient").declaringClass != HttpSource::class.java) return null
         val host = origin(source) ?: return null
         val now = System.nanoTime()
@@ -48,7 +119,7 @@ internal object NooirSourceCookies {
         // Only the newest ticket for a particular source instance is valid.
         pending.entries.removeIf { it.value.source === source }
         if (pending.size >= LIMIT || (active.size >= LIMIT && !active.containsKey(source))) return null
-        return Ticket().also { pending[it] = Pending(source, host, now + ticketNanos) }
+        return Ticket().also { pending[it] = Pending(source, sourceId, host, now + ticketNanos) }
     }
 
     // A browser cancel closes only its pending ticket, not a previously accepted session.
@@ -62,6 +133,7 @@ internal object NooirSourceCookies {
         val request = pending.remove(ticket) ?: return null
         return request.takeIf {
             it.source === source && it.host == origin(source) && now - it.deadline < 0 &&
+                (it.sourceId == null || sources[it.sourceId] === source) &&
                 (active.size < LIMIT || active.containsKey(source))
         }
     }
@@ -154,6 +226,7 @@ internal object NooirSourceCookies {
     @Synchronized fun revoke(source: HttpSource) {
         pending.entries.removeIf { it.value.source === source }
         active.remove(source)?.jar?.revoke()
+        sources.entries.removeIf { it.value === source }
     }
 
     private class ScopedJar(private val host: String, private val deadline: Long) : CookieJar {

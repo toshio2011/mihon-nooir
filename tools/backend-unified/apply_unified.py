@@ -349,11 +349,18 @@ def main():
     content=replace_exact(content,"import eu.kanade.tachiyomi.source.Source\n",
         "import eu.kanade.tachiyomi.source.Source\nimport eu.kanade.tachiyomi.network.NooirSourceCookies\n")
     content=replace_exact(content,"            sourceCache[it.id] = it as HttpSource",
-        """            (sourceCache.put(it.id, it as HttpSource) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+        """            val source = it as HttpSource
+            val sourceId = it.id
+            (sourceCache.put(sourceId, source) as? HttpSource)?.let { previous ->
+                NooirSourceCookies.unregisterSource(sourceId, previous)
+            }
     content=replace_exact(content,"        sourceCache += sourcePair",
-        """        (sourceCache.put(sourcePair.first, sourcePair.second) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+        """        (sourceCache.put(sourcePair.first, sourcePair.second) as? HttpSource)?.let { previous ->
+            NooirSourceCookies.unregisterSource(sourcePair.first, previous)
+        }
+        (sourcePair.second as? HttpSource)?.let { NooirSourceCookies.registerSource(sourcePair.first, it) }""")
     content=replace_exact(content,"        sourceCache.remove(sourceId)",
-        """        (sourceCache.remove(sourceId) as? HttpSource)?.let(NooirSourceCookies::revoke)""")
+        """        (sourceCache.remove(sourceId) as? HttpSource)?.let { NooirSourceCookies.unregisterSource(sourceId, it) }""")
     content=replace_exact(content,"            sourceCache.remove(id)","            unregisterSource(id)")
     p.write_text(content,encoding="utf-8",newline="\n")
     for relative,name in [

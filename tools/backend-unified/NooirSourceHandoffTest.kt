@@ -15,6 +15,76 @@ class NooirSourceHandoffTest : ApplicationTest() {
         override val supportsLatest = false
         override val baseUrl = "https://handoff.example"
     }
+    @Test fun sourceIdTicketsStayBoundToTheRegisteredSourceInstance() {
+        val first = Fixture()
+        val replacement = Fixture()
+        val url = "https://handoff.example/reader/page"
+        val row = """{"name":"sid","value":"browser-fixture","domain":"handoff.example","path":"/reader","secure":true,"httpOnly":true,"session":true,"expires":-1,"sourceScheme":"Secure"}"""
+        val snapshot = """{"cookies":[$row]}"""
+        val sourceId = 73001L
+        try {
+            assertNull(NooirSourceCookies.beginForSourceId(sourceId))
+            NooirSourceCookies.registerSource(sourceId, first)
+            val stale = requireNotNull(NooirSourceCookies.beginForSourceId(sourceId))
+            NooirSourceCookies.registerSource(sourceId, replacement)
+            assertFalse(NooirSourceCookies.commitBrowserSnapshot(stale, first, url, snapshot))
+            assertTrue(first.client.cookieJar.loadForRequest(url.toHttpUrl()).isEmpty())
+
+            val current = requireNotNull(NooirSourceCookies.beginForSourceId(sourceId))
+            assertTrue(NooirSourceCookies.commitBrowserSnapshot(current, replacement, url, snapshot))
+            assertEquals("browser-fixture", replacement.client.cookieJar.loadForRequest(url.toHttpUrl()).single().value)
+            assertTrue(first.client.cookieJar.loadForRequest(url.toHttpUrl()).isEmpty())
+
+            val removed = requireNotNull(NooirSourceCookies.beginForSourceId(sourceId))
+            assertTrue(NooirSourceCookies.unregisterSource(sourceId, replacement))
+            assertFalse(NooirSourceCookies.commitBrowserSnapshot(removed, replacement, url, snapshot))
+            assertTrue(replacement.client.cookieJar.loadForRequest(url.toHttpUrl()).isEmpty())
+            assertNull(NooirSourceCookies.beginForSourceId(sourceId))
+        } finally {
+            NooirSourceCookies.unregisterSource(sourceId, first)
+            NooirSourceCookies.unregisterSource(sourceId, replacement)
+            NooirSourceCookies.revoke(first)
+            NooirSourceCookies.revoke(replacement)
+        }
+    }
+
+    @Test fun browserSessionRotatesTicketsAndRejectsStaleOrClosedNavigation() {
+        val source = Fixture()
+        val replacement = Fixture()
+        val sourceId = 73002L
+        val page = "https://handoff.example/reader/page"
+        val row = """{"name":"sid","value":"confirmed","domain":"handoff.example","path":"/reader","secure":true,"httpOnly":true,"session":true,"expires":-1,"sourceScheme":"Secure"}"""
+        val snapshot = """{"cookies":[$row]}"""
+        try {
+            NooirSourceCookies.registerSource(sourceId, source)
+            val session = requireNotNull(NooirSourceCookies.beginBrowserSession(sourceId))
+            assertTrue(session.navigationStarted(1))
+            assertFalse(session.confirm(0, page, snapshot))
+            assertTrue(session.navigationStarted(2)) // invalidates navigation 1 ticket
+            assertFalse(session.confirm(1, page, snapshot))
+            assertTrue(session.confirm(2, page, snapshot))
+            assertFalse(session.confirm(2, page, snapshot)) // one-use
+            assertTrue(source.client.cookieJar.loadForRequest(page.toHttpUrl()).single().value == "confirmed")
+
+            assertTrue(session.navigationStarted(3))
+            assertTrue(session.cancelPending())
+            assertFalse(session.confirm(3, page, snapshot))
+
+            assertTrue(session.navigationStarted(4))
+            NooirSourceCookies.registerSource(sourceId, replacement)
+            assertFalse(session.navigationStarted(5)) // detached source owner
+            assertFalse(session.confirm(4, page, snapshot))
+            session.close()
+            assertFalse(session.navigationStarted(6))
+            assertTrue(source.client.cookieJar.loadForRequest(page.toHttpUrl()).isEmpty())
+        } finally {
+            NooirSourceCookies.unregisterSource(sourceId, source)
+            NooirSourceCookies.unregisterSource(sourceId, replacement)
+            NooirSourceCookies.revoke(source)
+            NooirSourceCookies.revoke(replacement)
+        }
+    }
+
     @Test fun defaultSourceClientReceivesOnlyItsOwnHandedOffCookies() {
         val a = Fixture()
         val b = Fixture() // deliberately same source ID and origin; different instance
