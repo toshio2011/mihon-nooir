@@ -79,8 +79,6 @@ def inspect(root, out, app_commit, backend_commit):
                     if item.is_dir():
                         continue
                     kind = classify(item.filename)
-                    if item.filename in seen:
-                        errors.append({"path": name, "member": item.filename, "reason": "duplicate entry"})
                     seen.add(item.filename)
                     if multiplicity[item.filename] > 1:
                         occurrence = {"bytes": item.file_size, "crc32": f"{item.CRC:08x}"}
@@ -118,6 +116,12 @@ def inspect(root, out, app_commit, backend_commit):
                              "IDENTICAL_BYTES" if len(hashes) == 1 else "DISTINCT_BYTES")
                     duplicate_groups.append({"archive": name, "member": member,
                                              "occurrences": occurrences, "status": state})
+                    if state == "DISTINCT_BYTES":
+                        errors.append({"path": name, "member": member,
+                                       "reason": "duplicate entry contents differ"})
+                    elif state == "UNRESOLVED_LIMIT":
+                        errors.append({"path": name, "member": member,
+                                       "reason": "duplicate entry contents not fully hashed"})
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
             errors.append({"path": name, "reason": type(exc).__name__ + ": " + str(exc)})
     def walk_regular_candidates():
@@ -173,7 +177,7 @@ def inspect(root, out, app_commit, backend_commit):
         "limitations": [
             "Inventory is not a license determination or authorization to redistribute.",
             "Shaded dependencies can lack their original Maven metadata and notice files.",
-            "Duplicate members are individually hashed up to the scan budget; identical bytes do not confer license or runtime clearance.",
+            "Duplicate members are individually hashed up to the scan budget; identical bytes are recorded without a duplicate-content blocker, but do not confer license or runtime clearance.",
             "Nested archives require separate review; source and runtime build materials must be matched separately.",
             "Package must be immutable during scanning; source commits are caller-supplied and require independent build provenance.",
         ],

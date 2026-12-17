@@ -6,6 +6,7 @@ import unittest
 import zipfile
 import warnings
 from unittest.mock import patch
+from unittest.mock import patch
 from inventory_package import inspect
 
 class InventoryTest(unittest.TestCase):
@@ -55,8 +56,30 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(groups["META-INF/NOTICE"]["status"], "DISTINCT_BYTES")
             self.assertEqual([x["sha256"] for x in groups["example/B.class"]["occurrences"]],
                              [hashlib.sha256(x).hexdigest() for x in [b"first", b"second"]])
-            self.assertEqual(len(result["reviewItems"]), 3)
+            self.assertEqual(len(result["reviewItems"]), 2)
+            self.assertEqual({x["member"] for x in result["reviewItems"]},
+                             {"example/B.class", "META-INF/NOTICE"})
+            self.assertTrue(all(x["reason"] == "duplicate entry contents differ"
+                                for x in result["reviewItems"]))
+            self.assertEqual(groups["example/A.class"]["status"], "IDENTICAL_BYTES")
             self.assertEqual(result["status"], "INVENTORIED_NOT_CLEARED")
+
+    def test_unresolved_duplicate_hashes_remain_review_items(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            package = base / "package"
+            package.mkdir()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(package / "shadow.jar", "w") as jar:
+                    jar.writestr("example/A.class", b"first")
+                    jar.writestr("example/A.class", b"second")
+            with patch("inventory_package.MAX_DUPLICATE_BYTES", 0):
+                result = inspect(package, base / "evidence", "a"*40, "b"*40)
+            self.assertEqual(result["duplicateArchiveGroups"][0]["status"], "UNRESOLVED_LIMIT")
+            self.assertEqual(result["reviewItems"], [{
+                "path": "shadow.jar", "member": "example/A.class",
+                "reason": "duplicate entry contents not fully hashed"}])
 
     def test_external_directory_link_not_followed(self):
         with tempfile.TemporaryDirectory() as temp:
