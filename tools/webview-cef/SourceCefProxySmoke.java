@@ -44,10 +44,20 @@ public final class SourceCefProxySmoke {
         var runtime = Path.of(args[0]).toRealPath();
         var loopback = InetAddress.getByAddress(new byte[]{127,0,0,1});
         var reaches = new AtomicInteger();
+        var resolutions = new AtomicInteger();
+        var sourceEgress = new SourceEgress(ORIGIN, host -> {
+            check("nooir-proxy-fixture.example".equals(host), "Unexpected DNS host");
+            resolutions.incrementAndGet();
+            return new InetAddress[]{InetAddress.getByAddress(new byte[]{93,(byte)184,(byte)216,34})};
+        });
         try (var sink = new ServerSocket(0, 8, loopback);
              var canary = new ServerSocket(0, 8, loopback);
              var gateway = new SourceConnectGateway(ORIGIN, url -> {
                  check((ORIGIN + ":443/").equals(url), "Unexpected tunnel target");
+                 var pinned = sourceEgress.authorize(url);
+                 check(pinned.getPort() == 443 &&
+                     java.util.Arrays.equals(pinned.getAddress().getAddress(), new byte[]{93,(byte)184,(byte)216,34}),
+                     "Source egress did not pin the approved public IPv4");
                  reaches.incrementAndGet();
                  return new Socket(loopback, sink.getLocalPort());
              })) {
@@ -114,8 +124,8 @@ public final class SourceCefProxySmoke {
                     byte[] record = connected.getInputStream().readNBytes(6);
                     check(record.length == 6 && record[0] == 22 && record[1] == 3 && record[5] == 1,
                         "Missing Chromium TLS ClientHello");
-                    check(reaches.get() >= 1 && gateway.stats().challenges() > 0,
-                        "Authenticated tunnel not exercised");
+                    check(reaches.get() >= 1 && resolutions.get() >= 1 && gateway.stats().challenges() > 0,
+                        "Authenticated source-pinned tunnel not exercised");
                 }
                 commands.writeByte(1);
                 commands.flush();
