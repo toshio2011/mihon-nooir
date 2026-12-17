@@ -12,3 +12,11 @@ unfiltered executables, OS DNS broker activity or a process that can modify
 the controller. A production worker still needs a restricted identity,
 complete child-process confinement, fail-closed lifetime coordination and
 actual browser adversarial acceptance before activation.
+
+## Selected production direction
+
+Use a dedicated CEF worker per source-browser session, with the same bounded lifecycle as the pinned Suwayomi server: one active owner, create on connection, destroy when that owner closes. Suwayomi's current WebView is a process-global singleton; it is a protocol and lifecycle reference, not an OS confinement model.
+
+The worker will be controlled by an MSI-installed Windows policy service so the desktop UI stays unelevated. The service must enforce egress for the worker JVM and every verified CEF child executable before the worker resumes, and keep that policy effective through service failures and worker teardown. The current dynamic WFP probe is CI-only and does not meet that lifetime requirement. Production browsing stays disabled until the service, owned IPC, per-session CEF context, source-scoped handoff and Windows adversarial tests pass.
+
+This choice changes packaging: the current jpackage --win-per-user-install MSI cannot register a privileged service. The production installer must move to a machine-wide MSI with explicit service install, upgrade, stop and uninstall behavior. Preserve per-user library data; verify clean install, upgrade and uninstall on Windows.
