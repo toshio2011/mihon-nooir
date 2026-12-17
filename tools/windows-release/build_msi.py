@@ -20,8 +20,41 @@ REQUIRED = {
     "backend-java/bin/java.exe",
     "backend-release/Suwayomi-Server-v2.4.2366.jar",
     "backend-cef/materials/installed-layout.json",
+    # JDK jpackage consumes these reviewed files to register the broker as a
+    # machine service. Do not build a release MSI until the service is shipped.
+    "backend-broker/service-installer.exe",
+    "backend-broker/NooirHubBroker.properties",
+    "backend-broker/NooirHubBroker-service-install.wxi",
+    "backend-broker/NooirHubBroker-service-config.wxi",
 }
 APPROVAL = "APPROVED_EXACT_PRODUCTION_IMAGE_FOR_PRIVATE_MSI_BUILD"
+BROKER_MAIN = "dev.nooir.desktop.compose.NooirWebViewBrokerServiceMain"
+
+
+def checked_broker(image):
+    """Reject a service-shaped image without the expected service contract."""
+    resources = image / "backend-broker"
+    props = (resources / "NooirHubBroker.properties").read_text(encoding="utf-8")
+    values = {}
+    for line in props.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    if values.get("main-class") != BROKER_MAIN or values.get("launcher-as-service") != "true":
+        raise ValueError("Broker launcher is not configured as the approved service entry point")
+    installer = (resources / "service-installer.exe").read_bytes()
+    if len(installer) < 64 or installer[:2] != b"MZ":
+        raise ValueError("Broker service installer is not a Windows executable")
+    pe = int.from_bytes(installer[0x3c:0x40], "little")
+    if pe + 6 > len(installer) or installer[pe:pe+4] != b"PE\0\0" or \
+            int.from_bytes(installer[pe+4:pe+6], "little") != 0x8664:
+        raise ValueError("Broker service installer is not a valid x64 PE")
+    service_wxi = (resources / "NooirHubBroker-service-install.wxi").read_text(encoding="utf-8")
+    config_wxi = (resources / "NooirHubBroker-service-config.wxi").read_text(encoding="utf-8")
+    if "ServiceInstall" not in service_wxi or "SERVICE_NAME" not in service_wxi or \
+            "APPLICATION_LAUNCHER" not in config_wxi or "AppDirectory" not in config_wxi:
+        raise ValueError("Broker WiX service resources do not match the jpackage service contract")
 
 
 def sha256(path):
@@ -103,7 +136,7 @@ def checked_image(image, inventory, inventory_sha, approval, revision, version):
         name.startswith("backend-cef/runtime/") and name.endswith("/libcef.dll")
         for name in expected
     ):
-        raise ValueError("Production image is missing a launcher, Java, backend, or CEF")
+        raise ValueError("Production image is missing a launcher, Java, backend, CEF, or broker service")
     actual = dict(regular_entries(image))
     if actual.keys() != expected.keys():
         raise ValueError("Application image file set differs from reviewed inventory")
@@ -114,10 +147,13 @@ def checked_image(image, inventory, inventory_sha, approval, revision, version):
     if any(name.startswith("backend-repair/") for name in actual):
         raise ValueError("QA-only backend files cannot ship in a production MSI")
     pins = []
+    broker_entry_found = False
     for name, path in actual.items():
         if name.startswith("app/") and name.endswith(".jar"):
             with zipfile.ZipFile(path) as jar:
                 for entry in jar.infolist():
+                    if entry.filename == BROKER_MAIN.replace(".", "/") + ".class":
+                        broker_entry_found = True
                     if entry.filename == "nooir-release-backend.sha256":
                         if entry.file_size > 65:
                             raise ValueError("Unexpected embedded backend pin size")
@@ -125,15 +161,21 @@ def checked_image(image, inventory, inventory_sha, approval, revision, version):
     backend_sha = expected["backend-release/Suwayomi-Server-v2.4.2366.jar"][1]
     if pins != [backend_sha]:
         raise ValueError("Production app does not pin the exact bundled backend")
+    if not broker_entry_found:
+        raise ValueError("Production app is missing the broker service entry point")
+    checked_broker(image)
 
 
 def build_command(jpackage, image, output, version, upgrade_id):
     upgrade_id = str(uuid.UUID(upgrade_id))
     if uuid.UUID(upgrade_id).int == 0:
         raise ValueError("A permanent, non-nil Nooir upgrade UUID is required")
+    broker_resources = image / "backend-broker"
     return [str(jpackage), "--type", "msi", "--app-image", str(image),
             "--name", APP, "--app-version", version, "--vendor", "Nooir Hub",
-            "--win-upgrade-uuid", upgrade_id, "--win-per-user-install", "--win-menu",
+            "--win-upgrade-uuid", upgrade_id, "--win-menu",
+            "--resource-dir", str(broker_resources),
+            "--add-launcher", "NooirHubBroker=" + str(broker_resources / "NooirHubBroker.properties"),
             "--dest", str(output)]
 
 
