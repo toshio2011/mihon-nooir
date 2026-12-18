@@ -183,24 +183,24 @@ static void install_persistent(Engine& engine, const std::wstring& executable, u
     AppId app;
     win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
 
-    FWPM_PROVIDER0 provider{};
-    provider.providerKey = POLICY_PROVIDER_KEY;
-    provider.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
-    provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
-    DWORD added = FwpmProviderAdd0(engine.value, &provider, nullptr);
-    if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP provider");
-
-    FWPM_SUBLAYER0 sub{};
-    sub.subLayerKey = POLICY_SUBLAYER_KEY;
-    sub.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
-    sub.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
-    sub.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
-    sub.weight = 0xffff;
-    added = FwpmSubLayerAdd0(engine.value, &sub, nullptr);
-    if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP sublayer");
-
     win(FwpmTransactionBegin0(engine.value, 0), "begin persistent WFP policy");
     try {
+        FWPM_PROVIDER0 provider{};
+        provider.providerKey = POLICY_PROVIDER_KEY;
+        provider.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
+        provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
+        DWORD added = FwpmProviderAdd0(engine.value, &provider, nullptr);
+        if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP provider");
+
+        FWPM_SUBLAYER0 sub{};
+        sub.subLayerKey = POLICY_SUBLAYER_KEY;
+        sub.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
+        sub.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
+        sub.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
+        sub.weight = 0xffff;
+        added = FwpmSubLayerAdd0(engine.value, &sub, nullptr);
+        if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP sublayer");
+
         for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine.value, key);
         FWPM_FILTER_CONDITION0 c[2]{};
         c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
