@@ -424,6 +424,8 @@ int wmain(int argc, wchar_t** argv) {
         path = path.substr(0, path.find_last_of(L"\\") + 1) + L"nooir-wfp-child-" +
             std::to_wstring(GetCurrentProcessId()) + L".exe";
         require(CopyFileW(self,path.c_str(),TRUE), "copy isolated probe");
+        const std::wstring helperPath = path + L".helper.exe";
+        if (!CopyFileW(self,helperPath.c_str(),TRUE)) { DeleteFileW(path.c_str()); throw std::runtime_error("copy helper probe"); }
         try {
             Socket good(AF_INET, SOCK_STREAM, IPPROTO_TCP), wrongPort(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             Socket wrongIp(AF_INET, SOCK_STREAM, IPPROTO_TCP), six(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
@@ -453,11 +455,13 @@ int wmain(int argc, wchar_t** argv) {
             require(probe4("127.0.0.1",denied)==0, "dynamic policy survived owner close");
             cleanup_persistent();
             Engine persistent;
-            install_persistent(persistent,path,allowed);
+            install_persistent(persistent,path,allowed,helperPath);
             persistent.close();
             child(path,allowed,denied,ntohs(addr.sin6_port));
+            child(helperPath,allowed,denied,ntohs(addr.sin6_port));
             cleanup_persistent();
             child(path,allowed,denied,ntohs(addr.sin6_port),true);
+            child(helperPath,allowed,denied,ntohs(addr.sin6_port),true);
             std::puts("PASS: persistent WFP path policy survived owner close and was removed cleanly");
             require(!udpReady(2), "blocked child UDP reached live canary");
             // Positive control: the same UDP port must receive an unfiltered
@@ -472,7 +476,8 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("PASS: child UDP datagram dropped while parent control delivered");
             // Parent remains outside the path-scoped rule.
             require(probe4("127.0.0.1",denied) == 0, "parent network changed");
-        } catch (...) { DeleteFileW(path.c_str()); throw; }
+        } catch (...) { DeleteFileW(helperPath.c_str()); DeleteFileW(path.c_str()); throw; }
+        require(DeleteFileW(helperPath.c_str()), "remove helper probe");
         require(DeleteFileW(path.c_str()), "remove copied probe");
         WSACleanup();
         std::puts("PASS: disposable dynamic and persistent WFP policies; unaffected parent");
