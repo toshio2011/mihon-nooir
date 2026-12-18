@@ -22,16 +22,19 @@ try {
     $source = Join-Path $root 'PackagingProbe.java'
     @'
 public final class PackagingProbe {
-    public static void main(String[] args) {}
+    public static void main(String[] args) throws InterruptedException { Thread.sleep(Long.MAX_VALUE); }
 }
 '@ | Set-Content -LiteralPath $source -Encoding ASCII
     Invoke-Checked $javac @('-d',$classes,$source)
     Invoke-Checked $jar @('--create','--file',(Join-Path $inputDir 'probe.jar'),'-C',$classes,'.')
-    # Packaging-only fixture: never execute or distribute this placeholder.
-    # Real service wrapper provenance and lifecycle are a separate release gate.
     $resources = Join-Path $root 'resources'
     New-Item -ItemType Directory -Path $resources | Out-Null
-    Copy-Item -LiteralPath $java -Destination (Join-Path $resources 'service-installer.exe')
+    $archive = Join-Path $root 'nssm.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://nssm.cc/ci/nssm-2.24-101-g897c7ad.zip' -OutFile $archive
+    $expected = '99F5045FFFBFFB745D67FE3A065A953C4A3D9C253B868892D9B685B0EE7D07B8'
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) { throw 'NSSM archive checksum mismatch' }
+    Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $root 'nssm')
+    Copy-Item -LiteralPath (Join-Path $root 'nssm/nssm-2.24-101-g897c7ad/win64/nssm.exe') -Destination (Join-Path $resources 'service-installer.exe')
     $properties = Join-Path $root 'service.properties'
     @'
 main-jar=probe.jar
@@ -56,7 +59,7 @@ launcher-as-service=true
     }
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
-    Write-Output 'PASS: probe MSI contains service installation and control rows using a nonfunctional fixture; real service wrapper and runtime lifecycle not tested.'
+    Write-Output 'PASS: probe MSI contains service installation and control rows using checksum-verified NSSM; runtime lifecycle not tested.'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
