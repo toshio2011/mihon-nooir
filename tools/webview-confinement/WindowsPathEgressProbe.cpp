@@ -127,11 +127,15 @@ static const GUID POLICY_PROVIDER_KEY =
     {0x8e6d3411,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}};
 static const GUID POLICY_SUBLAYER_KEY =
     {0x8e6d3412,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}};
-static const GUID POLICY_FILTER_KEYS[4] = {
+static const GUID POLICY_FILTER_KEYS[8] = {
     {0x8e6d3413,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
     {0x8e6d3414,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
     {0x8e6d3415,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
-    {0x8e6d3416,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}}
+    {0x8e6d3416,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3417,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3418,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d3419,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}},
+    {0x8e6d341a,0x69ac,0x4b39,{0x91,0x24,0x4a,0xf0,0x27,0xc4,0x10,0x52}}
 };
 
 static void add_persistent_block(HANDLE engine, const GUID& key,
@@ -176,7 +180,7 @@ static void cleanup_persistent() {
 }
 
 static void add_persistent_app_rules(HANDLE engine, FWP_BYTE_BLOB* app,
-                                     unsigned short port, const GUID (&keys)[4]) {
+                                     unsigned short port, const GUID* keys) {
     FWPM_FILTER_CONDITION0 c[2]{};
     c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
     c[0].conditionValue.byteBlob = app;
@@ -196,7 +200,7 @@ static void add_persistent_app_rules(HANDLE engine, FWP_BYTE_BLOB* app,
         FWPM_LAYER_ALE_AUTH_CONNECT_V6);
 }
 
-static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigned short port) {
+static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, FWP_BYTE_BLOB* helper, unsigned short port) {
     require(engine != nullptr && app != nullptr && port != 0, "invalid persistent policy input");
     win(FwpmTransactionBegin0(engine, 0), "begin persistent WFP policy");
     try {
@@ -218,6 +222,7 @@ static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigne
 
         for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine, key);
         add_persistent_app_rules(engine, app, port, POLICY_FILTER_KEYS);
+        if (helper) add_persistent_app_rules(engine, helper, port, POLICY_FILTER_KEYS + 4);
         win(FwpmTransactionCommit0(engine), "commit persistent WFP policy");
     } catch (...) {
         FwpmTransactionAbort0(engine);
@@ -225,7 +230,7 @@ static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigne
     }
 }
 
-static void install_persistent(Engine& engine, const std::wstring& executable, unsigned short port) {
+static void install_persistent(Engine& engine, const std::wstring& executable, unsigned short port, const std::wstring& helper = L"") {
     FWPM_SESSION0 session{};
     session.txnWaitTimeoutInMSec = 10000; // Deliberately omit FWPM_SESSION_FLAG_DYNAMIC.
     win(FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine.value),
@@ -233,7 +238,9 @@ static void install_persistent(Engine& engine, const std::wstring& executable, u
     AppId app;
     win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
 
-    replace_persistent_policy(engine.value, app.value, port);
+    AppId helperId;
+    if (!helper.empty()) win(FwpmGetAppIdFromFileName0(helper.c_str(), &helperId.value), "helper app ID");
+    replace_persistent_policy(engine.value, app.value, helperId.value, port);
 }
 
 static void install(Engine& engine, const std::wstring& executable, unsigned short port) {
