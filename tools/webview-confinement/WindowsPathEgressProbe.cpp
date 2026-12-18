@@ -175,21 +175,15 @@ static void cleanup_persistent() {
     }
 }
 
-static void install_persistent(Engine& engine, const std::wstring& executable, unsigned short port) {
-    FWPM_SESSION0 session{};
-    session.txnWaitTimeoutInMSec = 10000; // Deliberately omit FWPM_SESSION_FLAG_DYNAMIC.
-    win(FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine.value),
-        "open persistent WFP engine");
-    AppId app;
-    win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
-
-    win(FwpmTransactionBegin0(engine.value, 0), "begin persistent WFP policy");
+static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigned short port) {
+    require(engine != nullptr && app != nullptr && port != 0, "invalid persistent policy input");
+    win(FwpmTransactionBegin0(engine, 0), "begin persistent WFP policy");
     try {
         FWPM_PROVIDER0 provider{};
         provider.providerKey = POLICY_PROVIDER_KEY;
         provider.displayData.name = const_cast<wchar_t*>(L"Nooir persistent path egress probe");
         provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
-        DWORD added = FwpmProviderAdd0(engine.value, &provider, nullptr);
+        DWORD added = FwpmProviderAdd0(engine, &provider, nullptr);
         if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP provider");
 
         FWPM_SUBLAYER0 sub{};
@@ -198,32 +192,43 @@ static void install_persistent(Engine& engine, const std::wstring& executable, u
         sub.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
         sub.providerKey = const_cast<GUID*>(&POLICY_PROVIDER_KEY);
         sub.weight = 0xffff;
-        added = FwpmSubLayerAdd0(engine.value, &sub, nullptr);
+        added = FwpmSubLayerAdd0(engine, &sub, nullptr);
         if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP sublayer");
 
-        for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine.value, key);
+        for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine, key);
         FWPM_FILTER_CONDITION0 c[2]{};
         c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
-        c[0].conditionValue.byteBlob = app.value;
+        c[0].conditionValue.byteBlob = app;
         c[1] = cond(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_NOT_EQUAL, FWP_UINT32);
         c[1].conditionValue.uint32 = 0x7f000001;
-        add_persistent_block(engine.value, POLICY_FILTER_KEYS[0], c, 2,
+        add_persistent_block(engine, POLICY_FILTER_KEYS[0], c, 2,
             FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         c[1] = cond(FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_NOT_EQUAL, FWP_UINT16);
         c[1].conditionValue.uint16 = port;
-        add_persistent_block(engine.value, POLICY_FILTER_KEYS[1], c, 2,
+        add_persistent_block(engine, POLICY_FILTER_KEYS[1], c, 2,
             FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         c[1] = cond(FWPM_CONDITION_IP_PROTOCOL, FWP_MATCH_NOT_EQUAL, FWP_UINT8);
         c[1].conditionValue.uint8 = IPPROTO_TCP;
-        add_persistent_block(engine.value, POLICY_FILTER_KEYS[2], c, 2,
+        add_persistent_block(engine, POLICY_FILTER_KEYS[2], c, 2,
             FWPM_LAYER_ALE_AUTH_CONNECT_V4);
-        add_persistent_block(engine.value, POLICY_FILTER_KEYS[3], c, 1,
+        add_persistent_block(engine, POLICY_FILTER_KEYS[3], c, 1,
             FWPM_LAYER_ALE_AUTH_CONNECT_V6);
-        win(FwpmTransactionCommit0(engine.value), "commit persistent WFP policy");
+        win(FwpmTransactionCommit0(engine), "commit persistent WFP policy");
     } catch (...) {
-        FwpmTransactionAbort0(engine.value);
+        FwpmTransactionAbort0(engine);
         throw;
     }
+}
+
+static void install_persistent(Engine& engine, const std::wstring& executable, unsigned short port) {
+    FWPM_SESSION0 session{};
+    session.txnWaitTimeoutInMSec = 10000; // Deliberately omit FWPM_SESSION_FLAG_DYNAMIC.
+    win(FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine.value),
+        "open persistent WFP engine");
+    AppId app;
+    win(FwpmGetAppIdFromFileName0(executable.c_str(), &app.value), "persistent path app ID");
+
+    replace_persistent_policy(engine.value, app.value, port);
 }
 
 static void install(Engine& engine, const std::wstring& executable, unsigned short port) {
