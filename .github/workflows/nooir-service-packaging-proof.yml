@@ -1,0 +1,29 @@
+name: Nooir service packaging proof
+on:
+  push:
+    branches:
+      - scratch/nooir-service-packaging-proof-20261218
+    paths:
+      - 'tools/webview-confinement/Test-ServicePackaging.ps1'
+      - '.github/workflows/nooir-service-packaging-proof.yml'
+permissions:
+  contents: read
+jobs:
+  packaging:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Locate WiX 3
+        shell: pwsh
+        run: |
+          $wix = Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14/bin'
+          if (Test-Path (Join-Path $wix 'candle.exe')) { $wix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+      - name: Build and inspect disposable MSI
+        shell: powershell
+        run: |
+          & ./tools/webview-confinement/Test-ServicePackaging.ps1 -JdkHome $env:JAVA_HOME
