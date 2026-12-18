@@ -175,6 +175,27 @@ static void cleanup_persistent() {
     }
 }
 
+static void add_persistent_app_rules(HANDLE engine, FWP_BYTE_BLOB* app,
+                                     unsigned short port, const GUID (&keys)[4]) {
+    FWPM_FILTER_CONDITION0 c[2]{};
+    c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
+    c[0].conditionValue.byteBlob = app;
+    c[1] = cond(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_NOT_EQUAL, FWP_UINT32);
+    c[1].conditionValue.uint32 = 0x7f000001;
+    add_persistent_block(engine, keys[0], c, 2,
+        FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+    c[1] = cond(FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_NOT_EQUAL, FWP_UINT16);
+    c[1].conditionValue.uint16 = port;
+    add_persistent_block(engine, keys[1], c, 2,
+        FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+    c[1] = cond(FWPM_CONDITION_IP_PROTOCOL, FWP_MATCH_NOT_EQUAL, FWP_UINT8);
+    c[1].conditionValue.uint8 = IPPROTO_TCP;
+    add_persistent_block(engine, keys[2], c, 2,
+        FWPM_LAYER_ALE_AUTH_CONNECT_V4);
+    add_persistent_block(engine, keys[3], c, 1,
+        FWPM_LAYER_ALE_AUTH_CONNECT_V6);
+}
+
 static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigned short port) {
     require(engine != nullptr && app != nullptr && port != 0, "invalid persistent policy input");
     win(FwpmTransactionBegin0(engine, 0), "begin persistent WFP policy");
@@ -196,23 +217,7 @@ static void replace_persistent_policy(HANDLE engine, FWP_BYTE_BLOB* app, unsigne
         if (added != FWP_E_ALREADY_EXISTS) win(added, "add persistent WFP sublayer");
 
         for (const auto& key : POLICY_FILTER_KEYS) delete_filter(engine, key);
-        FWPM_FILTER_CONDITION0 c[2]{};
-        c[0] = cond(FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE);
-        c[0].conditionValue.byteBlob = app;
-        c[1] = cond(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_NOT_EQUAL, FWP_UINT32);
-        c[1].conditionValue.uint32 = 0x7f000001;
-        add_persistent_block(engine, POLICY_FILTER_KEYS[0], c, 2,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
-        c[1] = cond(FWPM_CONDITION_IP_REMOTE_PORT, FWP_MATCH_NOT_EQUAL, FWP_UINT16);
-        c[1].conditionValue.uint16 = port;
-        add_persistent_block(engine, POLICY_FILTER_KEYS[1], c, 2,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
-        c[1] = cond(FWPM_CONDITION_IP_PROTOCOL, FWP_MATCH_NOT_EQUAL, FWP_UINT8);
-        c[1].conditionValue.uint8 = IPPROTO_TCP;
-        add_persistent_block(engine, POLICY_FILTER_KEYS[2], c, 2,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4);
-        add_persistent_block(engine, POLICY_FILTER_KEYS[3], c, 1,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V6);
+        add_persistent_app_rules(engine, app, port, POLICY_FILTER_KEYS);
         win(FwpmTransactionCommit0(engine), "commit persistent WFP policy");
     } catch (...) {
         FwpmTransactionAbort0(engine);
